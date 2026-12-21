@@ -1,0 +1,297 @@
+//! Built-in synthetic datasets, generated deterministically.
+
+use crate::convert::from_table;
+use polars::prelude::DataFrame;
+use serde::Serialize;
+use stataxis_core::rng::{open_uniform, seeded_rng, StatRng};
+use stataxis_core::table::{epoch_ms, Column, ColumnData, Table};
+use stataxis_core::{Result, StatError, DEFAULT_SEED};
+use stataxis_stats::dist::norm_quantile;
+use std::f64::consts::TAU;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SampleInfo {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+}
+
+pub const SAMPLES: [SampleInfo; 5] = [
+    SampleInfo {
+        name: "ventas_retail",
+        title: "Ventas retail",
+        description: "Ventas mensuales por región y categoría: regresión, ANOVA y previsión.",
+    },
+    SampleInfo {
+        name: "ensayo_clinico_ab",
+        title: "Ensayo clínico A/B",
+        description: "Control y tratamiento con atípicos, asimetría y varianzas distintas: contrastes y supuestos.",
+    },
+    SampleInfo {
+        name: "demanda_estacional",
+        title: "Demanda estacional",
+        description: "Tres años de demanda diaria con tendencia, doble estacionalidad y picos: series temporales.",
+    },
+    SampleInfo {
+        name: "dcf_proyecto_industrial",
+        title: "Proyecto industrial (DCF)",
+        description: "Histórico mensual de precio, volumen y costes para alimentar un modelo VAN/TIR.",
+    },
+    SampleInfo {
+        name: "activos_cartera",
+        title: "Activos de cartera",
+        description: "Rentabilidades diarias de seis activos con volatilidad agrupada: Markowitz y GARCH.",
+    },
+];
+
+fn z(r: &mut StatRng) -> f64 {
+    norm_quantile(open_uniform(r))
+}
+
+fn round(v: f64, decimals: i32) -> f64 {
+    let k = 10f64.powi(decimals);
+    (v * k).round() / k
+}
+
+fn date(name: &str, ms: Vec<i64>) -> Column {
+    Column {
+        name: name.into(),
+        data: ColumnData::Datetime(ms.into_iter().map(Some).collect()),
+    }
+}
+
+fn text(name: &str, v: &[&str]) -> Column {
+    Column::text(name, &v.iter().map(|s| Some(*s)).collect::<Vec<_>>())
+}
+
+pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
+    let seed = seed.unwrap_or(DEFAULT_SEED);
+    let table = match name {
+        "ventas_retail" => retail(&mut seeded_rng(seed, 1)),
+        "ensayo_clinico_ab" => trial(&mut seeded_rng(seed, 2)),
+        "demanda_estacional" => demand(&mut seeded_rng(seed, 3)),
+        "dcf_proyecto_industrial" => project(&mut seeded_rng(seed, 4)),
+        "activos_cartera" => assets(&mut seeded_rng(seed, 5)),
+        _ => return Err(StatError::NotFound(format!("el conjunto de ejemplo «{name}»"))),
+    };
+    from_table(&table)
+}
+
+fn retail(r: &mut StatRng) -> Table {
+    let regions = [("Norte", 1.0), ("Sur", 0.82), ("Este", 1.12), ("Oeste", 0.94), ("Centro", 1.3)];
+    let categories = [("Hogar", 42.0, 1.0), ("Moda", 35.0, 1.25), ("Electrónica", 180.0, 0.45), ("Alimentación", 12.0, 3.2)];
+    let mut days = vec![];
+    let (mut region, mut category) = (vec![], vec![]);
+    let (mut price, mut discount, mut ads, mut visits, mut units, mut sales) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+    for m in 0..36i64 {
+        let month = m % 12;
+        let season = 1.0 + 0.18 * ((month as f64 - 10.0) / 12.0 * TAU).cos() + if month == 11 { 0.25 } else { 0.0 };
+        for (rn, rf) in regions {
+            for (cn, base, vol) in categories {
+                let p = round(base * (1.0 + 0.002 * m as f64) * (0.05 * z(r)).exp(), 2);
+                let d = round((8.0 + 5.0 * z(r)).clamp(0.0, 25.0), 1);
+                let a = round(900.0 * rf * (0.35 * z(r)).exp(), 0);
+                let v = round(5_200.0 * rf * season * (0.08 * z(r)).exp() + 0.6 * a, 0);
+                let u = round(
+                    vol * rf * season * (1.0 + 0.006 * m as f64) * (260.0 + 0.05 * v + 0.11 * a + 9.0 * d) * (p / base).powf(-1.4) * (0.07 * z(r)).exp(),
+                    0,
+                );
+                days.push(epoch_ms(2023 + m / 12, month + 1, 1));
+                region.push(rn);
+                category.push(cn);
+                price.push(p);
+                discount.push(d);
+                ads.push(a);
+                visits.push(v);
+                units.push(u);
+                sales.push(round(u * p * (1.0 - d / 100.0), 2));
+            }
+        }
+    }
+    Table::new(vec![
+        date("fecha", days),
+        text("region", &region),
+        text("categoria", &category),
+        Column::numeric("precio", price),
+        Column::numeric("descuento_pct", discount),
+        Column::numeric("publicidad", ads),
+        Column::numeric("visitas", visits),
+        Column::numeric("unidades", units),
+        Column::numeric("ventas", sales),
+    ])
+}
+
+fn trial(r: &mut StatRng) -> Table {
+    let n = 240;
+    let centres = ["Madrid", "Barcelona", "Valencia"];
+    let (mut id, mut group, mut centre, mut sex) = (vec![], vec![], vec![], vec![]);
+    let (mut age, mut before, mut after, mut gain, mut marker, mut response) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+    for i in 0..n {
+        let treated = i % 2 == 1;
+        let a = round((52.0 + 11.0 * z(r)).clamp(20.0, 85.0), 0);
+        let b = round(148.0 + 11.0 * z(r) + 0.15 * (a - 52.0), 1);
+        // The treatment has a larger effect but also a larger spread.
+        let mut effect = if treated { 11.0 + 10.5 * z(r) } else { 4.0 + 4.5 * z(r) };
+        if open_uniform(r) < 0.05 {
+            effect += if treated { 40.0 } else { -18.0 };
+        }
+        let f = round(b - effect, 1);
+        let m = round((1.2 + if treated { 0.45 } else { 0.0 } + 0.8 * z(r)).exp(), 3);
+        let logit = -1.1 + if treated { 1.0 } else { 0.0 } + 0.09 * (b - f - 7.0) - 0.02 * (a - 52.0);
+        id.push(f64::from(i + 1));
+        group.push(if treated { "tratamiento" } else { "control" });
+        centre.push(centres[(open_uniform(r) * 3.0) as usize % 3]);
+        sex.push(if open_uniform(r) < 0.52 { "F" } else { "M" });
+        age.push(a);
+        before.push(b);
+        after.push(if open_uniform(r) < 0.02 { f64::NAN } else { f });
+        gain.push(round(b - f, 1));
+        marker.push(m);
+        response.push(f64::from(u8::from(open_uniform(r) < 1.0 / (1.0 + (-logit).exp()))));
+    }
+    Table::new(vec![
+        Column::numeric("paciente", id),
+        text("grupo", &group),
+        text("centro", &centre),
+        text("sexo", &sex),
+        Column::numeric("edad", age),
+        Column::numeric("presion_basal", before),
+        Column::numeric("presion_final", after),
+        Column::numeric("reduccion", gain),
+        Column::numeric("biomarcador", marker),
+        Column::numeric("respuesta", response),
+    ])
+}
+
+fn demand(r: &mut StatRng) -> Table {
+    let n = 1_096i64;
+    let start = epoch_ms(2023, 1, 1);
+    let (mut days, mut y, mut temp, mut promo, mut holiday) = (vec![], vec![], vec![], vec![], vec![]);
+    let mut noise = 0.0;
+    for t in 0..n {
+        let tf = t as f64;
+        let year = tf / 365.25 * TAU;
+        // 1 January 2023 was a Sunday.
+        let weekday = t % 7;
+        let week = [-14.0, 6.0, 8.0, 9.0, 11.0, 4.0, -24.0][weekday as usize];
+        let c = 15.0 - 9.0 * (year - 0.35).cos() + 2.2 * z(r);
+        let p = f64::from(u8::from(open_uniform(r) < 0.06));
+        let h = f64::from(u8::from(matches!(t % 365, 0 | 5 | 120 | 226 | 284 | 304 | 339 | 341 | 358)));
+        noise = 0.45 * noise + 4.2 * z(r);
+        let mut v = 210.0 + 0.045 * tf + week + 26.0 * (year - 0.6).cos() + 9.0 * (2.0 * year).sin() + 24.0 * p - 35.0 * h + noise;
+        if matches!(t, 187 | 402 | 640 | 911) {
+            v += 95.0;
+        }
+        days.push(start + t * 86_400_000);
+        y.push(round(v, 1));
+        temp.push(round(c, 1));
+        promo.push(p);
+        holiday.push(h);
+    }
+    Table::new(vec![
+        date("fecha", days),
+        Column::numeric("demanda", y),
+        Column::numeric("temperatura", temp),
+        Column::numeric("promocion", promo),
+        Column::numeric("festivo", holiday),
+    ])
+}
+
+fn project(r: &mut StatRng) -> Table {
+    let n = 120i64;
+    let (mut days, mut price, mut volume, mut variable, mut fixed, mut energy) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+    let (mut lp, mut le) = (0.0f64, 0.0f64);
+    for m in 0..n {
+        let common = z(r);
+        lp = 0.8 * lp + 0.035 * common;
+        le = 0.85 * le + 0.06 * (0.5 * common + 0.866 * z(r));
+        days.push(epoch_ms(2016 + m / 12, m % 12 + 1, 1));
+        let p = 118.0 * lp.exp();
+        price.push(round(p, 2));
+        volume.push(round((10_400.0 + 750.0 * z(r) - 38.0 * (p - 118.0)).max(4_000.0), 0));
+        let e = 54.0 * le.exp();
+        energy.push(round(e, 2));
+        variable.push(round(41.0 + 0.42 * e + 1.8 * z(r), 2));
+        fixed.push(round(212_000.0 * (0.03 * z(r)).exp(), 0));
+    }
+    Table::new(vec![
+        date("mes", days),
+        Column::numeric("precio_venta", price),
+        Column::numeric("volumen", volume),
+        Column::numeric("coste_energia", energy),
+        Column::numeric("coste_variable_unitario", variable),
+        Column::numeric("coste_fijo", fixed),
+    ])
+}
+
+fn assets(r: &mut StatRng) -> Table {
+    // (name, annual return, annual volatility, market beta share)
+    let spec = [
+        ("Renta_variable_Europa", 0.075, 0.17, 0.85),
+        ("Renta_variable_EEUU", 0.095, 0.18, 0.88),
+        ("Emergentes", 0.10, 0.23, 0.72),
+        ("Bonos_soberanos", 0.028, 0.055, -0.25),
+        ("Bonos_corporativos", 0.042, 0.075, 0.35),
+        ("Oro", 0.05, 0.15, 0.05),
+    ];
+    let n = 1_250usize;
+    let mut day = epoch_ms(2021, 1, 4);
+    let mut days = Vec::with_capacity(n);
+    let mut returns = vec![Vec::with_capacity(n); spec.len()];
+    // Shared GARCH(1,1) variance with unit mean: 0.05 + 0.08 e^2 + 0.87 h.
+    let mut h: f64 = 1.0;
+    for _ in 0..n {
+        days.push(day);
+        day += 86_400_000;
+        while matches!((day / 86_400_000 + 4).rem_euclid(7), 0 | 6) {
+            day += 86_400_000;
+        }
+        let market = z(r);
+        for ((_, mu, sigma, b), out) in spec.iter().zip(&mut returns) {
+            let e = b * market + (1.0 - b * b).sqrt() * z(r);
+            out.push(round(mu / 252.0 + sigma / 252f64.sqrt() * h.sqrt() * e, 6));
+        }
+        h = 0.05 + 0.08 * h * market * market + 0.87 * h;
+    }
+    let mut cols = vec![date("fecha", days)];
+    cols.extend(spec.iter().zip(returns).map(|(s, v)| Column::numeric(s.0, v)));
+    Table::new(cols)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::convert::to_table;
+    use stataxis_stats::{descriptive, means, normality};
+
+    #[test]
+    fn deterministic_and_well_formed() {
+        for s in &SAMPLES {
+            let a = generate(s.name, None).unwrap();
+            assert!(a.equals_missing(&generate(s.name, None).unwrap()), "{}", s.name);
+            assert!(!a.equals_missing(&generate(s.name, Some(1)).unwrap()), "{}", s.name);
+            assert!(a.height() >= 100);
+        }
+        assert!(generate("otro", None).is_err());
+    }
+
+    #[test]
+    fn trial_violates_assumptions_on_purpose() {
+        let t = to_table(&generate("ensayo_clinico_ab", None).unwrap(), &[]).unwrap();
+        let g = t.grouped("reduccion", "grupo").unwrap();
+        assert!(means::levene(&g, true).unwrap().1 < 0.05);
+        assert!(normality::shapiro_wilk(&g[1].1).unwrap().p_value < 0.01);
+        assert!(means::t_test(&g[0].1, &g[1].1, true, 0.05).unwrap().p_value < 0.001);
+    }
+
+    #[test]
+    fn portfolio_moments_are_plausible() {
+        let t = to_table(&generate("activos_cartera", None).unwrap(), &[]).unwrap();
+        let sd = |n| descriptive::std_dev(t.numeric(n).unwrap()) * 252f64.sqrt();
+        assert!((0.12..0.26).contains(&sd("Renta_variable_EEUU")));
+        assert!(sd("Bonos_soberanos") < 0.08);
+        // Weekends are skipped.
+        let ColumnData::Datetime(d) = &t.columns[0].data else { panic!() };
+        assert!(d.iter().flatten().all(|ms| !matches!((ms / 86_400_000 + 4).rem_euclid(7), 0 | 6)));
+    }
+}

@@ -1,0 +1,643 @@
+//! Uniform result model shared by the interface, the reports and MCP.
+
+use crate::lttb::lttb_indices;
+use crate::{DOWNSAMPLE_TARGET, DOWNSAMPLE_TRIGGER};
+use serde::{Deserialize, Serialize};
+
+/// Vectors that may hold missing values travel as `null` in JSON.
+mod nan_vec {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[f64], s: S) -> Result<S::Ok, S::Error> {
+        v.iter()
+            .map(|x| x.is_finite().then_some(*x))
+            .collect::<Vec<_>>()
+            .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
+        Ok(Vec::<Option<f64>>::deserialize(d)?
+            .into_iter()
+            .map(|x| x.unwrap_or(f64::NAN))
+            .collect())
+    }
+}
+
+mod nan_matrix {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[Vec<f64>], s: S) -> Result<S::Ok, S::Error> {
+        v.iter()
+            .map(|r| r.iter().map(|x| x.is_finite().then_some(*x)).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+            .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<f64>>, D::Error> {
+        Ok(Vec::<Vec<Option<f64>>>::deserialize(d)?
+            .into_iter()
+            .map(|r| r.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+            .collect())
+    }
+}
+
+/// Table or metric cell. Non-finite numbers become [`Cell::Null`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Cell {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Text(String),
+}
+
+impl From<f64> for Cell {
+    fn from(v: f64) -> Self {
+        if v.is_finite() {
+            Self::Num(v)
+        } else {
+            Self::Null
+        }
+    }
+}
+impl From<Option<f64>> for Cell {
+    fn from(v: Option<f64>) -> Self {
+        v.map_or(Self::Null, Self::from)
+    }
+}
+impl From<usize> for Cell {
+    fn from(v: usize) -> Self {
+        Self::Num(v as f64)
+    }
+}
+impl From<bool> for Cell {
+    fn from(v: bool) -> Self {
+        Self::Bool(v)
+    }
+}
+impl From<&str> for Cell {
+    fn from(v: &str) -> Self {
+        Self::Text(v.into())
+    }
+}
+impl From<String> for Cell {
+    fn from(v: String) -> Self {
+        Self::Text(v)
+    }
+}
+
+impl Cell {
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Num(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn display(&self, format: NumberFormat) -> String {
+        match self {
+            Self::Null => "—".into(),
+            Self::Bool(b) => if *b { "Sí" } else { "No" }.into(),
+            Self::Text(t) => t.clone(),
+            Self::Num(v) => match format {
+                NumberFormat::Auto => crate::format::auto(*v),
+                NumberFormat::Integer => crate::format::num(*v, 0),
+                NumberFormat::Percent => crate::format::pct(*v, 2),
+                NumberFormat::PValue => {
+                    if *v < 0.001 {
+                        "< 0,001".into()
+                    } else {
+                        crate::format::num(*v, 4)
+                    }
+                }
+                NumberFormat::Money => crate::format::num(*v, 2),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberFormat {
+    #[default]
+    Auto,
+    Integer,
+    Percent,
+    PValue,
+    Money,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Ok,
+    Warn,
+    Violated,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Metric {
+    pub key: String,
+    pub label: String,
+    pub value: Cell,
+    #[serde(default)]
+    pub format: NumberFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Status>,
+}
+
+impl Metric {
+    pub fn new(key: &str, label: &str, value: impl Into<Cell>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            value: value.into(),
+            format: NumberFormat::Auto,
+            tone: None,
+        }
+    }
+
+    pub fn format(mut self, format: NumberFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    pub fn tone(mut self, tone: Status) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+}
+
+/// One-click alternative: re-runs `kind` merging `params` over the current ones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuickAction {
+    pub label: String,
+    pub kind: String,
+    pub params: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssumptionCheck {
+    pub key: String,
+    pub name: String,
+    pub status: Status,
+    #[serde(default)]
+    pub statistic: Option<f64>,
+    #[serde(default)]
+    pub p_value: Option<f64>,
+    pub explanation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<QuickAction>,
+}
+
+/// Workspace sub-tab where an element is displayed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    #[default]
+    Summary,
+    Diagnostics,
+    Validation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableColumn {
+    pub label: String,
+    #[serde(default)]
+    pub format: NumberFormat,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResultTable {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub section: Section,
+    pub columns: Vec<TableColumn>,
+    pub rows: Vec<Vec<Cell>>,
+}
+
+impl ResultTable {
+    pub fn new(id: &str, title: &str, columns: &[(&str, NumberFormat)]) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            section: Section::Summary,
+            columns: columns
+                .iter()
+                .map(|(l, f)| TableColumn {
+                    label: (*l).into(),
+                    format: *f,
+                })
+                .collect(),
+            rows: Vec::new(),
+        }
+    }
+
+    pub fn section(mut self, section: Section) -> Self {
+        self.section = section;
+        self
+    }
+
+    pub fn push(&mut self, row: Vec<Cell>) {
+        self.rows.push(row);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Step,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LineSeries {
+    pub name: String,
+    #[serde(with = "nan_vec")]
+    pub x: Vec<f64>,
+    #[serde(with = "nan_vec")]
+    pub y: Vec<f64>,
+    #[serde(default)]
+    pub style: LineStyle,
+    /// Drawn against the secondary axis (0-1 scale) when true.
+    #[serde(default)]
+    pub secondary: bool,
+}
+
+impl LineSeries {
+    /// Builds a series, applying LTTB when it is too long for the interface.
+    pub fn new(name: &str, x: &[f64], y: &[f64]) -> Self {
+        let (x, y) = if x.len() > DOWNSAMPLE_TRIGGER {
+            let idx = lttb_indices(x, y, DOWNSAMPLE_TARGET);
+            (
+                idx.iter().map(|i| x[*i]).collect(),
+                idx.iter().map(|i| y[*i]).collect(),
+            )
+        } else {
+            (x.to_vec(), y.to_vec())
+        };
+        Self {
+            name: name.into(),
+            x,
+            y,
+            style: LineStyle::Solid,
+            secondary: false,
+        }
+    }
+
+    pub fn dashed(mut self) -> Self {
+        self.style = LineStyle::Dashed;
+        self
+    }
+
+    pub fn step(mut self) -> Self {
+        self.style = LineStyle::Step;
+        self
+    }
+
+    pub fn secondary(mut self) -> Self {
+        self.secondary = true;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Band {
+    pub name: String,
+    #[serde(with = "nan_vec")]
+    pub x: Vec<f64>,
+    #[serde(with = "nan_vec")]
+    pub lower: Vec<f64>,
+    #[serde(with = "nan_vec")]
+    pub upper: Vec<f64>,
+}
+
+impl Band {
+    pub fn new(name: &str, x: &[f64], lower: &[f64], upper: &[f64]) -> Self {
+        let idx = if x.len() > DOWNSAMPLE_TRIGGER {
+            lttb_indices(x, upper, DOWNSAMPLE_TARGET)
+        } else {
+            (0..x.len()).collect()
+        };
+        let pick = |v: &[f64]| idx.iter().map(|i| v[*i]).collect();
+        Self {
+            name: name.into(),
+            x: pick(x),
+            lower: pick(lower),
+            upper: pick(upper),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PointSet {
+    pub name: String,
+    #[serde(with = "nan_vec")]
+    pub x: Vec<f64>,
+    #[serde(with = "nan_vec")]
+    pub y: Vec<f64>,
+}
+
+impl PointSet {
+    /// Keeps an evenly spaced subset when there are too many points.
+    pub fn new(name: &str, x: &[f64], y: &[f64]) -> Self {
+        let n = x.len();
+        let idx: Vec<usize> = if n > DOWNSAMPLE_TRIGGER {
+            (0..DOWNSAMPLE_TARGET)
+                .map(|i| i * (n - 1) / (DOWNSAMPLE_TARGET - 1))
+                .collect()
+        } else {
+            (0..n).collect()
+        };
+        Self {
+            name: name.into(),
+            x: idx.iter().map(|i| x[*i]).collect(),
+            y: idx.iter().map(|i| y[*i]).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkerAxis {
+    X,
+    Y,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Marker {
+    pub axis: MarkerAxis,
+    pub value: f64,
+    pub label: String,
+}
+
+impl Marker {
+    pub fn x(value: f64, label: impl Into<String>) -> Self {
+        Self {
+            axis: MarkerAxis::X,
+            value,
+            label: label.into(),
+        }
+    }
+
+    pub fn y(value: f64, label: impl Into<String>) -> Self {
+        Self {
+            axis: MarkerAxis::Y,
+            value,
+            label: label.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BarSeries {
+    pub name: String,
+    #[serde(with = "nan_vec")]
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoxGroup {
+    pub name: String,
+    pub low: f64,
+    pub q1: f64,
+    pub median: f64,
+    pub q3: f64,
+    pub high: f64,
+    pub mean: f64,
+    pub outliers: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Merge {
+    pub left: usize,
+    pub right: usize,
+    pub height: f64,
+    pub size: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GraphNode {
+    pub id: String,
+    pub label: String,
+    /// `input`, `equation` or `output`.
+    pub role: String,
+    pub depth: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AxisKind {
+    #[default]
+    Value,
+    /// Epoch milliseconds.
+    Time,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChartData {
+    Histogram {
+        edges: Vec<f64>,
+        counts: Vec<f64>,
+        #[serde(default)]
+        lines: Vec<LineSeries>,
+        #[serde(default)]
+        markers: Vec<Marker>,
+    },
+    Line {
+        series: Vec<LineSeries>,
+        #[serde(default)]
+        bands: Vec<Band>,
+        #[serde(default)]
+        points: Vec<PointSet>,
+        #[serde(default)]
+        markers: Vec<Marker>,
+        #[serde(default)]
+        x_axis: AxisKind,
+    },
+    Scatter {
+        points: Vec<PointSet>,
+        #[serde(default)]
+        lines: Vec<LineSeries>,
+        #[serde(default)]
+        bands: Vec<Band>,
+        #[serde(default)]
+        markers: Vec<Marker>,
+        /// Loading arrows from the origin (biplot).
+        #[serde(default)]
+        vectors: Vec<PointSet>,
+    },
+    Bar {
+        categories: Vec<String>,
+        series: Vec<BarSeries>,
+        #[serde(default)]
+        horizontal: bool,
+        #[serde(default)]
+        stacked: bool,
+        #[serde(default)]
+        markers: Vec<Marker>,
+        #[serde(default)]
+        lines: Vec<BarSeries>,
+    },
+    Box {
+        groups: Vec<BoxGroup>,
+    },
+    Heatmap {
+        x: Vec<String>,
+        y: Vec<String>,
+        #[serde(with = "nan_matrix")]
+        values: Vec<Vec<f64>>,
+        min: f64,
+        max: f64,
+    },
+    Dendrogram {
+        labels: Vec<String>,
+        merges: Vec<Merge>,
+        cut: f64,
+    },
+    Graph {
+        nodes: Vec<GraphNode>,
+        edges: Vec<(String, String)>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chart {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub section: Section,
+    #[serde(default)]
+    pub x_label: String,
+    #[serde(default)]
+    pub y_label: String,
+    pub data: ChartData,
+}
+
+impl Chart {
+    pub fn new(id: &str, title: impl Into<String>, data: ChartData) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            section: Section::Summary,
+            x_label: String::new(),
+            y_label: String::new(),
+            data,
+        }
+    }
+
+    pub fn labels(mut self, x: &str, y: &str) -> Self {
+        self.x_label = x.into();
+        self.y_label = y.into();
+        self
+    }
+
+    pub fn section(mut self, section: Section) -> Self {
+        self.section = section;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Module {
+    Data,
+    Stats,
+    Models,
+    Risk,
+    Solver,
+}
+
+/// Outcome of any analysis, ready to be displayed, reported or summarised.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnalysisResult {
+    pub module: Module,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    pub metrics: Vec<Metric>,
+    #[serde(default)]
+    pub assumptions: Vec<AssumptionCheck>,
+    #[serde(default)]
+    pub interpretation: Vec<String>,
+    #[serde(default)]
+    pub tables: Vec<ResultTable>,
+    #[serde(default)]
+    pub charts: Vec<Chart>,
+    /// Extra structured data used by interactive widgets.
+    #[serde(default)]
+    pub payload: serde_json::Value,
+}
+
+impl AnalysisResult {
+    pub fn new(module: Module, title: impl Into<String>) -> Self {
+        Self {
+            module,
+            title: title.into(),
+            subtitle: String::new(),
+            metrics: Vec::new(),
+            assumptions: Vec::new(),
+            interpretation: Vec::new(),
+            tables: Vec::new(),
+            charts: Vec::new(),
+            payload: serde_json::Value::Null,
+        }
+    }
+
+    pub fn metric(&self, key: &str) -> Option<f64> {
+        self.metrics.iter().find(|m| m.key == key)?.value.as_f64()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Gui,
+    Mcp,
+}
+
+/// Stored result together with everything needed to reproduce it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResultRecord {
+    pub id: String,
+    pub kind: String,
+    pub params: serde_json::Value,
+    #[serde(default)]
+    pub dataset_id: Option<String>,
+    #[serde(default)]
+    pub dataset_name: Option<String>,
+    pub seed: u64,
+    pub origin: Origin,
+    pub created_at: i64,
+    pub duration_ms: u64,
+    #[serde(flatten)]
+    pub result: AnalysisResult,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_values_round_trip_as_null() {
+        let line = LineSeries::new("s", &[1.0, 2.0], &[f64::NAN, 3.0]);
+        let json = serde_json::to_string(&line).unwrap();
+        assert!(json.contains("[null,3.0]"));
+        let back: LineSeries = serde_json::from_str(&json).unwrap();
+        assert!(back.y[0].is_nan() && back.y[1] == 3.0);
+        assert_eq!(serde_json::to_string(&Cell::from(f64::INFINITY)).unwrap(), "null");
+        assert_eq!(serde_json::from_str::<Cell>("null").unwrap(), Cell::Null);
+    }
+
+    #[test]
+    fn long_series_are_downsampled() {
+        let x: Vec<f64> = (0..50_000).map(f64::from).collect();
+        assert_eq!(LineSeries::new("s", &x, &x).x.len(), DOWNSAMPLE_TARGET);
+        let p = PointSet::new("p", &x, &x);
+        assert_eq!((p.x[0], *p.x.last().unwrap()), (0.0, 49_999.0));
+    }
+}

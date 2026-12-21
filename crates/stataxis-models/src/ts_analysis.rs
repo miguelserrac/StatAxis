@@ -1,0 +1,953 @@
+//! Time series analyses: parameters in, displayable result out.
+
+use crate::analysis::check;
+use crate::arima::{self, Order};
+use crate::decompose::{self, smoothing_forecast};
+use crate::{garch, tsa};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use stataxis_core::format::{auto, num, p_value, pct};
+use stataxis_core::table::{iso_date, ColumnData};
+use stataxis_core::{
+    AnalysisResult, AssumptionCheck, AxisKind, Band, BarSeries, Cell, Chart, ChartData, LineSeries, Marker, Metric, Module,
+    NumberFormat as Nf, PointSet, QuickAction, Result, ResultTable, RunContext, Section, StatError, Status, Table,
+};
+use stataxis_stats::descriptive::{mean, std_dev};
+use stataxis_stats::normality::{qq_plot, recommended};
+
+const DAY: i64 = 86_400_000;
+
+/// Ordered series with its time axis.
+struct Series {
+    /// Epoch milliseconds, or the position when there is no time column.
+    x: Vec<f64>,
+    y: Vec<f64>,
+    exog: Vec<Vec<f64>>,
+    axis: AxisKind,
+    notes: Vec<String>,
+}
+
+fn load(t: &Table, time: Option<&String>, value: &str, exog: &[String]) -> Result<Series> {
+    let y = t.numeric(value)?;
+    let xs: Vec<&[f64]> = exog.iter().map(|e| t.numeric(e)).collect::<Result<_>>()?;
+    let n = y.len();
+    let mut notes = Vec::new();
+    let (key, axis): (Vec<Option<f64>>, AxisKind) = match time.filter(|t| !t.is_empty()) {
+        None => ((0..n).map(|i| Some(i as f64 + 1.0)).collect(), AxisKind::Value),
+        Some(c) => match &t.column(c)?.data {
+            ColumnData::Datetime(v) => (v.iter().map(|m| m.map(|m| m as f64)).collect(), AxisKind::Time),
+            ColumnData::Numeric(v) => (v.iter().map(|x| x.is_finite().then_some(*x)).collect(), AxisKind::Value),
+            ColumnData::Categorical { .. } => {
+                return Err(StatError::invalid(format!("«{c}» es texto; conviértela a fecha en la receta para usarla como eje temporal.")));
+            }
+        },
+    };
+    let mut rows: Vec<(f64, usize)> = key.iter().enumerate().filter_map(|(i, k)| k.map(|k| (k, i))).collect();
+    if rows.len() < n {
+        notes.push(format!("Se han omitido {} filas sin fecha.", n - rows.len()));
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut s = Series { x: vec![], y: vec![], exog: vec![vec![]; xs.len()], axis, notes: vec![] };
+    let (mut duplicates, mut missing) = (0, 0);
+    let mut i = 0;
+    while i < rows.len() {
+        let mut j = i;
+        while j < rows.len() && rows[j].0 == rows[i].0 {
+            j += 1;
+        }
+        let group: Vec<usize> = rows[i..j].iter().map(|r| r.1).collect();
+        duplicates += group.len() - 1;
+        let valid: Vec<f64> = group.iter().map(|r| y[*r]).filter(|v| v.is_finite()).collect();
+        s.x.push(rows[i].0);
+        if valid.is_empty() {
+            missing += 1;
+            s.y.push(f64::NAN);
+        } else {
+            s.y.push(valid.iter().sum());
+        }
+        for (o, x) in s.exog.iter_mut().zip(&xs) {
+            let v: Vec<f64> = group.iter().map(|r| x[*r]).filter(|v| v.is_finite()).collect();
+            o.push(if v.is_empty() { f64::NAN } else { mean(&v) });
+        }
+        i = j;
+    }
+    if duplicates > 0 {
+        notes.push(format!("Había {duplicates} filas con fecha repetida: los valores de cada fecha se han sumado."));
+    }
+    // Leading and trailing gaps are dropped; inner gaps are interpolated.
+    let Some(first) = s.y.iter().position(|v| v.is_finite()) else {
+        return Err(StatError::insufficient("el análisis de la serie", 10, 0));
+    };
+    let last = s.y.iter().rposition(|v| v.is_finite()).unwrap_or(first);
+    s.x = s.x[first..=last].to_vec();
+    s.y = s.y[first..=last].to_vec();
+    s.exog = s.exog.into_iter().map(|e| e[first..=last].to_vec()).collect();
+    if missing > 0 {
+        notes.push(format!("{missing} valores ausentes: los interiores se han interpolado linealmente."));
+    }
+    interpolate(&mut s.y);
+    for (e, name) in s.exog.iter_mut().zip(exog) {
+        if e.iter().all(|v| v.is_nan()) {
+            return Err(StatError::invalid(format!("La variable exógena «{name}» no tiene valores.")));
+        }
+        if e.iter().any(|v| v.is_nan()) {
+            notes.push(format!("Se han interpolado huecos en «{name}»."));
+        }
+        interpolate(e);
+    }
+    s.notes = notes;
+    if s.y.len() < 10 {
+        return Err(StatError::insufficient("el análisis de la serie", 10, s.y.len()));
+    }
+    Ok(s)
+}
+
+/// Linear interpolation; edges repeat the closest value.
+fn interpolate(v: &mut [f64]) {
+    let known: Vec<usize> = (0..v.len()).filter(|i| v[*i].is_finite()).collect();
+    let (Some(first), Some(last)) = (known.first().copied(), known.last().copied()) else { return };
+    let (a, b) = (v[first], v[last]);
+    v[..first].fill(a);
+    v[last + 1..].fill(b);
+    for w in known.windows(2) {
+        let (i, j) = (w[0], w[1]);
+        for k in i + 1..j {
+            v[k] = v[i] + (v[j] - v[i]) * (k - i) as f64 / (j - i) as f64;
+        }
+    }
+}
+
+fn civil(ms: i64) -> (i64, i64, i64) {
+    let s = iso_date(ms);
+    let mut it = s[..10.min(s.len())].rsplitn(3, '-').map(|p| p.parse::<i64>().unwrap_or(1));
+    let (d, m, y) = (it.next().unwrap_or(1), it.next().unwrap_or(1), it.next().unwrap_or(1970));
+    (y, m, d)
+}
+
+/// Continues the axis with the usual step, honouring calendar months.
+fn future_axis(x: &[f64], axis: AxisKind, h: usize) -> Vec<f64> {
+    let mut steps: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
+    steps.sort_by(f64::total_cmp);
+    let step = steps.get(steps.len() / 2).copied().unwrap_or(1.0);
+    let last = x.last().copied().unwrap_or(0.0);
+    let days = step / DAY as f64;
+    let months = if axis != AxisKind::Time {
+        0
+    } else if (28.0..=31.0).contains(&days) {
+        1
+    } else if (89.0..=92.0).contains(&days) {
+        3
+    } else if (365.0..=366.0).contains(&days) {
+        12
+    } else {
+        0
+    };
+    if months == 0 {
+        return (1..=h).map(|i| last + step * i as f64).collect();
+    }
+    let (y, m, _) = civil(last as i64);
+    // The largest day seen keeps month-end series at month end.
+    let day = x.iter().map(|v| civil(*v as i64).2).max().unwrap_or(1);
+    (1..=h as i64)
+        .map(|i| {
+            let k = y * 12 + (m - 1) + i * months;
+            let (y, m) = (k.div_euclid(12), k.rem_euclid(12) + 1);
+            let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+            let len = match m {
+                2 => 28 + i64::from(leap),
+                4 | 6 | 9 | 11 => 30,
+                _ => 31,
+            };
+            stataxis_core::table::epoch_ms(y, m, day.min(len)) as f64
+        })
+        .collect()
+}
+
+fn stamp(x: f64, axis: AxisKind) -> Cell {
+    match axis {
+        AxisKind::Time => iso_date(x as i64).into(),
+        AxisKind::Value => x.into(),
+    }
+}
+
+fn line(id: &str, title: &str, axis: AxisKind, series: Vec<LineSeries>, bands: Vec<Band>, points: Vec<PointSet>, markers: Vec<Marker>) -> Chart {
+    Chart::new(id, title, ChartData::Line { series, bands, points, markers, x_axis: axis }).labels(if axis == AxisKind::Time { "Fecha" } else { "Periodo" }, "")
+}
+
+fn correlogram(id: &str, title: &str, r: &[f64], n: usize) -> Chart {
+    let bound = 1.96 / (n as f64).sqrt();
+    Chart::new(
+        id,
+        title,
+        ChartData::Bar {
+            categories: (1..r.len()).map(|k| k.to_string()).collect(),
+            series: vec![BarSeries { name: title.into(), values: r[1..].to_vec() }],
+            horizontal: false,
+            stacked: false,
+            markers: vec![Marker::y(bound, "95 %"), Marker::y(-bound, "")],
+            lines: vec![],
+        },
+    )
+    .labels("Retardo", "Correlación")
+    .section(Section::Diagnostics)
+}
+
+fn acf_lags(n: usize, period: usize) -> usize {
+    (10.0 * (n as f64).log10()).ceil().max(2.0 * period.min(60) as f64).min(n as f64 / 2.0 - 1.0).max(1.0) as usize
+}
+
+/// Unit root table and traffic light.
+fn stationarity(y: &[f64]) -> Result<(ResultTable, AssumptionCheck, usize)> {
+    let mut table = ResultTable::new(
+        "stationarity",
+        "Contrastes de estacionariedad",
+        &[("Contraste", Nf::Auto), ("Hipótesis nula", Nf::Auto), ("Retardos", Nf::Integer), ("Estadístico", Nf::Auto), ("Valor p", Nf::PValue), ("Crítico 1 %", Nf::Auto), ("Crítico 5 %", Nf::Auto), ("Crítico 10 %", Nf::Auto)],
+    )
+    .section(Section::Diagnostics);
+    let mut push = |name: &str, null: &str, r: &tsa::UnitRoot| {
+        table.push(vec![name.into(), null.into(), r.lags.into(), r.statistic.into(), r.p_value.into(), r.critical[0].into(), r.critical[1].into(), r.critical[2].into()]);
+    };
+    let adf = tsa::adf(y, false)?;
+    push("ADF (constante)", "Raíz unitaria", &adf);
+    push("ADF (constante y tendencia)", "Raíz unitaria", &tsa::adf(y, true)?);
+    let kpss = tsa::kpss(y, false)?;
+    push("KPSS (nivel)", "Estacionaria", &kpss);
+    let trend = tsa::kpss(y, true)?;
+    push("KPSS (tendencia)", "Estacionaria en tendencia", &trend);
+    let detail = format!("ADF: {}; KPSS: {}", p_value(adf.p_value), kpss_p(&kpss));
+    let (status, text, d) = match (adf.p_value < 0.05, kpss.p_value >= 0.05) {
+        (true, true) => (Status::Ok, format!("La serie es compatible con la estacionariedad ({detail})."), 0),
+        (false, false) => (Status::Violated, format!("La serie no es estacionaria ({detail}): conviene diferenciarla antes de modelizar."), 1),
+        (true, false) => (Status::Warn, format!("Los contrastes discrepan ({detail}): puede haber tendencia determinista o cambios de nivel."), 1),
+        (false, true) => (Status::Warn, format!("Los contrastes no son concluyentes ({detail}): faltan datos para decidir."), 0),
+    };
+    let mut c = check("stationarity", "Estacionariedad", status, text);
+    (c.statistic, c.p_value) = (Some(adf.statistic), Some(adf.p_value));
+    Ok((table, c, d))
+}
+
+fn kpss_p(r: &tsa::UnitRoot) -> String {
+    if r.p_value >= 0.1 {
+        "p > 0,1".into()
+    } else if r.p_value <= 0.01 {
+        "p < 0,01".into()
+    } else {
+        p_value(r.p_value)
+    }
+}
+
+// --------------------------------------------------------------- decompose
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DecomposeParams {
+    /// Columna de fecha u orden; vacía para usar el orden de las filas.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// Columna numérica de la serie.
+    pub value: String,
+    /// Periodos estacionales; vacío para detectarlos.
+    #[serde(default)]
+    pub periods: Vec<usize>,
+}
+
+pub fn decomposition(t: &Table, p: &DecomposeParams, ctx: &RunContext) -> Result<AnalysisResult> {
+    let s = load(t, p.time.as_ref(), &p.value, &[])?;
+    let n = s.y.len();
+    let detected = decompose::detect_periods(&s.y);
+    let requested = if p.periods.is_empty() { detected.clone() } else { p.periods.clone() };
+    let periods = decompose::usable_periods(&requested, n);
+    if periods.len() < requested.len() && !p.periods.is_empty() {
+        return Err(StatError::invalid(format!("Cada periodo debe ser mayor que 1 y caber al menos dos veces en la serie ({n} observaciones).")));
+    }
+    let mut out = AnalysisResult::new(Module::Models, format!("Descomposición de {}", p.value));
+    out.metrics.push(Metric::new("n", "Observaciones", n).format(Nf::Integer));
+    let draw = |id: &str, title: &str, v: &[f64]| line(id, title, s.axis, vec![LineSeries::new(title, &s.x, v)], vec![], vec![], vec![]);
+    let adjusted: Vec<f64>;
+    if periods.is_empty() {
+        out.subtitle = "Sin estacionalidad detectada".into();
+        out.interpretation.push("No se detecta un patrón estacional estable, así que no se separan componentes.".into());
+        adjusted = s.y.clone();
+    } else {
+        let d = decompose::mstl(&s.y, &periods)?;
+        ctx.check()?;
+        let list = periods.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+        out.subtitle = format!("MSTL con periodos {list}");
+        out.metrics.push(Metric::new("trend_strength", "Fuerza de la tendencia", d.trend_strength));
+        for (k, (per, _)) in d.seasonal.iter().enumerate() {
+            out.metrics.push(Metric::new(&format!("seasonal_strength_{per}"), &format!("Fuerza estacional ({per})"), d.seasonal_strength[k]));
+        }
+        out.charts.push(draw("trend", "Tendencia", &d.trend));
+        for (per, v) in &d.seasonal {
+            out.charts.push(draw(&format!("seasonal_{per}"), &format!("Estacionalidad de periodo {per}"), v));
+            // Average profile over the last complete cycles.
+            let cycles = n / per;
+            let start = n - cycles * per;
+            let profile: Vec<f64> = (0..*per).map(|i| (0..cycles).map(|c| v[start + c * per + i]).sum::<f64>() / cycles as f64).collect();
+            if *per <= 60 {
+                out.charts.push(
+                    Chart::new(
+                        &format!("profile_{per}"),
+                        format!("Perfil medio del ciclo de {per}"),
+                        ChartData::Bar { categories: (1..=*per).map(|i| i.to_string()).collect(), series: vec![BarSeries { name: "Efecto".into(), values: profile }], horizontal: false, stacked: false, markers: vec![], lines: vec![] },
+                    )
+                    .labels("Posición en el ciclo", "Efecto"),
+                );
+            }
+        }
+        out.charts.push(draw("remainder", "Residuo", &d.remainder));
+        let word = |v: f64| if v > 0.8 { "muy marcada" } else if v > 0.5 { "clara" } else if v > 0.3 { "moderada" } else { "débil" };
+        out.interpretation.push(format!("La tendencia es {} (fuerza {}).", word(d.trend_strength), num(d.trend_strength, 2)));
+        for (k, (per, v)) in d.seasonal.iter().enumerate() {
+            let (lo, hi) = v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
+            out.interpretation.push(format!("La estacionalidad de periodo {per} es {} (fuerza {}) y mueve la serie entre {} y {} unidades.", word(d.seasonal_strength[k]), num(d.seasonal_strength[k], 2), auto(lo), auto(hi)));
+        }
+        adjusted = (0..n).map(|i| d.trend[i] + d.remainder[i]).collect();
+        let rows = decompose::outliers(&d.remainder);
+        out.payload = json!({ "periods": periods, "detected": detected, "outliers": rows.len() });
+        push_events(&mut out, &s, &rows, &decompose::changepoints(&adjusted));
+    }
+    if periods.is_empty() {
+        let m = mean(&s.y);
+        let level: Vec<f64> = s.y.iter().map(|v| v - m).collect();
+        let rows = decompose::outliers(&level);
+        out.payload = json!({ "periods": periods, "detected": detected, "outliers": rows.len() });
+        push_events(&mut out, &s, &rows, &decompose::changepoints(&adjusted));
+    }
+    let lags = acf_lags(n, periods.first().copied().unwrap_or(1));
+    out.charts.push(correlogram("acf", "Autocorrelación (ACF)", &tsa::acf(&s.y, lags), n));
+    out.charts.push(correlogram("pacf", "Autocorrelación parcial (PACF)", &tsa::pacf(&s.y, lags), n));
+    if n >= 12 {
+        let (table, c, _) = stationarity(&s.y)?;
+        out.tables.push(table);
+        out.interpretation.push(c.explanation.clone());
+        out.assumptions.push(c);
+    }
+    let cycles = periods.last().map_or(0, |p| n / p);
+    if !periods.is_empty() {
+        out.assumptions.push(check(
+            "cycles",
+            "Ciclos completos",
+            if cycles >= 4 { Status::Ok } else { Status::Warn },
+            format!("La serie contiene {cycles} ciclos completos del periodo más largo{}.", if cycles >= 4 { "" } else { "; el perfil estacional es poco preciso" }),
+        ));
+    }
+    out.interpretation.extend(s.notes);
+    Ok(out)
+}
+
+/// Adds the observed series with its anomalies and level shifts.
+fn push_events(out: &mut AnalysisResult, s: &Series, outliers: &[usize], shifts: &[usize]) {
+    out.metrics.push(Metric::new("outliers", "Atípicos", outliers.len()).format(Nf::Integer));
+    out.metrics.push(Metric::new("changepoints", "Cambios de nivel", shifts.len()).format(Nf::Integer));
+    let pick = |v: &[f64]| outliers.iter().map(|i| v[*i]).collect::<Vec<_>>();
+    let points = if outliers.is_empty() { vec![] } else { vec![PointSet::new("Atípicos", &pick(&s.x), &pick(&s.y))] };
+    let markers = shifts.iter().map(|i| Marker::x(s.x[*i], "Cambio de nivel")).collect();
+    out.charts.insert(0, line("series", "Serie observada", s.axis, vec![LineSeries::new("Observado", &s.x, &s.y)], vec![], points, markers));
+    if outliers.is_empty() && shifts.is_empty() {
+        return;
+    }
+    let mut table = ResultTable::new("events", "Atípicos y cambios de nivel", &[("Tipo", Nf::Auto), ("Momento", Nf::Auto), ("Valor", Nf::Auto)]);
+    for i in shifts.iter().take(50) {
+        table.push(vec!["Cambio de nivel".into(), stamp(s.x[*i], s.axis), s.y[*i].into()]);
+    }
+    for i in outliers.iter().take(100) {
+        table.push(vec!["Atípico".into(), stamp(s.x[*i], s.axis), s.y[*i].into()]);
+    }
+    out.tables.push(table);
+    if !outliers.is_empty() {
+        out.interpretation.push(format!("{} observaciones se apartan de lo esperado una vez descontadas tendencia y estacionalidad.", outliers.len()));
+    }
+}
+
+// ---------------------------------------------------------------- forecast
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ForecastMethod {
+    /// Compara los métodos en el tramo de validación y elige el mejor.
+    #[default]
+    Auto,
+    /// ARIMA/SARIMA; con variables exógenas, ARIMAX.
+    Arima,
+    /// Suavizado exponencial sin estacionalidad.
+    Ets,
+    /// Descomposición MSTL con ETS sobre la serie desestacionalizada.
+    MstlEts,
+}
+
+impl ForecastMethod {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automático",
+            Self::Arima => "ARIMA",
+            Self::Ets => "ETS",
+            Self::MstlEts => "MSTL + ETS",
+        }
+    }
+}
+
+fn default_horizon() -> usize {
+    12
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ForecastParams {
+    /// Columna de fecha u orden; vacía para usar el orden de las filas.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// Columna numérica que se pronostica.
+    pub value: String,
+    #[serde(default)]
+    pub method: ForecastMethod,
+    /// Periodos futuros que se pronostican.
+    #[serde(default = "default_horizon")]
+    pub horizon: usize,
+    /// Últimas observaciones reservadas para validar (0: sin validación).
+    #[serde(default)]
+    pub holdout: Option<usize>,
+    /// Periodos estacionales; vacío para detectarlos.
+    #[serde(default)]
+    pub periods: Vec<usize>,
+    /// Órdenes ARIMA; vacío para elegirlos por AICc.
+    #[serde(default)]
+    pub order: Option<Order>,
+    /// Variables explicativas (solo ARIMAX).
+    #[serde(default)]
+    pub exog: Vec<String>,
+    /// Valores futuros de cada variable explicativa, en el mismo orden que `exog`.
+    #[serde(default)]
+    pub future_exog: Vec<Vec<f64>>,
+}
+
+struct Path {
+    label: String,
+    fitted: Vec<f64>,
+    mean: Vec<f64>,
+    i80: (Vec<f64>, Vec<f64>),
+    i95: (Vec<f64>, Vec<f64>),
+    arima: Option<arima::ArimaFit>,
+    aicc: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Accuracy {
+    mae: f64,
+    rmse: f64,
+    mape: f64,
+    smape: f64,
+}
+
+fn accuracy(actual: &[f64], predicted: &[f64]) -> Accuracy {
+    let n = actual.len() as f64;
+    let sum = |f: &dyn Fn(f64, f64) -> f64| actual.iter().zip(predicted).map(|(a, p)| f(*a, *p)).sum::<f64>() / n;
+    Accuracy {
+        mae: sum(&|a, p| (a - p).abs()),
+        rmse: sum(&|a, p| (a - p).powi(2)).sqrt(),
+        // Undefined when some actual value is zero.
+        mape: if actual.contains(&0.0) { f64::NAN } else { sum(&|a, p| ((a - p) / a).abs()) },
+        smape: sum(&|a, p| if a == p { 0.0 } else { 2.0 * (a - p).abs() / (a.abs() + p.abs()) }),
+    }
+}
+
+struct Setup<'a> {
+    params: &'a ForecastParams,
+    periods: Vec<usize>,
+    strength: f64,
+    ctx: &'a RunContext,
+}
+
+fn run_method(m: ForecastMethod, y: &[f64], exog: &[Vec<f64>], future: &[Vec<f64>], h: usize, order: Option<Order>, s: &Setup) -> Result<Path> {
+    match m {
+        ForecastMethod::Arima | ForecastMethod::Auto => {
+            let names = &s.params.exog;
+            let fit = match order {
+                Some(o) => arima::fit(y, exog, names, o, o.d + o.sd == 1, s.ctx)?,
+                None => arima::auto(y, exog, names, s.periods.iter().copied().filter(|p| *p <= 60).max().unwrap_or(1), s.strength, s.ctx)?,
+            };
+            let f = fit.forecast(h, future)?;
+            Ok(Path {
+                label: if exog.is_empty() { fit.order.label() } else { format!("{} con {} regresores", fit.order.label(), exog.len()) },
+                fitted: fit.fitted.clone(),
+                i80: f.interval(0.80),
+                i95: f.interval(0.95),
+                mean: f.mean,
+                aicc: Some(fit.aicc),
+                arima: Some(fit),
+            })
+        }
+        ForecastMethod::Ets | ForecastMethod::MstlEts => {
+            let periods = if m == ForecastMethod::MstlEts { decompose::usable_periods(&s.periods, y.len()) } else { vec![] };
+            if m == ForecastMethod::MstlEts && periods.is_empty() {
+                return Err(StatError::invalid("MSTL + ETS necesita un periodo estacional; indícalo o usa ETS."));
+            }
+            let f = smoothing_forecast(y, &periods, h)?;
+            Ok(Path { label: f.label, fitted: f.fitted, mean: f.mean, i80: (f.low80, f.high80), i95: (f.low95, f.high95), arima: None, aicc: f.aicc })
+        }
+    }
+}
+
+pub fn forecast(t: &Table, p: &ForecastParams, ctx: &RunContext) -> Result<AnalysisResult> {
+    let s = load(t, p.time.as_ref(), &p.value, &p.exog)?;
+    let n = s.y.len();
+    if p.horizon == 0 || p.horizon > 5_000 {
+        return Err(StatError::invalid("El horizonte debe estar entre 1 y 5.000 periodos."));
+    }
+    if !p.exog.is_empty() && !matches!(p.method, ForecastMethod::Auto | ForecastMethod::Arima) {
+        return Err(StatError::invalid("Las variables explicativas solo se admiten con ARIMA (ARIMAX)."));
+    }
+    let holdout = p.holdout.unwrap_or_else(|| (n / 5).min(p.horizon.max(4)).min(n / 3));
+    if holdout > n / 2 {
+        return Err(StatError::invalid(format!("El tramo de validación no puede superar la mitad de la serie ({} observaciones).", n / 2)));
+    }
+    let periods = if p.periods.is_empty() { decompose::detect_periods(&s.y) } else { p.periods.clone() };
+    let periods = decompose::usable_periods(&periods, n - holdout);
+    let strength = match periods.iter().copied().filter(|p| *p <= 60).max() {
+        Some(per) => decompose::mstl(&s.y, &[per])?.seasonal_strength[0],
+        None => 0.0,
+    };
+    let setup = Setup { params: p, periods: periods.clone(), strength, ctx };
+    let train = n - holdout;
+    let (y_train, y_test) = s.y.split_at(train);
+    let cut = |from: usize, to: usize| s.exog.iter().map(|e| e[from..to].to_vec()).collect::<Vec<_>>();
+    let candidates = match p.method {
+        ForecastMethod::Auto if !p.exog.is_empty() => vec![ForecastMethod::Arima],
+        ForecastMethod::Auto if periods.is_empty() => vec![ForecastMethod::Ets, ForecastMethod::Arima],
+        ForecastMethod::Auto => vec![ForecastMethod::MstlEts, ForecastMethod::Arima, ForecastMethod::Ets],
+        m => vec![m],
+    };
+    let mut scored: Vec<(ForecastMethod, Path, Accuracy)> = Vec::new();
+    let mut failures = Vec::new();
+    if holdout > 0 {
+        for (i, m) in candidates.iter().enumerate() {
+            ctx.check()?;
+            ctx.progress(i as f64 / (candidates.len() + 1) as f64, "Validando métodos");
+            match run_method(*m, y_train, &cut(0, train), &cut(train, n), holdout, p.order, &setup) {
+                Ok(path) => {
+                    let a = accuracy(y_test, &path.mean);
+                    scored.push((*m, path, a));
+                }
+                Err(StatError::Cancelled) => return Err(StatError::Cancelled),
+                Err(e) if candidates.len() == 1 => return Err(e),
+                Err(e) => failures.push(format!("{}: {e}", m.label())),
+            }
+        }
+        scored.sort_by(|a, b| a.2.rmse.total_cmp(&b.2.rmse));
+    }
+    let method = scored.first().map_or(candidates[0], |b| b.0);
+    let mut warned = None;
+    let future = if p.exog.is_empty() {
+        vec![]
+    } else if p.future_exog.is_empty() {
+        warned = Some("No se han indicado valores futuros de las variables explicativas: la previsión supone que se mantienen en la media de los últimos valores observados.");
+        s.exog.iter().map(|e| vec![mean(&e[n - periods.first().copied().unwrap_or(1).min(n)..]); p.horizon]).collect()
+    } else {
+        p.future_exog.clone()
+    };
+    ctx.progress(0.8, "Ajustando el modelo final");
+    // The orders chosen on the training part are kept for the final fit.
+    let order = p.order.or_else(|| scored.first().and_then(|b| b.1.arima.as_ref()).map(|a| a.order));
+    let f = run_method(method, &s.y, &s.exog, &future, p.horizon, order, &setup)?;
+    let residuals: Vec<f64> = match &f.arima {
+        Some(a) => a.residuals.clone(),
+        None => s.y.iter().zip(&f.fitted).map(|(a, b)| a - b).filter(|v| v.is_finite()).collect(),
+    };
+
+    let mut out = AnalysisResult::new(Module::Models, format!("Previsión de {}", p.value));
+    out.subtitle = f.label.clone();
+    if let Some((_, _, a)) = scored.first() {
+        out.metrics.extend([
+            Metric::new("mae", "MAE (validación)", a.mae),
+            Metric::new("rmse", "RMSE (validación)", a.rmse),
+            Metric::new("mape", "MAPE (validación)", a.mape).format(Nf::Percent),
+            Metric::new("smape", "sMAPE (validación)", a.smape).format(Nf::Percent),
+        ]);
+    }
+    if let Some(a) = f.aicc {
+        out.metrics.push(Metric::new("aicc", "AICc", a));
+    }
+    out.metrics.push(Metric::new("n", "Observaciones", n).format(Nf::Integer));
+
+    let fx = future_axis(&s.x, s.axis, p.horizon);
+    // The band starts at the last observation so that both parts connect.
+    let join = |v: &[f64]| [&[s.y[n - 1]], v].concat();
+    let jx = join_x(s.x[n - 1], &fx);
+    out.charts.push(
+        line(
+            "forecast",
+            "Previsión con bandas del 80 % y 95 %",
+            s.axis,
+            vec![
+                LineSeries::new("Observado", &s.x, &s.y),
+                LineSeries::new("Ajustado", &s.x, &f.fitted).dashed(),
+                LineSeries::new("Previsión", &jx, &join(&f.mean)),
+            ],
+            vec![Band::new("95 %", &jx, &join(&f.i95.0), &join(&f.i95.1)), Band::new("80 %", &jx, &join(&f.i80.0), &join(&f.i80.1))],
+            vec![],
+            if holdout > 0 { vec![Marker::x(s.x[train], "Inicio de validación")] } else { vec![] },
+        )
+        .labels(if s.axis == AxisKind::Time { "Fecha" } else { "Periodo" }, &p.value),
+    );
+    let mut table = ResultTable::new(
+        "forecast",
+        "Previsión",
+        &[("Momento", Nf::Auto), ("Previsión", Nf::Auto), ("80 % inf.", Nf::Auto), ("80 % sup.", Nf::Auto), ("95 % inf.", Nf::Auto), ("95 % sup.", Nf::Auto)],
+    );
+    for i in 0..p.horizon.min(500) {
+        table.push(vec![stamp(fx[i], s.axis), f.mean[i].into(), f.i80.0[i].into(), f.i80.1[i].into(), f.i95.0[i].into(), f.i95.1[i].into()]);
+    }
+    out.tables.push(table);
+    if let Some(a) = &f.arima {
+        let mut table = ResultTable::new("parameters", "Parámetros del modelo", &[("Parámetro", Nf::Auto), ("Estimación", Nf::Auto), ("Error est.", Nf::Auto), ("z", Nf::Auto), ("Valor p", Nf::PValue)]);
+        for q in &a.parameters {
+            table.push(vec![q.name.as_str().into(), q.estimate.into(), q.std_error.into(), q.z.into(), q.p_value.into()]);
+        }
+        table.push(vec!["σ²".into(), a.sigma2.into(), Cell::Null, Cell::Null, Cell::Null]);
+        out.tables.push(table);
+    }
+    if !scored.is_empty() {
+        let mut table = ResultTable::new(
+            "accuracy",
+            &format!("Error en las últimas {holdout} observaciones"),
+            &[("Método", Nf::Auto), ("MAE", Nf::Auto), ("RMSE", Nf::Auto), ("MAPE", Nf::Percent), ("sMAPE", Nf::Percent)],
+        )
+        .section(Section::Validation);
+        for (_, path, a) in &scored {
+            table.push(vec![path.label.as_str().into(), a.mae.into(), a.rmse.into(), a.mape.into(), a.smape.into()]);
+        }
+        let per = periods.last().copied().unwrap_or(1);
+        let naive: Vec<f64> = (0..holdout).map(|i| y_train[train - per + i % per]).collect();
+        let a = accuracy(y_test, &naive);
+        table.push(vec![if per > 1 { "Referencia: repetir el último ciclo" } else { "Referencia: repetir el último valor" }.into(), a.mae.into(), a.rmse.into(), a.mape.into(), a.smape.into()]);
+        out.tables.push(table);
+        let (_, best, acc) = &scored[0];
+        let from = train.saturating_sub(4 * holdout);
+        let tx = &s.x[train..];
+        out.charts.push(
+            line(
+                "holdout",
+                "Validación: observado frente a previsto",
+                s.axis,
+                vec![LineSeries::new("Observado", &s.x[from..], &s.y[from..]), LineSeries::new(&best.label, tx, &best.mean).dashed()],
+                vec![Band::new("95 %", tx, &best.i95.0, &best.i95.1)],
+                vec![],
+                vec![Marker::x(s.x[train], "Inicio de validación")],
+            )
+            .section(Section::Validation),
+        );
+        let covered = (0..holdout).filter(|i| y_test[*i] >= best.i95.0[*i] && y_test[*i] <= best.i95.1[*i]).count();
+        let share = covered as f64 / holdout as f64;
+        out.assumptions.push(check(
+            "coverage",
+            "Cobertura del intervalo",
+            if share >= 0.85 { Status::Ok } else if share >= 0.6 { Status::Warn } else { Status::Violated },
+            format!("El {} de las observaciones de validación cae dentro del intervalo del 95 %.", pct(share, 0)),
+        ));
+        let better = acc.rmse < a.rmse;
+        out.assumptions.push(check(
+            "benchmark",
+            "Mejora sobre la referencia",
+            if better { Status::Ok } else { Status::Warn },
+            if better {
+                format!("El modelo reduce el RMSE un {} respecto a repetir el pasado.", pct(1.0 - acc.rmse / a.rmse, 0))
+            } else {
+                "El modelo no mejora a la referencia ingenua en el tramo de validación: desconfía de su detalle.".to_string()
+            },
+        ));
+    }
+    residual_diagnostics(&mut out, &residuals, f.arima.as_ref().map_or(0, |a| a.order.p + a.order.q + a.order.sp + a.order.sq), periods.first().copied().unwrap_or(1));
+    let (a, b) = (f.mean[0], f.mean[p.horizon - 1]);
+    out.interpretation.push(format!(
+        "{} pronostica {} para el primer periodo y {} para el último del horizonte (intervalo del 95 %: de {} a {}).",
+        f.label, auto(a), auto(b), auto(f.i95.0[p.horizon - 1]), auto(f.i95.1[p.horizon - 1])
+    ));
+    if let Some((_, _, a)) = scored.first() {
+        out.interpretation.push(format!(
+            "En las {holdout} observaciones reservadas el error medio absoluto fue {}{}.",
+            auto(a.mae),
+            if a.mape.is_finite() { format!(" ({} en términos relativos)", pct(a.mape, 1)) } else { String::new() }
+        ));
+    }
+    if !periods.is_empty() {
+        out.interpretation.push(format!("Estacionalidad considerada: {}.", periods.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")));
+    }
+    if let Some(w) = warned {
+        out.assumptions.push(check("future_exog", "Valores futuros de los regresores", Status::Warn, w));
+    }
+    out.interpretation.extend(failures.into_iter().map(|f| format!("Método descartado. {f}")));
+    out.interpretation.extend(s.notes);
+    out.payload = json!({ "method": method, "periods": periods, "holdout": holdout, "n": n, "order": f.arima.as_ref().map(|a| a.order) });
+    Ok(out)
+}
+
+fn join_x(last: f64, fx: &[f64]) -> Vec<f64> {
+    std::iter::once(last).chain(fx.iter().copied()).collect()
+}
+
+/// Residual correlogram, QQ-plot and the usual whiteness checks.
+fn residual_diagnostics(out: &mut AnalysisResult, e: &[f64], fitted: usize, period: usize) {
+    let n = e.len();
+    if n < 12 {
+        return;
+    }
+    let lags = acf_lags(n, period).min(40);
+    out.charts.push(correlogram("residual_acf", "Autocorrelación de los residuos", &tsa::acf(e, lags), n));
+    push_qq(out, e);
+    let l = if period > 1 { (2 * period).min(n / 5) } else { 10.min(n / 5) }.max(fitted + 1).max(1);
+    let lb = tsa::ljung_box(e, l, fitted);
+    let mut c = if lb.p_value >= 0.05 {
+        check("whiteness", "Residuos sin autocorrelación", Status::Ok, format!("Ljung-Box con {l} retardos: {}. No queda estructura temporal apreciable.", p_value(lb.p_value)))
+    } else {
+        check(
+            "whiteness",
+            "Residuos sin autocorrelación",
+            if lb.p_value < 0.001 { Status::Violated } else { Status::Warn },
+            format!("Ljung-Box con {l} retardos: {}. Queda estructura sin modelizar y los intervalos pueden ser demasiado estrechos.", p_value(lb.p_value)),
+        )
+    };
+    (c.statistic, c.p_value) = (Some(lb.statistic).filter(|v| v.is_finite()), Some(lb.p_value).filter(|v| v.is_finite()));
+    out.assumptions.push(c);
+    if let Ok((test, r)) = recommended(e) {
+        let mut c = if r.p_value >= 0.05 {
+            check("normality", "Normalidad de los residuos", Status::Ok, format!("{test}: {}. Los intervalos son fiables.", p_value(r.p_value)))
+        } else {
+            check("normality", "Normalidad de los residuos", Status::Warn, format!("{test}: {}. La previsión central es válida, pero los intervalos son aproximados.", p_value(r.p_value)))
+        };
+        (c.statistic, c.p_value) = (Some(r.statistic), Some(r.p_value));
+        out.assumptions.push(c);
+    }
+}
+
+fn push_qq(out: &mut AnalysisResult, e: &[f64]) {
+    let q = qq_plot(e);
+    out.charts.push(
+        Chart::new(
+            "residual_qq",
+            "QQ-plot de los residuos",
+            ChartData::Scatter {
+                points: vec![PointSet::new("Residuos", &q.theoretical, &q.sample)],
+                lines: vec![LineSeries::new("Referencia", &q.theoretical, &q.line).dashed()],
+                bands: vec![Band::new("Banda 95%", &q.theoretical, &q.lower, &q.upper)],
+                markers: vec![],
+                vectors: vec![],
+            },
+        )
+        .labels("Cuantiles teóricos", "Residuo")
+        .section(Section::Diagnostics),
+    );
+}
+
+// ------------------------------------------------------------------- garch
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReturnsTransform {
+    /// La columna ya contiene rentabilidades.
+    #[default]
+    None,
+    /// Rentabilidades logarítmicas a partir de precios positivos.
+    Log,
+    /// Rentabilidades simples a partir de precios.
+    Simple,
+}
+
+fn default_garch_horizon() -> usize {
+    20
+}
+fn default_periods_per_year() -> f64 {
+    252.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GarchParams {
+    /// Columna de fecha u orden; vacía para usar el orden de las filas.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// Columna de rentabilidades o de precios.
+    pub value: String,
+    #[serde(default)]
+    pub transform: ReturnsTransform,
+    /// Periodos futuros de volatilidad.
+    #[serde(default = "default_garch_horizon")]
+    pub horizon: usize,
+    /// Periodos por año para anualizar (252 en datos diarios de mercado).
+    #[serde(default = "default_periods_per_year")]
+    pub periods_per_year: f64,
+}
+
+pub fn volatility(t: &Table, p: &GarchParams, _ctx: &RunContext) -> Result<AnalysisResult> {
+    if p.horizon == 0 || p.horizon > 5_000 || !(p.periods_per_year > 0.0 && p.periods_per_year.is_finite()) {
+        return Err(StatError::invalid("Revisa el horizonte (1 a 5.000) y los periodos por año (mayor que 0)."));
+    }
+    let s = load(t, p.time.as_ref(), &p.value, &[])?;
+    let (x, r) = match p.transform {
+        ReturnsTransform::None => (s.x.clone(), s.y.clone()),
+        k => {
+            if s.y.iter().any(|v| *v <= 0.0) {
+                return Err(StatError::invalid("Los precios deben ser positivos para calcular rentabilidades."));
+            }
+            let f = |w: &[f64]| if k == ReturnsTransform::Log { (w[1] / w[0]).ln() } else { w[1] / w[0] - 1.0 };
+            (s.x[1..].to_vec(), s.y.windows(2).map(f).collect())
+        }
+    };
+    let n = r.len();
+    let g = garch::fit(&r)?;
+    let annual = p.periods_per_year.sqrt();
+    let vol: Vec<f64> = g.conditional_variance.iter().map(|v| v.sqrt() * annual).collect();
+    let ahead: Vec<f64> = g.forecast(p.horizon).iter().map(|v| v.sqrt() * annual).collect();
+    let long_run = g.unconditional_variance.sqrt() * annual;
+    let mut out = AnalysisResult::new(Module::Models, format!("Volatilidad GARCH(1,1) · {}", p.value));
+    out.metrics = vec![
+        Metric::new("persistence", "Persistencia (α + β)", g.persistence),
+        Metric::new("current_vol", "Volatilidad actual anualizada", vol[n - 1]).format(Nf::Percent),
+        Metric::new("long_run_vol", "Volatilidad de largo plazo", long_run).format(Nf::Percent),
+        Metric::new("half_life", "Vida media (periodos)", g.half_life),
+        Metric::new("aic", "AIC", g.aic),
+        Metric::new("bic", "BIC", g.bic),
+        Metric::new("n", "Observaciones", n).format(Nf::Integer),
+    ];
+    let mut table = ResultTable::new("parameters", "Parámetros (errores robustos)", &[("Parámetro", Nf::Auto), ("Estimación", Nf::Auto), ("Error est.", Nf::Auto), ("Valor p", Nf::PValue)]);
+    for q in &g.parameters {
+        table.push(vec![q.name.into(), q.estimate.into(), q.std_error.into(), q.p_value.into()]);
+    }
+    out.tables.push(table);
+    let fx = future_axis(&x, s.axis, p.horizon);
+    let mut table = ResultTable::new("forecast", "Volatilidad prevista", &[("Momento", Nf::Auto), ("Volatilidad del periodo", Nf::Percent), ("Anualizada", Nf::Percent)]);
+    for i in 0..p.horizon.min(500) {
+        table.push(vec![stamp(fx[i], s.axis), (ahead[i] / annual).into(), ahead[i].into()]);
+    }
+    out.tables.push(table);
+    let joined: Vec<f64> = std::iter::once(vol[n - 1]).chain(ahead.iter().copied()).collect();
+    out.charts.push(line(
+        "volatility",
+        "Volatilidad condicional anualizada",
+        s.axis,
+        vec![LineSeries::new("Estimada", &x, &vol), LineSeries::new("Prevista", &join_x(x[n - 1], &fx), &joined)],
+        vec![],
+        vec![],
+        vec![Marker::y(long_run, "Largo plazo")],
+    ));
+    let mu = g.parameters[0].estimate;
+    let edge = |k: f64| g.conditional_variance.iter().map(|v| mu + k * v.sqrt()).collect::<Vec<_>>();
+    out.charts.push(line("returns", "Rentabilidades y banda de ±2 desviaciones condicionales", s.axis, vec![LineSeries::new("Rentabilidad", &x, &r)], vec![Band::new("± 2σ", &x, &edge(-2.0), &edge(2.0))], vec![], vec![]));
+    let lags = acf_lags(n, 1);
+    let squares: Vec<f64> = g.standardized.iter().map(|z| z * z).collect();
+    let raw: Vec<f64> = r.iter().map(|v| (v - mu).powi(2)).collect();
+    out.charts.push(correlogram("acf_squares_raw", "ACF de las rentabilidades al cuadrado", &tsa::acf(&raw, lags), n));
+    out.charts.push(correlogram("acf_squares", "ACF de los residuos estandarizados al cuadrado", &tsa::acf(&squares, lags), n));
+    push_qq(&mut out, &g.standardized);
+    let before = tsa::ljung_box(&raw, 10, 0);
+    let after = tsa::ljung_box(&squares, 10, 0);
+    let light = |key: &str, name: &str, status: Status, text: String, r: &tsa::Portmanteau| AssumptionCheck { statistic: Some(r.statistic), p_value: Some(r.p_value), ..check(key, name, status, text) };
+    out.assumptions.push(if before.p_value < 0.05 {
+        light("arch", "Efectos ARCH", Status::Ok, format!("La volatilidad se agrupa en el tiempo ({}): el modelo está justificado.", p_value(before.p_value)), &before)
+    } else {
+        light("arch", "Efectos ARCH", Status::Warn, format!("No hay agrupación clara de la volatilidad ({}): una varianza constante podría bastar.", p_value(before.p_value)), &before)
+    });
+    out.assumptions.push(if after.p_value >= 0.05 {
+        light("whiteness", "Varianza bien modelizada", Status::Ok, format!("No queda dependencia en los residuos al cuadrado ({}).", p_value(after.p_value)), &after)
+    } else {
+        light("whiteness", "Varianza bien modelizada", Status::Warn, format!("Queda dependencia en los residuos al cuadrado ({}).", p_value(after.p_value)), &after)
+    });
+    out.assumptions.push(check(
+        "persistence",
+        "Persistencia",
+        if g.persistence < 0.99 { Status::Ok } else { Status::Warn },
+        if g.persistence < 0.99 { format!("α + β = {}: la volatilidad vuelve a su nivel de largo plazo.", num(g.persistence, 3)) } else { format!("α + β = {}: los choques apenas se disipan y el nivel de largo plazo es poco fiable.", num(g.persistence, 4)) },
+    ));
+    if p.transform == ReturnsTransform::None && r.iter().all(|v| *v > 0.0) {
+        let mut c = check("returns", "Tipo de dato", Status::Violated, format!("Todos los valores de «{}» son positivos: parece una serie de precios, no de rentabilidades.", p.value));
+        c.action = Some(QuickAction { label: "Usar rentabilidades logarítmicas".into(), kind: "models.garch".into(), params: json!({ "transform": "log" }) });
+        out.assumptions.push(c);
+    }
+    let sd = std_dev(&r) * annual;
+    out.interpretation.push(format!("La volatilidad anualizada actual es del {}, {} que la de largo plazo ({}); la muestral es del {}.", pct(vol[n - 1], 1), if vol[n - 1] > long_run { "mayor" } else { "menor" }, pct(long_run, 1), pct(sd, 1)));
+    out.interpretation.push(format!("Un choque de volatilidad tarda unos {} periodos en reducirse a la mitad.", num(g.half_life, 1)));
+    out.interpretation.push(format!("En {} periodos el modelo espera una volatilidad anualizada del {}.", p.horizon, pct(ahead[p.horizon - 1], 1)));
+    out.interpretation.extend(s.notes);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stataxis_core::rng::{open_uniform, seeded_rng};
+    use stataxis_core::table::epoch_ms;
+    use stataxis_core::Column;
+
+    fn monthly(n: usize) -> Table {
+        let mut r = seeded_rng(1, 0);
+        let dates = (0..n as i64).map(|i| Some(epoch_ms(2010 + i / 12, i % 12 + 1, 1))).collect();
+        let x: Vec<f64> = (0..n).map(|_| open_uniform(&mut r)).collect();
+        let y: Vec<f64> = (0..n).map(|i| 100.0 + 0.5 * i as f64 + 10.0 * (i as f64 / 12.0 * std::f64::consts::TAU).sin() + 5.0 * x[i] + open_uniform(&mut r)).collect();
+        Table::new(vec![Column { name: "fecha".into(), data: ColumnData::Datetime(dates) }, Column::numeric("y", y), Column::numeric("x", x)])
+    }
+
+    fn params(method: ForecastMethod) -> ForecastParams {
+        ForecastParams { time: Some("fecha".into()), value: "y".into(), method, horizon: 12, holdout: Some(12), periods: vec![12], order: None, exog: vec![], future_exog: vec![] }
+    }
+
+    #[test]
+    fn decomposes_and_reports_stationarity() {
+        let t = monthly(120);
+        let r = decomposition(&t, &DecomposeParams { time: Some("fecha".into()), value: "y".into(), periods: vec![] }, &RunContext::default()).unwrap();
+        assert!(r.metric("seasonal_strength_12").unwrap() > 0.8);
+        assert_eq!(r.charts[0].id, "series");
+        assert_eq!(r.tables.iter().find(|t| t.id == "stationarity").unwrap().rows.len(), 4);
+    }
+
+    #[test]
+    fn forecasts_beat_the_benchmark() {
+        let t = monthly(120);
+        let r = forecast(&t, &params(ForecastMethod::MstlEts), &RunContext::default()).unwrap();
+        assert!(r.metric("mape").unwrap() < 0.05);
+        assert_eq!(r.tables[0].rows[0][0], Cell::from("2020-01-01"));
+        let o = Order { q: 1, sd: 1, sq: 1, period: 12, ..Order::default() };
+        let p = ForecastParams { order: Some(o), exog: vec!["x".into()], ..params(ForecastMethod::Arima) };
+        let r = forecast(&t, &p, &RunContext::default()).unwrap();
+        assert!(r.metric("rmse").unwrap() < 1.0);
+        assert!(r.assumptions.iter().any(|a| a.key == "future_exog"));
+        assert!(forecast(&t, &ForecastParams { holdout: Some(100), ..params(ForecastMethod::Ets) }, &RunContext::default()).is_err());
+    }
+
+    #[test]
+    fn accuracy_measures() {
+        let a = accuracy(&[100.0, 200.0], &[110.0, 180.0]);
+        assert!((a.mae - 15.0).abs() < 1e-12 && (a.rmse - 250f64.sqrt()).abs() < 1e-12);
+        assert!((a.mape - 0.1).abs() < 1e-12 && (a.smape - (20.0 / 210.0 + 40.0 / 380.0) / 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn axis_and_gaps() {
+        let x = [epoch_ms(2023, 11, 30), epoch_ms(2023, 12, 31), epoch_ms(2024, 1, 31)].map(|v| v as f64);
+        assert_eq!(future_axis(&x, AxisKind::Time, 2), [epoch_ms(2024, 2, 29) as f64, epoch_ms(2024, 3, 31) as f64]);
+        assert_eq!(future_axis(&[1.0, 2.0, 3.0], AxisKind::Value, 2), [4.0, 5.0]);
+        let mut v = [f64::NAN, 1.0, f64::NAN, 3.0, f64::NAN];
+        interpolate(&mut v);
+        assert_eq!(v, [1.0, 1.0, 2.0, 3.0, 3.0]);
+        let t = Table::new(vec![Column::numeric("t", (0..20).rev().map(|i| (i / 2) as f64).collect()), Column::numeric("y", (0..20).map(f64::from).collect())]);
+        let s = load(&t, Some(&"t".to_string()), "y", &[]).unwrap();
+        assert_eq!((s.x.len(), s.y[0], s.notes.len()), (10, 37.0, 1));
+    }
+
+    #[test]
+    fn garch_flags_prices() {
+        let mut r = seeded_rng(3, 0);
+        let (mut price, mut h) = (100.0, 1e-4f64);
+        let v: Vec<f64> = (0..3_000)
+            .map(|_| {
+                let e = h.sqrt() * stataxis_stats::dist::norm_quantile(open_uniform(&mut r));
+                h = 1e-5 + 0.1 * e * e + 0.8 * h;
+                price *= e.exp();
+                price
+            })
+            .collect();
+        let t = Table::new(vec![Column::numeric("p", v)]);
+        let p = GarchParams { time: None, value: "p".into(), transform: ReturnsTransform::None, horizon: 5, periods_per_year: 252.0 };
+        let a = volatility(&t, &p, &RunContext::default()).unwrap();
+        assert!(a.assumptions.iter().any(|a| a.key == "returns" && a.action.is_some()));
+        let b = volatility(&t, &GarchParams { transform: ReturnsTransform::Log, ..p }, &RunContext::default()).unwrap();
+        let sd = 0.01 * 252f64.sqrt();
+        assert!((b.metric("long_run_vol").unwrap() / sd - 1.0).abs() < 0.15, "{:?}", b.metrics);
+    }
+}

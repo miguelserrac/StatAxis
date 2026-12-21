@@ -1,0 +1,24 @@
+[package]
+name = "stataxis-optim"
+description = "Linear, mixed-integer and quadratic optimisation with sensitivity analysis for StatAxis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stataxis-core = { workspace = true }
+stataxis-stats = { workspace = true }
+clarabel = { workspace = true }
+faer = { workspace = true }
+microlp = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+highs = { workspace = true, optional = true }
+
+[features]
+default = []
+highs = ["dep:highs"]

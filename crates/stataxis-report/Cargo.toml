@@ -1,0 +1,20 @@
+[package]
+name = "stataxis-report"
+description = "Report notebook and HTML, Markdown, JSON and XLSX exporters for StatAxis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stataxis-core = { workspace = true }
+rust_xlsxwriter = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+calamine = { workspace = true }
+tempfile = { workspace = true }

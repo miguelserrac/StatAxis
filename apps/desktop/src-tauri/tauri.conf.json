@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "StatAxis",
+  "version": "0.1.0",
+  "identifier": "com.axissuite.stataxis",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "StatAxis",
+        "width": 1440,
+        "height": 900,
+        "preventOverflow": true,
+        "minWidth": 1024,
+        "minHeight": 640,
+        "center": true,
+        "decorations": false,
+        "shadow": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Miguel Serra Cortés",
+    "copyright": "Copyright © 2026 Miguel Serra Cortés",
+    "license": "MIT",
+    "licenseFile": "../../../LICENSE",
+    "category": "Productivity",
+    "shortDescription": "Estación de trabajo estadística",
+    "longDescription": "Estadística, modelos, series temporales, riesgo y optimización en un equipo local.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "languages": ["Spanish"], "displayLanguageSelector": false }
+    },
+    "fileAssociations": [{ "ext": ["stataxis"], "name": "Proyecto de StatAxis", "role": "Editor" }]
+  }
+}

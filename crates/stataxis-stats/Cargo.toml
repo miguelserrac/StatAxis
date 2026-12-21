@@ -1,0 +1,18 @@
+[package]
+name = "stataxis-stats"
+description = "Descriptive statistics, hypothesis tests, distribution fitting and assumption engine for StatAxis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stataxis-core = { workspace = true }
+faer = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+statrs = { workspace = true }
+schemars = { workspace = true }

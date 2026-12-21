@@ -1,0 +1,21 @@
+[package]
+name = "stataxis-models"
+description = "Regression, multivariate and time series models for StatAxis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stataxis-core = { workspace = true }
+stataxis-stats = { workspace = true }
+augurs = { workspace = true }
+faer = { workspace = true }
+rand = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+statrs = { workspace = true }
+schemars = { workspace = true }

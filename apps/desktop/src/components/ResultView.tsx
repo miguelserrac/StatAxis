@@ -1,0 +1,317 @@
+import { ArrowRight, Maximize2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { call } from "../lib/api";
+import { auto, display, num, pct } from "../lib/format";
+import { attempt, patch, run, useStore } from "../lib/store";
+import type { Assumption, Chart, Metric, QuickAction, ResultRecord, Section } from "../lib/types";
+import { ChartView } from "./Charts";
+import { TableView } from "./Tables";
+import { Button, cx, IconButton, Modal, NumberInput, Slider, StatusIcon, statusStyle } from "./ui";
+
+const TONE = { ok: "text-ok", warn: "text-warn", violated: "text-bad" } as const;
+
+/** Millions are abbreviated; the exact figure is in the tooltip. */
+function brief(m: Metric): string {
+  const big = typeof m.value === "number" && ["auto", "money"].includes(m.format) && Math.abs(m.value) >= 1e6 && Math.abs(m.value) < 1e12;
+  return big ? `${num((m.value as number) / 1e6, 2)} M` : display(m.value, m.format);
+}
+
+export function Kpis({ metrics }: { metrics: Metric[] }) {
+  if (!metrics.length) return null;
+  return (
+    <dl className="card mb-3 flex flex-wrap overflow-hidden">
+      {metrics.map((m) => (
+        <div key={m.key} className="-ml-px -mt-px min-w-[104px] flex-1 border-l border-t border-line px-3 py-2">
+          <dt className="truncate text-[11px] text-ink-3" title={m.label}>
+            {m.label}
+          </dt>
+          <dd className={cx("selectable truncate text-[16px] font-semibold leading-6", typeof m.value === "number" && "num", m.tone && TONE[m.tone])} title={display(m.value, m.format)}>
+            {brief(m)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function applyAction(r: ResultRecord, a: QuickAction) {
+  void run(a.kind, a.kind === r.kind ? a.params : { ...r.params, ...a.params });
+}
+
+/** Problems first; what is fine is summarised in one line. */
+export function Assumptions({ record, all }: { record: ResultRecord; all?: boolean }) {
+  const list = all ? record.assumptions : record.assumptions.filter((a) => a.status !== "ok");
+  const fine = record.assumptions.length - record.assumptions.filter((a) => a.status !== "ok").length;
+  if (!record.assumptions.length) return null;
+  if (!list.length)
+    return (
+      <p className="mb-3 flex items-center gap-2 rounded-lg border border-line bg-ok-soft px-3 py-2">
+        <StatusIcon status="ok" />
+        {record.assumptions.length === 1 ? "La comprobación realizada se cumple." : `Se cumplen las ${record.assumptions.length} comprobaciones realizadas.`}
+      </p>
+    );
+  return (
+    <ul className="card mb-3 divide-y divide-line overflow-hidden">
+      {list.map((a: Assumption) => (
+        <li key={a.key} className={cx("flex items-start gap-2.5 px-3 py-2", statusStyle(a.status).soft)}>
+          <span className="mt-0.5">
+            <StatusIcon status={a.status} />
+          </span>
+          <div className="selectable min-w-0 flex-1">
+            <span className="font-semibold">{a.name}</span>
+            {a.statistic !== null && <span className="num ml-2 text-[11px] text-ink-2">est. {auto(a.statistic)}</span>}
+            {a.p_value !== null && <span className="num ml-2 text-[11px] text-ink-2">p {a.p_value < 0.001 ? "< 0,001" : `= ${num(a.p_value, 4)}`}</span>}
+            <p className="text-ink-2">{a.explanation}</p>
+          </div>
+          {a.action && (
+            <Button onClick={() => applyAction(record, a.action!)} title="Vuelve a ejecutar el análisis con esta opción">
+              {a.action.label}
+              <ArrowRight size={13} aria-hidden />
+            </Button>
+          )}
+        </li>
+      ))}
+      {!all && fine > 0 && <li className="px-3 py-1.5 text-[11.5px] text-ink-3">{fine === 1 ? "Otra comprobación se cumple." : `Otras ${fine} comprobaciones se cumplen.`} Detalle en Diagnósticos.</li>}
+    </ul>
+  );
+}
+
+function ChartCard({ chart, wide, onPick, onZoom }: { chart: Chart; wide: boolean; onPick?: (x: number, y: number) => void; onZoom: () => void }) {
+  return (
+    <figure className={cx("card min-w-0", wide && "col-span-full")}>
+      <figcaption className="flex h-8 items-center justify-between pl-3 pr-1.5">
+        <span className="truncate text-[12.5px] font-semibold">{chart.title}</span>
+        <IconButton icon={Maximize2} size={13} label="Ampliar gráfico" onClick={onZoom} />
+      </figcaption>
+      <div className="px-2 pb-2">
+        <ChartView chart={chart} onPick={onPick} />
+      </div>
+    </figure>
+  );
+}
+
+function ChartsGrid({ record, section }: { record: ResultRecord; section: Section }) {
+  const [zoom, setZoom] = useState<Chart | null>(null);
+  const charts = record.charts.filter((c) => c.section === section);
+  if (!charts.length) return null;
+  const isWide = (c: Chart) => (c.data.type === "line" && c.data.x_axis === "time") || ["graph", "dendrogram"].includes(c.data.type) || (c.data.type === "heatmap" && c.data.x.length > 8);
+  const narrow = charts.filter((c) => !isWide(c));
+  const pick = (c: Chart) =>
+    record.kind === "stats.correlation" && c.id === "heatmap" && c.data.type === "heatmap" && record.dataset_id
+      ? (x: number, y: number) => {
+          const d = c.data as Extract<Chart["data"], { type: "heatmap" }>;
+          if (d.x[x] !== d.y[y]) void attempt(async () => setZoom(await call<Chart>("scatter", { id: record.dataset_id, x: d.x[x], y: d.y[y] })));
+        }
+      : undefined;
+  return (
+    <>
+      <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))] gap-3">
+        {charts.map((c) => (
+          <ChartCard key={c.id} chart={c} wide={isWide(c) || (narrow.length % 2 === 1 && c === narrow[narrow.length - 1])} onPick={pick(c)} onZoom={() => setZoom(c)} />
+        ))}
+      </div>
+      {record.kind === "stats.correlation" && section === "summary" && <p className="mb-3 text-[11.5px] text-ink-3">Pulsa una celda para ver la dispersión de ese par con su recta de regresión.</p>}
+      {zoom && (
+        <Modal title={zoom.title} width={1180} onClose={() => setZoom(null)}>
+          <ChartView chart={zoom} height={Math.min(620, innerHeight * 0.65)} onPick={pick(zoom)} />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function Interpretation({ record }: { record: ResultRecord }) {
+  if (!record.interpretation.length) return null;
+  return (
+    <section className="card mb-3 border-l-[3px] border-l-accent px-4 py-3">
+      <h3 className="mb-1 font-semibold">Interpretación</h3>
+      <div className="selectable max-w-[82ch] space-y-1.5 leading-relaxed text-ink-2">
+        {record.interpretation.map((t, i) => (
+          <p key={i}>{t}</p>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+interface Cut {
+  threshold: number;
+  tp: number;
+  fp: number;
+  tn: number;
+  fn_: number;
+}
+/** Classification threshold evaluated live from the counts sent by the engine. */
+function ThresholdPanel({ record }: { record: ResultRecord }) {
+  const cuts = record.payload.thresholds as Cut[];
+  const [t, setT] = useState<number>(record.payload.threshold ?? 0.5);
+  useEffect(() => setT(record.payload.threshold ?? 0.5), [record]);
+  const c = cuts.reduce((a, b) => (Math.abs(b.threshold - t) < Math.abs(a.threshold - t) ? b : a));
+  const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
+  const precision = ratio(c.tp, c.tp + c.fp), recall = ratio(c.tp, c.tp + c.fn_);
+  const f1 = precision !== null && recall !== null && precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : null;
+  const total = c.tp + c.fp + c.tn + c.fn_;
+  const metrics: [string, number | null][] = [["Precisión", precision], ["Sensibilidad (recall)", recall], ["Especificidad", ratio(c.tn, c.tn + c.fp)], ["F1", f1], ["Exactitud", ratio(c.tp + c.tn, total)]];
+  const cell = (label: string, v: number, good: boolean) => (
+    <td className={cx("border border-line px-3 py-1.5 text-right", good ? "bg-ok-soft" : "bg-bad-soft")}>
+      <span className="num text-[15px] font-semibold">{num(v, 0)}</span>
+      <span className="block text-[11px] text-ink-2">{label}</span>
+    </td>
+  );
+  return (
+    <section className="card mb-3 p-3">
+      <div className="mb-2 flex items-center gap-3">
+        <h3 className="shrink-0 font-semibold">Umbral de clasificación</h3>
+        <Slider label="Umbral de clasificación" min={0} max={1} step={0.01} value={t} onChange={setT} onCommit={() => patch(record.kind, { threshold: t })} />
+        <span className="num w-10 text-right text-[15px] font-semibold">{num(t, 2)}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <table className="border-collapse text-[12px]">
+          <thead>
+            <tr className="text-ink-3">
+              <td />
+              <th className="px-3 font-normal">Predice «{record.payload.positive}»</th>
+              <th className="px-3 font-normal">Predice lo contrario</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th className="pr-3 text-right font-normal text-ink-3">Es «{record.payload.positive}»</th>
+              {cell("aciertos", c.tp, true)}
+              {cell("falsos negativos", c.fn_, false)}
+            </tr>
+            <tr>
+              <th className="pr-3 text-right font-normal text-ink-3">No lo es</th>
+              {cell("falsos positivos", c.fp, false)}
+              {cell("aciertos", c.tn, true)}
+            </tr>
+          </tbody>
+        </table>
+        <dl className="grid flex-1 grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-3">
+          {metrics.map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-[11px] text-ink-3">{k}</dt>
+              <dd className="num text-[15px] font-semibold">{v === null ? "—" : pct(v, 1)}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
+  );
+}
+
+interface Output {
+  name: string;
+  label: string;
+  threshold: number | null;
+  goal: "higher" | "lower";
+  undefined: number;
+  quantiles: number[];
+}
+/** Share of the distribution above a value, interpolating its quantiles. */
+export function shareAbove(q: number[], v: number): number {
+  if (v <= q[0]) return v < q[0] ? 1 : 1 - q.filter((x) => x === q[0]).length / q.length;
+  if (v >= q[q.length - 1]) return 0;
+  let i = q.length - 1;
+  while (q[i] > v) i--;
+  return 1 - (i + (q[i + 1] > q[i] ? (v - q[i]) / (q[i + 1] - q[i]) : 0)) / (q.length - 1);
+}
+function RiskThresholds({ record }: { record: ResultRecord }) {
+  const outputs = record.payload.outputs as Output[];
+  const [at, setAt] = useState<Record<string, number>>({});
+  useEffect(() => setAt({}), [record]);
+  return (
+    <section className="card mb-3 overflow-hidden">
+      <h3 className="border-b border-line px-3 py-1.5 font-semibold">Probabilidad de superar un umbral</h3>
+      <table className="w-full text-left">
+        <tbody>
+          {outputs.map((o) => {
+            const v = at[o.name] ?? o.threshold ?? 0;
+            const above = shareAbove(o.quantiles, v) * (1 - o.undefined);
+            return (
+              <tr key={o.name} className="border-b border-line last:border-0">
+                <th className="px-3 py-1 font-normal">{o.label}</th>
+                <td className="w-40 py-1">
+                  <NumberInput label={`Umbral de ${o.label}`} value={v} onChange={(x) => setAt({ ...at, [o.name]: x ?? 0 })} />
+                </td>
+                <td className="num w-60 px-3 text-right">
+                  P({o.name} &gt; {auto(v)}) = <b>{pct(above, 1)}</b>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/** Holdout size of a forecast; the model is fitted again on release. */
+function HoldoutPanel({ record }: { record: ResultRecord }) {
+  const { n, holdout } = record.payload as { n: number; holdout: number };
+  const [h, setH] = useState(holdout);
+  useEffect(() => setH(holdout), [record]);
+  const max = Math.max(1, Math.min(365, Math.floor(n / 3)));
+  return (
+    <section className="card mb-3 flex items-center gap-3 px-3 py-2">
+      <span className="shrink-0 font-semibold">Periodos reservados para validar</span>
+      <Slider label="Periodos reservados" min={0} max={max} step={1} value={h} onChange={setH} onCommit={() => h !== holdout && void run(record.kind, { holdout: h })} />
+      <span className="num w-24 shrink-0 text-right">
+        {num(h, 0)} de {num(n, 0)}
+      </span>
+    </section>
+  );
+}
+
+const Block = ({ record, section }: { record: ResultRecord; section: Section }) => (
+  <>
+    <ChartsGrid record={record} section={section} />
+    {record.tables.filter((t) => t.section === section).map((t) => <TableView key={t.id} table={t} />)}
+  </>
+);
+
+export function ResultView({ record }: { record: ResultRecord }) {
+  const tab = useStore((s) => s.tab);
+  const main = useMemo(() => record.tables.filter((t) => t.section === "summary"), [record]);
+  const has = (s: Section) => record.charts.some((c) => c.section === s) || record.tables.some((t) => t.section === s);
+  const none = <p className="card p-6 text-center text-ink-2">Este análisis no tiene contenido en esta pestaña.</p>;
+  return (
+    <div className="p-3">
+      <header className="mb-2 flex flex-wrap items-baseline gap-x-3">
+        <h2 className="selectable text-[15px] font-semibold">{record.title}</h2>
+        <p className="selectable text-ink-2">{record.subtitle}</p>
+        <p className="num ml-auto text-[11px] text-ink-3">
+          {record.dataset_name && `${record.dataset_name} · `}semilla {record.seed} · {num(record.duration_ms, 0)} ms
+        </p>
+      </header>
+      {tab !== "tablas" && <Kpis metrics={record.metrics} />}
+      {(tab === "resumen" || tab === "modelo") && (
+        <>
+          <Assumptions record={record} />
+          <Interpretation record={record} />
+          <ChartsGrid record={record} section="summary" />
+          {record.payload?.thresholds && <ThresholdPanel record={record} />}
+          {record.kind === "risk.monte_carlo" && <RiskThresholds record={record} />}
+          {main.slice(0, 2).map((t) => <TableView key={t.id} table={t} />)}
+        </>
+      )}
+      {tab === "diagnosticos" && (
+        <>
+          <Assumptions record={record} all />
+          <Block record={record} section="diagnostics" />
+          {!has("diagnostics") && !record.assumptions.length && none}
+        </>
+      )}
+      {tab === "tablas" && (record.tables.length ? record.tables.map((t) => <TableView key={t.id} table={t} />) : none)}
+      {tab === "validacion" && (
+        <>
+          {record.kind === "models.forecast" && <HoldoutPanel record={record} />}
+          {record.payload?.thresholds && <ThresholdPanel record={record} />}
+          <Block record={record} section="validation" />
+          {!has("validation") && !record.payload?.thresholds && record.kind !== "models.forecast" && none}
+        </>
+      )}
+    </div>
+  );
+}
+

@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "apps/desktop/src-tauri"]
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+authors = ["Miguel Serra Cortés <miseco.usa@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/miguelserrac/StatAxis"
+homepage = "https://github.com/miguelserrac/StatAxis"
+
+[workspace.dependencies]
+stataxis-core = { path = "crates/stataxis-core" }
+stataxis-io = { path = "crates/stataxis-io" }
+stataxis-stats = { path = "crates/stataxis-stats" }
+stataxis-models = { path = "crates/stataxis-models" }
+stataxis-risk = { path = "crates/stataxis-risk" }
+stataxis-optim = { path = "crates/stataxis-optim" }
+stataxis-report = { path = "crates/stataxis-report" }
+stataxis-mcp = { path = "crates/stataxis-mcp" }
+
+augurs = { version = "0.11", default-features = false, features = ["ets", "mstl", "seasons", "outlier", "changepoint", "forecaster"] }
+axum = "0.8"
+calamine = { version = "0.40", features = ["dates"] }
+clarabel = "0.11"
+faer = { version = "0.24", default-features = false, features = ["std", "linalg", "rayon"] }
+highs = "2.4"
+microlp = "0.9"
+polars = { version = "0.55", default-features = false, features = ["lazy", "streaming", "csv", "parquet", "dtype-date", "dtype-datetime", "dtype-categorical", "semi_anti_join", "is_in", "abs", "log", "round_series", "rolling_window", "describe", "strings", "temporal", "fmt_no_tty"] }
+rand = { version = "0.10", default-features = false, features = ["std"] }
+rand_chacha = "0.10"
+rayon = "1"
+reqwest = { version = "0.13", default-features = false }
+rmcp = { version = "3.16", features = ["server", "client", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+rust_xlsxwriter = "0.107"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+statrs = { version = "0.19", default-features = false }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-std", "io-util", "net", "signal"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+panic = "unwind"
+
+[profile.dev]
+# Numerical code is too slow without optimisation, even for tests.
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

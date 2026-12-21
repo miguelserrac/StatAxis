@@ -1,0 +1,214 @@
+@import "tailwindcss";
+@import "uplot/dist/uPlot.min.css";
+
+:root {
+  color-scheme: light;
+  --app: #eff1f4;
+  --surface: #ffffff;
+  --subtle: #f5f6f8;
+  --hover: #e9ecf0;
+  --mica: rgba(255, 255, 255, 0.78);
+  --line: #dde1e7;
+  --line-strong: #c3c9d2;
+  --ink: #161b22;
+  --ink-2: #4b5563;
+  --ink-3: #6b7280;
+  --accent: #0f5c75;
+  --accent-hover: #0c4c61;
+  --accent-soft: #e4eff3;
+  --on-accent: #ffffff;
+  --ok: #1b5e3c;
+  --ok-soft: #e8f2ec;
+  --warn: #8a5a00;
+  --warn-soft: #faf2e0;
+  --bad: #8c2323;
+  --bad-soft: #f9eaea;
+  --secondary: #1e3a5f;
+  --s1: #0b7ba1;
+  --s2: #c46a2b;
+  --s3: #3e57a6;
+  --s4: #2f8f6b;
+  --s5: #9a5bb0;
+  --s6: #b08a1e;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --app: #14171c;
+  --surface: #1b1f26;
+  --subtle: #171b21;
+  --hover: #252b35;
+  --mica: rgba(27, 31, 38, 0.8);
+  --line: #2a313c;
+  --line-strong: #414b5a;
+  --ink: #e8ebef;
+  --ink-2: #b3bbc6;
+  --ink-3: #929cab;
+  --accent: #3898b6;
+  --accent-hover: #4aa8c5;
+  --accent-soft: #1d3540;
+  --on-accent: #0b1418;
+  --ok: #6fc496;
+  --ok-soft: #1a2e25;
+  --warn: #dcab4c;
+  --warn-soft: #302818;
+  --bad: #e88b8b;
+  --bad-soft: #351f21;
+  --secondary: #8fb0dc;
+  --s1: #2f9abf;
+  --s2: #d07f45;
+  --s3: #6f8ad8;
+  --s4: #3fa37e;
+  --s5: #b07ac6;
+  --s6: #b8942f;
+}
+
+@theme inline {
+  --color-app: var(--app);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-secondary: var(--secondary);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", Inter, system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+  body {
+    margin: 0;
+    background: var(--app);
+    color: var(--ink);
+    font: 400 12.5px/1.45 var(--font-sans);
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  button {
+    cursor: default;
+  }
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+  option {
+    background: var(--surface);
+    color: var(--ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+  ::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+
+.mica {
+  background: var(--mica);
+  backdrop-filter: blur(13px);
+}
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.selectable {
+  user-select: text;
+}
+.field {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface);
+}
+textarea.field {
+  height: auto;
+  padding: 5px 7px;
+  resize: vertical;
+}
+.field:hover:not(:disabled) {
+  border-color: var(--ink-3);
+}
+.field[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.field:disabled {
+  background: var(--subtle);
+  color: var(--ink-3);
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+/* uPlot */
+.uplot {
+  font-family: var(--font-sans);
+  width: 100% !important;
+}
+.u-legend {
+  font-size: 11px;
+  color: var(--ink-2);
+  text-align: left;
+  padding-left: 48px;
+}
+.u-legend .u-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.u-legend .u-marker {
+  border-radius: 2px;
+}
+.u-select {
+  background: var(--accent);
+  opacity: 0.12;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .enter {
+    animation: enter 0.14s ease-out;
+  }
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}
+@media print {
+  #root {
+    display: none;
+  }
+}
