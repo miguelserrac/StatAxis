@@ -1,5 +1,6 @@
 //! Post-optimal analysis of a linear program from its optimal basis.
 
+use stataxis_core::t;
 use crate::problem::{Problem, Relation, Sense};
 use faer::Mat;
 use stataxis_stats::linalg::solve;
@@ -104,7 +105,7 @@ pub fn analyse(p: &Problem, x: &[f64], duals: &[f64]) -> Option<Sensitivity> {
     }
     let cols: Vec<Vec<f64>> = basis.iter().map(|j| column(*j)).collect();
     let b = Mat::from_fn(m, m, |i, k| cols[k][i]);
-    let inverse = solve(b.as_ref(), Mat::<f64>::identity(m, m).as_ref(), "la base óptima").ok()?;
+    let inverse = solve(b.as_ref(), Mat::<f64>::identity(m, m).as_ref(), t!("la base óptima")).ok()?;
     let y: Vec<f64> = (0..m).map(|i| (0..m).map(|k| cost(basis[k]) * inverse[(k, i)]).sum()).collect();
     let mut position = vec![None; n + m];
     basis.iter().enumerate().for_each(|(k, j)| position[*j] = Some(k));

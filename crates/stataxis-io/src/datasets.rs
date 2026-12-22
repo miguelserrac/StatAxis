@@ -1,5 +1,6 @@
 //! Built-in synthetic datasets, generated deterministically.
 
+use stataxis_core::{t, tf};
 use crate::convert::from_table;
 use polars::prelude::DataFrame;
 use serde::Serialize;
@@ -19,28 +20,28 @@ pub struct SampleInfo {
 pub const SAMPLES: [SampleInfo; 5] = [
     SampleInfo {
         name: "ventas_retail",
-        title: "Ventas retail",
-        description: "Ventas mensuales por región y categoría: regresión, ANOVA y previsión.",
+        title: t!("Ventas retail"),
+        description: t!("Ventas mensuales por región y categoría: regresión, ANOVA y previsión."),
     },
     SampleInfo {
         name: "ensayo_clinico_ab",
-        title: "Ensayo clínico A/B",
-        description: "Control y tratamiento con atípicos, asimetría y varianzas distintas: contrastes y supuestos.",
+        title: t!("Ensayo clínico A/B"),
+        description: t!("Control y tratamiento con atípicos, asimetría y varianzas distintas: contrastes y supuestos."),
     },
     SampleInfo {
         name: "demanda_estacional",
-        title: "Demanda estacional",
-        description: "Tres años de demanda diaria con tendencia, doble estacionalidad y picos: series temporales.",
+        title: t!("Demanda estacional"),
+        description: t!("Tres años de demanda diaria con tendencia, doble estacionalidad y picos: series temporales."),
     },
     SampleInfo {
         name: "dcf_proyecto_industrial",
-        title: "Proyecto industrial (DCF)",
-        description: "Histórico mensual de precio, volumen y costes para alimentar un modelo VAN/TIR.",
+        title: t!("Proyecto industrial (DCF)"),
+        description: t!("Histórico mensual de precio, volumen y costes para alimentar un modelo VAN/TIR."),
     },
     SampleInfo {
         name: "activos_cartera",
-        title: "Activos de cartera",
-        description: "Rentabilidades diarias de seis activos con volatilidad agrupada: Markowitz y GARCH.",
+        title: t!("Activos de cartera"),
+        description: t!("Rentabilidades diarias de seis activos con volatilidad agrupada: Markowitz y GARCH."),
     },
 ];
 
@@ -72,7 +73,7 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "demanda_estacional" => demand(&mut seeded_rng(seed, 3)),
         "dcf_proyecto_industrial" => project(&mut seeded_rng(seed, 4)),
         "activos_cartera" => assets(&mut seeded_rng(seed, 5)),
-        _ => return Err(StatError::NotFound(format!("el conjunto de ejemplo «{name}»"))),
+        _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
     };
     from_table(&table)
 }
@@ -109,7 +110,7 @@ fn retail(r: &mut StatRng) -> Table {
         }
     }
     Table::new(vec![
-        date("fecha", days),
+        date(t!("fecha"), days),
         text("region", &region),
         text("categoria", &category),
         Column::numeric("precio", price),
@@ -189,7 +190,7 @@ fn demand(r: &mut StatRng) -> Table {
         holiday.push(h);
     }
     Table::new(vec![
-        date("fecha", days),
+        date(t!("fecha"), days),
         Column::numeric("demanda", y),
         Column::numeric("temperatura", temp),
         Column::numeric("promocion", promo),
@@ -253,7 +254,7 @@ fn assets(r: &mut StatRng) -> Table {
         }
         h = 0.05 + 0.08 * h * market * market + 0.87 * h;
     }
-    let mut cols = vec![date("fecha", days)];
+    let mut cols = vec![date(t!("fecha"), days)];
     cols.extend(spec.iter().zip(returns).map(|(s, v)| Column::numeric(s.0, v)));
     Table::new(cols)
 }

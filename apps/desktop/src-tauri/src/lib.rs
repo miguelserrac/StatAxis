@@ -3,16 +3,23 @@
 mod settings;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use settings::Settings;
-use stataxis_core::{AppEvent, StatError};
+use stataxis_core::{i18n, AppEvent, StatError};
 use stataxis_mcp::{access::AccessPolicy, api, http::HttpServer, limit_data_threads, Engine};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
-type Reply<T> = Result<T, StatError>;
+/// Errors reach the interface as `{ code, message, hint }` in its language.
+type Reply<T> = Result<T, Value>;
+
+fn failure(engine: &Engine, e: StatError) -> Value {
+    let mut v = json!(e);
+    i18n::render_value(&mut v, engine.lang());
+    v
+}
 
 struct App {
     engine: Engine,
@@ -35,7 +42,8 @@ impl App {
         self.settings.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    fn configure(&self, s: &Settings) -> Reply<()> {
+    fn configure(&self, s: &Settings) -> stataxis_core::Result<()> {
+        self.engine.set_lang(s.lang);
         self.engine.set_threads(s.threads)?;
         self.engine.set_budget(s.memory_mb << 20);
         self.engine.set_access(AccessPolicy { folders: s.mcp_folders.clone() });
@@ -55,7 +63,7 @@ impl App {
                 Ok(server) => *slot = Some(server),
                 Err(e) => {
                     self.engine.log("error", e.to_string());
-                    error = Some(e.to_string());
+                    error = Some(self.engine.say(e));
                 }
             }
         }
@@ -73,7 +81,8 @@ fn status(server: Option<&HttpServer>, port: u16, error: Option<String>) -> McpS
 #[tauri::command]
 async fn engine(app: State<'_, App>, command: String, args: Value) -> Reply<Value> {
     let engine = app.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || api::dispatch(&engine, &command, &args)).await.map_err(|e| StatError::Internal(e.to_string()))?
+    let work = engine.clone();
+    tauri::async_runtime::spawn_blocking(move || api::handle(&work, &command, &args)).await.map_err(|e| failure(&engine, StatError::Internal(e.to_string())))?
 }
 
 #[tauri::command]
@@ -83,10 +92,9 @@ fn settings_get(app: State<'_, App>) -> Settings {
 
 #[tauri::command]
 async fn settings_set(app: State<'_, App>, settings: Settings) -> Reply<McpStatus> {
-    settings.validate()?;
     let old = app.settings();
-    settings.save(&app.settings_path)?;
-    app.configure(&settings)?;
+    let changed = settings.validate().and_then(|()| settings.save(&app.settings_path)).and_then(|()| app.configure(&settings));
+    changed.map_err(|e| failure(&app.engine, e))?;
     let restart = (old.mcp_enabled, old.mcp_port, &old.mcp_token) != (settings.mcp_enabled, settings.mcp_port, &settings.mcp_token);
     *app.settings.lock().unwrap_or_else(PoisonError::into_inner) = settings;
     if restart {
@@ -109,12 +117,15 @@ fn startup_file() -> Option<String> {
 
 fn forward_events(handle: AppHandle, engine: &Engine) {
     let mut events = engine.events().subscribe();
+    let engine = engine.clone();
     tauri::async_runtime::spawn(async move {
         loop {
             match events.recv().await {
                 Ok(e) => {
                     let name = if matches!(e, AppEvent::McpCall { .. }) { "mcp:event" } else { "engine:event" };
-                    if let Err(e) = handle.emit(name, &e) {
+                    let mut payload = json!(e);
+                    i18n::render_value(&mut payload, engine.lang());
+                    if let Err(e) = handle.emit(name, &payload) {
                         tracing::warn!("event not delivered: {e}");
                     }
                 }
@@ -138,6 +149,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             limit_data_threads(settings.threads);
             let state = App { engine: Engine::with_limits(settings.memory_mb << 20, settings.threads)?, settings: Mutex::new(settings.clone()), settings_path, server: Default::default() };
             state.configure(&settings)?;
+            // Without the copies the application still works.
+            if let Err(e) = app.path().app_local_data_dir().map_err(|e| StatError::Internal(e.to_string())).and_then(|d| state.engine.set_recovery_dir(&d.join("recovery"))) {
+                tracing::warn!("recovery copies disabled: {e}");
+            }
             forward_events(app.handle().clone(), &state.engine);
             app.manage(state);
             let handle = app.handle().clone();

@@ -17,6 +17,7 @@ stataxis-risk = { workspace = true }
 stataxis-optim = { workspace = true }
 stataxis-report = { workspace = true }
 axum = { workspace = true }
+base64 = { workspace = true }
 rayon = { workspace = true }
 reqwest = { workspace = true }
 rmcp = { workspace = true }

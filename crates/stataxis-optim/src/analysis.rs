@@ -1,5 +1,6 @@
 //! Linear and mixed-integer analysis: parameters in, displayable result out.
 
+use stataxis_core::{t, tf};
 use crate::backend::{default_backend, Limits, SolveStatus, Solved};
 use crate::problem::{compile, LinearParams, Problem, Relation, Row, Sense, Variable};
 use crate::sensitivity::{analyse, Sensitivity};
@@ -17,10 +18,10 @@ pub(crate) fn check(key: &str, name: &str, status: Status, explanation: impl Int
 
 pub(crate) fn limits(p: &LinearParams) -> Result<Limits> {
     if !(p.time_limit > 0.0 && p.time_limit <= 3_600.0) {
-        return Err(StatError::invalid("El límite de tiempo debe estar entre 0 y 3.600 segundos."));
+        return Err(StatError::invalid(t!("El límite de tiempo debe estar entre 0 y 3.600 segundos.")));
     }
     if !(0.0..1.0).contains(&p.mip_gap) {
-        return Err(StatError::invalid("El gap debe estar entre 0 y 1."));
+        return Err(StatError::invalid(t!("El gap debe estar entre 0 y 1.")));
     }
     Ok(Limits { time: Duration::from_secs_f64(p.time_limit), mip_gap: p.mip_gap })
 }
@@ -34,7 +35,7 @@ fn conflicts(p: &Problem, l: Limits, ctx: &RunContext) -> Result<Vec<(usize, f64
     for (i, r) in p.rows.iter().enumerate() {
         for sign in [1.0, -1.0] {
             q.rows[i].terms.push((q.variables.len(), sign));
-            q.variables.push(Variable { name: format!("ajuste {i} {sign}"), integer: false, lower: 0.0, upper: f64::INFINITY, cost: 1.0 / (1.0 + r.rhs.abs()) });
+            q.variables.push(Variable { name: tf!("ajuste {} {}", i, sign), integer: false, lower: 0.0, upper: f64::INFINITY, cost: 1.0 / (1.0 + r.rhs.abs()) });
         }
     }
     let s = default_backend().solve(&q, l, ctx)?;
@@ -51,21 +52,16 @@ pub fn linear(p: &LinearParams, table: Option<&Table>, ctx: &RunContext) -> Resu
     let problem = compile(p, table)?;
     let l = limits(p)?;
     let backend = default_backend();
-    ctx.progress(0.05, "Resolviendo el modelo");
+    ctx.progress(0.05, t!("Resolviendo el modelo"));
     let s = backend.solve(&problem, l, ctx)?;
-    let mut out = AnalysisResult::new(Module::Solver, if problem.is_integer() { "Optimización entera mixta" } else { "Programación lineal" });
-    out.subtitle = format!(
-        "{} · {} variables · {} restricciones",
-        if p.sense == Sense::Maximize { "Maximizar" } else { "Minimizar" },
-        problem.variables.len(),
-        problem.rows.len()
-    );
+    let mut out = AnalysisResult::new(Module::Solver, if problem.is_integer() { t!("Optimización entera mixta") } else { t!("Programación lineal") });
+    out.subtitle = tf!("{} · {} variables · {} restricciones", if p.sense == Sense::Maximize { t!("Maximizar") } else { t!("Minimizar") }, problem.variables.len(), problem.rows.len());
     let tone = match s.status {
         SolveStatus::Optimal => Status::Ok,
         SolveStatus::TimeLimit => Status::Warn,
         _ => Status::Violated,
     };
-    out.metrics.push(Metric::new("status", "Estado", s.status.label()).tone(tone));
+    out.metrics.push(Metric::new("status", t!("Estado"), s.status.label()).tone(tone));
     out.payload = json!({ "status": s.status, "backend": backend.name() });
     if s.x.is_empty() {
         no_solution(&mut out, &problem, &s, l, ctx)?;
@@ -75,12 +71,12 @@ pub fn linear(p: &LinearParams, table: Option<&Table>, ctx: &RunContext) -> Resu
     let sens = s.duals.as_ref().and_then(|d| analyse(&problem, &s.x, d));
     let active: Vec<bool> = problem.rows.iter().map(|r| (r.activity(&s.x) - r.rhs).abs() <= 1e-6 * (1.0 + r.rhs.abs())).collect();
     let binding = active.iter().filter(|a| **a).count();
-    out.metrics.insert(0, Metric::new("objective", "Valor objetivo", objective));
-    out.metrics.push(Metric::new("active", "Restricciones activas", binding).format(Nf::Integer));
+    out.metrics.insert(0, Metric::new("objective", t!("Valor objetivo"), objective));
+    out.metrics.push(Metric::new("active", t!("Restricciones activas"), binding).format(Nf::Integer));
     if problem.is_integer() {
-        out.metrics.push(Metric::new("gap", "Gap MIP", s.gap).format(Nf::Percent));
+        out.metrics.push(Metric::new("gap", t!("Gap MIP"), s.gap).format(Nf::Percent));
     }
-    out.metrics.push(Metric::new("time", "Tiempo (ms)", s.elapsed.as_secs_f64() * 1_000.0));
+    out.metrics.push(Metric::new("time", t!("Tiempo (ms)"), s.elapsed.as_secs_f64() * 1_000.0));
     tables(&mut out, &problem, &s, sens.as_ref(), &active);
     charts(&mut out, &problem, &s, sens.as_ref());
     diagnostics(&mut out, p, &problem, &s, sens.as_ref());
@@ -98,23 +94,23 @@ fn no_solution(out: &mut AnalysisResult, p: &Problem, s: &Solved, l: Limits, ctx
     match s.status {
         SolveStatus::Infeasible => {
             let c = conflicts(p, l, ctx)?;
-            let mut t = ResultTable::new("conflicts", "Ajuste mínimo para que haya solución", &[("Restricción", Nf::Auto), ("Límite actual", Nf::Auto), ("Límite necesario", Nf::Auto), ("Cambio", Nf::Auto)]);
+            let mut t = ResultTable::new("conflicts", t!("Ajuste mínimo para que haya solución"), &[(t!("Restricción"), Nf::Auto), (t!("Límite actual"), Nf::Auto), (t!("Límite necesario"), Nf::Auto), (t!("Cambio"), Nf::Auto)]);
             for (i, v) in &c {
                 t.push(vec![p.rows[*i].name.as_str().into(), p.rows[*i].rhs.into(), (p.rows[*i].rhs + v).into(), (*v).into()]);
             }
             out.assumptions.push(check(
                 "feasible",
-                "Factibilidad",
+                t!("Factibilidad"),
                 Status::Violated,
                 if c.is_empty() {
-                    "Ninguna combinación de valores cumple todas las restricciones y cotas a la vez.".to_string()
+                    t!("Ninguna combinación de valores cumple todas las restricciones y cotas a la vez.").to_string()
                 } else {
-                    format!("Las restricciones se contradicen. Bastaría con relajar: {}.", c.iter().take(5).map(|(i, _)| p.rows[*i].name.as_str()).collect::<Vec<_>>().join(", "))
+                    tf!("Las restricciones se contradicen. Bastaría con relajar: {}.", c.iter().take(5).map(|(i, _)| p.rows[*i].name.as_str()).collect::<Vec<_>>().join(", "))
                 },
             ));
-            out.interpretation.push("El modelo es infactible: no existe ninguna solución que respete todas las condiciones.".into());
+            out.interpretation.push(t!("El modelo es infactible: no existe ninguna solución que respete todas las condiciones.").into());
             if !c.is_empty() {
-                out.interpretation.push("La tabla muestra el menor cambio de límites con el que el modelo tendría solución.".into());
+                out.interpretation.push(t!("La tabla muestra el menor cambio de límites con el que el modelo tendría solución.").into());
                 out.tables.push(t);
             }
         }
@@ -124,12 +120,12 @@ fn no_solution(out: &mut AnalysisResult, p: &Problem, s: &Solved, l: Limits, ctx
                 v.cost != 0.0 && if up { v.upper.is_infinite() } else { v.lower.is_infinite() }
             };
             let names: Vec<&str> = p.variables.iter().filter(better).take(6).map(|v| v.name.as_str()).collect();
-            out.assumptions.push(check("bounded", "Acotación", Status::Violated, format!("El objetivo puede mejorar sin límite. Revisa las cotas de: {}.", names.join(", "))));
-            out.interpretation.push("El modelo no está acotado: falta alguna restricción que limite las variables que mejoran el objetivo.".into());
+            out.assumptions.push(check("bounded", t!("Acotación"), Status::Violated, tf!("El objetivo puede mejorar sin límite. Revisa las cotas de: {}.", names.join(", "))));
+            out.interpretation.push(t!("El modelo no está acotado: falta alguna restricción que limite las variables que mejoran el objetivo.").into());
         }
         _ => {
-            out.assumptions.push(check("time", "Límite de tiempo", Status::Violated, "El tiempo se agotó antes de encontrar una solución factible. Aumenta el límite o simplifica el modelo."));
-            out.interpretation.push("No se encontró ninguna solución en el tiempo disponible; eso no significa que no exista.".into());
+            out.assumptions.push(check("time", t!("Límite de tiempo"), Status::Violated, t!("El tiempo se agotó antes de encontrar una solución factible. Aumenta el límite o simplifica el modelo.")));
+            out.interpretation.push(t!("No se encontró ninguna solución en el tiempo disponible; eso no significa que no exista.").into());
         }
     }
     Ok(())
@@ -139,8 +135,8 @@ fn tables(out: &mut AnalysisResult, p: &Problem, s: &Solved, sens: Option<&Sensi
     const LIMIT: usize = 2_000;
     let mut v = ResultTable::new(
         "variables",
-        "Variables de decisión",
-        &[("Variable", Nf::Auto), ("Valor", Nf::Auto), ("Coef. objetivo", Nf::Auto), ("Contribución", Nf::Auto), ("Coste reducido", Nf::Auto), ("Aumento permitido", Nf::Auto), ("Disminución permitida", Nf::Auto)],
+        t!("Variables de decisión"),
+        &[(t!("Variable"), Nf::Auto), (t!("Valor"), Nf::Auto), (t!("Coef. objetivo"), Nf::Auto), (t!("Contribución"), Nf::Auto), (t!("Coste reducido"), Nf::Auto), (t!("Aumento permitido"), Nf::Auto), (t!("Disminución permitida"), Nf::Auto)],
     );
     // With many variables, those that take part in the solution come first.
     let mut order: Vec<usize> = (0..p.variables.len()).collect();
@@ -162,10 +158,10 @@ fn tables(out: &mut AnalysisResult, p: &Problem, s: &Solved, sens: Option<&Sensi
     out.tables.push(v);
     let mut c = ResultTable::new(
         "constraints",
-        "Restricciones",
+        t!("Restricciones"),
         &[
-            ("Restricción", Nf::Auto), ("Valor", Nf::Auto), ("Tipo", Nf::Auto), ("Límite", Nf::Auto), ("Holgura", Nf::Auto), ("Activa", Nf::Auto),
-            ("Precio sombra", Nf::Auto), ("Aumento permitido", Nf::Auto), ("Disminución permitida", Nf::Auto),
+            (t!("Restricción"), Nf::Auto), (t!("Valor"), Nf::Auto), (t!("Tipo"), Nf::Auto), (t!("Límite"), Nf::Auto), (t!("Holgura"), Nf::Auto), (t!("Activa"), Nf::Auto),
+            (t!("Precio sombra"), Nf::Auto), (t!("Aumento permitido"), Nf::Auto), (t!("Disminución permitida"), Nf::Auto),
         ],
     );
     for (i, r) in p.rows.iter().enumerate().take(LIMIT) {
@@ -193,7 +189,7 @@ fn tables(out: &mut AnalysisResult, p: &Problem, s: &Solved, sens: Option<&Sensi
 
 fn limit(v: f64) -> Cell {
     if v.is_infinite() {
-        "Sin límite".into()
+        t!("Sin límite").into()
     } else {
         v.into()
     }
@@ -214,20 +210,20 @@ fn charts(out: &mut AnalysisResult, p: &Problem, s: &Solved, sens: Option<&Sensi
         used.truncate(30);
     }
     if !used.is_empty() {
-        out.charts.push(bars("solution", "Solución (variables distintas de cero)", "Valor", used, vec![]));
+        out.charts.push(bars("solution", t!("Solución (variables distintas de cero)"), t!("Valor"), used, vec![]));
     }
     let mut usage: Vec<(String, f64)> = p.rows.iter().filter(|r| r.rhs > 0.0 && r.relation == Relation::Le).map(|r| (r.name.clone(), r.activity(&s.x) / r.rhs)).collect();
     if !usage.is_empty() {
         usage.sort_by(|a, b| b.1.total_cmp(&a.1));
         usage.truncate(30);
-        out.charts.push(bars("usage", "Uso de los recursos (1 = agotado)", "Uso", usage, vec![Marker::x(1.0, "Límite")]));
+        out.charts.push(bars("usage", t!("Uso de los recursos (1 = agotado)"), t!("Uso"), usage, vec![Marker::x(1.0, t!("Límite"))]));
     }
     if let Some(r) = sens {
         let mut prices: Vec<(String, f64)> = p.rows.iter().zip(&r.shadow_prices).filter(|(_, y)| y.abs() > 1e-9).map(|(r, y)| (r.name.clone(), *y)).collect();
         if !prices.is_empty() {
             prices.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
             prices.truncate(30);
-            out.charts.push(bars("shadow", "Precios sombra", "Cambio del objetivo por unidad", prices, vec![]).section(Section::Diagnostics));
+            out.charts.push(bars("shadow", t!("Precios sombra"), t!("Cambio del objetivo por unidad"), prices, vec![]).section(Section::Diagnostics));
         }
     }
 }
@@ -316,36 +312,36 @@ fn region(p: &Problem, x: &[f64]) -> Chart {
     if let Some(first) = polygon.first().copied() {
         polygon.push(first);
         let (px, py): (Vec<f64>, Vec<f64>) = polygon.into_iter().unzip();
-        lines.insert(0, LineSeries::new("Región factible", &px, &py));
+        lines.insert(0, LineSeries::new(t!("Región factible"), &px, &py));
     }
-    Chart::new("region", "Región factible y óptimo", ChartData::Scatter { points: vec![PointSet::new("Óptimo", &x[..1], &x[1..2])], lines, bands: vec![], markers: vec![], vectors: vec![] })
+    Chart::new("region", t!("Región factible y óptimo"), ChartData::Scatter { points: vec![PointSet::new(t!("Óptimo"), &x[..1], &x[1..2])], lines, bands: vec![], markers: vec![], vectors: vec![] })
         .labels(&p.variables[0].name, &p.variables[1].name)
 }
 
 fn diagnostics(out: &mut AnalysisResult, spec: &LinearParams, p: &Problem, s: &Solved, sens: Option<&Sensitivity>) {
     out.assumptions.push(match s.status {
-        SolveStatus::Optimal if p.is_integer() && s.gap.unwrap_or(0.0) > 1e-9 => check("optimality", "Optimalidad", Status::Ok, format!("Solución aceptada con un gap del {} respecto a la mejor cota.", pct(s.gap.unwrap_or(0.0), 2))),
-        SolveStatus::Optimal => check("optimality", "Optimalidad", Status::Ok, "El solver ha demostrado que no existe una solución mejor."),
+        SolveStatus::Optimal if p.is_integer() && s.gap.unwrap_or(0.0) > 1e-9 => check("optimality", t!("Optimalidad"), Status::Ok, tf!("Solución aceptada con un gap del {} respecto a la mejor cota.", pct(s.gap.unwrap_or(0.0), 2))),
+        SolveStatus::Optimal => check("optimality", t!("Optimalidad"), Status::Ok, t!("El solver ha demostrado que no existe una solución mejor.")),
         _ => check(
             "optimality",
-            "Optimalidad",
+            t!("Optimalidad"),
             Status::Warn,
-            s.gap.map_or("El tiempo se agotó: la solución es factible, pero no se sabe a qué distancia está del óptimo.".to_string(), |g| {
-                format!("El tiempo se agotó: la solución es factible y dista como mucho un {} de la mejor cota conocida.", pct(g, 2))
+            s.gap.map_or(t!("El tiempo se agotó: la solución es factible, pero no se sabe a qué distancia está del óptimo.").to_string(), |g| {
+                tf!("El tiempo se agotó: la solución es factible y dista como mucho un {} de la mejor cota conocida.", pct(g, 2))
             }),
         ),
     });
     let v = p.violation(&s.x);
     let mut c = if v <= 1e-6 {
-        check("feasibility", "Factibilidad", Status::Ok, "La solución cumple todas las restricciones y cotas.")
+        check("feasibility", t!("Factibilidad"), Status::Ok, t!("La solución cumple todas las restricciones y cotas."))
     } else {
-        check("feasibility", "Factibilidad", Status::Warn, format!("La mayor desviación relativa en una restricción es {}. Revisa la escala de los coeficientes.", auto(v)))
+        check("feasibility", t!("Factibilidad"), Status::Warn, tf!("La mayor desviación relativa en una restricción es {}. Revisa la escala de los coeficientes.", auto(v)))
     };
     c.statistic = Some(v);
     out.assumptions.push(c);
     if p.is_integer() {
-        let mut c = check("sensitivity", "Análisis de sensibilidad", Status::Warn, "Los modelos con variables enteras no tienen precios sombra. La relajación continua da una aproximación.");
-        c.action = Some(QuickAction { label: "Resolver la relajación continua".into(), kind: "optim.linear".into(), params: json!({ "relax": true }) });
+        let mut c = check("sensitivity", t!("Análisis de sensibilidad"), Status::Warn, t!("Los modelos con variables enteras no tienen precios sombra. La relajación continua da una aproximación."));
+        c.action = Some(QuickAction { label: t!("Resolver la relajación continua").into(), kind: "optim.linear".into(), params: json!({ "relax": true }) });
         out.assumptions.push(c);
     } else if let Some(r) = sens {
         let degenerate = r.rhs_ranges.iter().any(|r| r.0 == 0.0 || r.1 == 0.0);
@@ -354,16 +350,16 @@ fn diagnostics(out: &mut AnalysisResult, spec: &LinearParams, p: &Problem, s: &S
             at_bound && v.lower < v.upper && r.cost_ranges[j].0.min(r.cost_ranges[j].1) == 0.0
         });
         if alternative {
-            out.assumptions.push(check("unique", "Unicidad", Status::Warn, "Puede haber otras soluciones con el mismo valor objetivo."));
+            out.assumptions.push(check("unique", t!("Unicidad"), Status::Warn, t!("Puede haber otras soluciones con el mismo valor objetivo.")));
         }
         if degenerate {
-            out.assumptions.push(check("degenerate", "Degeneración", Status::Warn, "El óptimo es degenerado: algunos precios sombra solo valen en un sentido (margen permitido igual a cero)."));
+            out.assumptions.push(check("degenerate", t!("Degeneración"), Status::Warn, t!("El óptimo es degenerado: algunos precios sombra solo valen en un sentido (margen permitido igual a cero).")));
         }
     } else if !p.rows.is_empty() {
-        out.assumptions.push(check("sensitivity", "Análisis de sensibilidad", Status::Warn, "No se han calculado los márgenes permitidos por el tamaño o la estructura del modelo."));
+        out.assumptions.push(check("sensitivity", t!("Análisis de sensibilidad"), Status::Warn, t!("No se han calculado los márgenes permitidos por el tamaño o la estructura del modelo.")));
     }
     if spec.relax && (spec.variables.iter().any(|v| v.kind != Default::default()) || spec.table.as_ref().is_some_and(|t| t.kind != Default::default())) {
-        out.assumptions.push(check("relaxed", "Relajación continua", Status::Warn, "Se ha ignorado que hay variables enteras: los valores pueden ser fraccionarios."));
+        out.assumptions.push(check("relaxed", t!("Relajación continua"), Status::Warn, t!("Se ha ignorado que hay variables enteras: los valores pueden ser fraccionarios.")));
     }
 }
 
@@ -373,41 +369,24 @@ fn describe_row(r: &Row) -> String {
 
 fn interpret(out: &mut AnalysisResult, p: &Problem, s: &Solved, sens: Option<&Sensitivity>, objective: f64, active: &[bool]) {
     let text = &mut out.interpretation;
-    text.push(format!(
-        "{} {} un valor objetivo de {}.",
-        if s.status == SolveStatus::Optimal { "La solución óptima" } else { "La mejor solución encontrada" },
-        if p.sense == Sense::Maximize { "alcanza" } else { "logra" },
-        auto(objective)
-    ));
+    text.push(tf!("{} {} un valor objetivo de {}.", if s.status == SolveStatus::Optimal { t!("La solución óptima") } else { t!("La mejor solución encontrada") }, if p.sense == Sense::Maximize { t!("alcanza") } else { t!("logra") }, auto(objective)));
     let mut used: Vec<(&str, f64)> = p.variables.iter().zip(&s.x).filter(|(_, x)| x.abs() > 1e-9).map(|(v, x)| (v.name.as_str(), *x)).collect();
     let total = used.len();
     used.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
     if total > 0 {
-        text.push(format!(
-            "{} de {} variables son distintas de cero: {}{}.",
-            total,
-            p.variables.len(),
-            used.iter().take(6).map(|(n, x)| format!("{n} = {}", auto(*x))).collect::<Vec<_>>().join(", "),
-            if total > 6 { "…" } else { "" }
-        ));
+        text.push(tf!("{} de {} variables son distintas de cero: {}{}.", total, p.variables.len(), used.iter().take(6).map(|(n, x)| format!("{n} = {}", auto(*x))).collect::<Vec<_>>().join(", "), if total > 6 { "…" } else { "" }));
     }
     if let Some(r) = sens {
         let mut o: Vec<usize> = (0..p.rows.len()).filter(|i| r.shadow_prices[*i].abs() > 1e-9).collect();
         o.sort_by(|a, b| r.shadow_prices[*b].abs().total_cmp(&r.shadow_prices[*a].abs()));
         for i in o.into_iter().take(3) {
             let y = r.shadow_prices[i];
-            text.push(format!(
-                "Una unidad más en el límite de {} {} el objetivo en {}{}.",
-                describe_row(&p.rows[i]),
-                if y > 0.0 { "aumenta" } else { "reduce" },
-                auto(y.abs()),
-                if r.rhs_ranges[i].1.is_finite() { format!(", válido hasta {} unidades adicionales", num(r.rhs_ranges[i].1, 2)) } else { String::new() }
-            ));
+            text.push(tf!("Una unidad más en el límite de {} {} el objetivo en {}{}.", describe_row(&p.rows[i]), if y > 0.0 { t!("aumenta") } else { t!("reduce") }, auto(y.abs()), if r.rhs_ranges[i].1.is_finite() { tf!(", válido hasta {} unidades adicionales", num(r.rhs_ranges[i].1, 2)) } else { String::new() }));
         }
     }
     let idle: Vec<&str> = p.rows.iter().zip(active).filter(|(r, a)| !**a && r.relation == Relation::Le).map(|(r, _)| r.name.as_str()).take(4).collect();
     if !idle.is_empty() {
-        text.push(format!("Queda capacidad sin usar en: {}.", idle.join(", ")));
+        text.push(tf!("Queda capacidad sin usar en: {}.", idle.join(", ")));
     }
 }
 
@@ -447,7 +426,7 @@ mod tests {
         let mut p = model(VariableKind::Continuous);
         p.constraints.push(ConstraintSpec { name: "minimo".into(), expression: "x >= 10".into(), ..Default::default() });
         let r = linear(&p, None, &ctx).unwrap();
-        assert_eq!(r.metrics[0].value, Cell::from("Infactible"));
+        assert_eq!(r.metrics[0].value, Cell::from(t!("Infactible")));
         let t = r.tables.iter().find(|t| t.id == "conflicts").unwrap();
         assert!(!t.rows.is_empty());
         // Applying the suggested limits makes the model feasible.
@@ -459,7 +438,7 @@ mod tests {
         assert!(!default_backend().solve(&q, limits(&p).unwrap(), &ctx).unwrap().x.is_empty());
         p.constraints.clear();
         let r = linear(&p, None, &ctx).unwrap();
-        assert_eq!(r.metrics[0].value, Cell::from("No acotado"));
+        assert_eq!(r.metrics[0].value, Cell::from(t!("No acotado")));
         assert!(r.assumptions[0].explanation.contains('x'));
     }
 }

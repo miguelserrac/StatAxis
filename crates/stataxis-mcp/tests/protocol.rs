@@ -60,11 +60,11 @@ async fn raw(port: u16, request: String) -> String {
     out
 }
 
-const TOOLS: [&str; 25] = [
+const TOOLS: [&str; 27] = [
     "dataset_join", "dataset_load", "dataset_profile", "dataset_sample", "dataset_transform", "dataset_unload", "model_cluster", "model_logistic",
     "model_pca", "model_regression", "optim_run_scenarios", "optim_solve_lp_milp", "optim_solve_portfolio_qp", "report_export", "result_details",
     "risk_run_montecarlo", "stats_correlation", "stats_describe", "stats_fit_distribution", "stats_hypothesis_test", "stats_normality",
-    "ts_decompose", "ts_forecast", "ts_garch", "ui_focus_result",
+    "table_create", "table_edit", "ts_decompose", "ts_forecast", "ts_garch", "ui_focus_result",
 ];
 
 #[tokio::test(flavor = "multi_thread")]
@@ -94,6 +94,13 @@ async fn full_session_over_http() {
     assert!(p["columns"].as_array().unwrap().iter().any(|c| c["name"] == "biomarcador" && c["numeric"]["mean"].is_number()));
     let (value, group) = ("biomarcador", "grupo");
 
+    // Tables can be written from nothing and changed.
+    let t = ok(&c, "table_create", json!({ "name": "notas", "columns": ["x", "g"], "rows": [[1, "a"], [2.5, "b"]] })).await;
+    assert_eq!((&t["rows"], &t["columns"][0]["kind"]), (&json!(2), &json!("number")));
+    let t = ok(&c, "table_edit", json!({ "dataset_id": "notas", "edits": [{ "op": "write", "row": 2, "column": 0, "cells": [[4, "c"]] }, { "op": "rename_column", "from": "g", "to": "grupo" }] })).await;
+    assert_eq!((&t["rows"], &t["columns"][1]["name"]), (&json!(3), &json!("grupo")));
+    ok(&c, "dataset_unload", json!({ "dataset_id": "notas" })).await;
+
     // Answers are compact and mention the interface that is listening.
     let r = ok(&c, "stats_hypothesis_test", json!({ "test": "t_student", "value": value, "group": group })).await;
     for k in ["result_id", "summary_metrics", "assumptions_warnings", "interpretation_facts"] {
@@ -114,7 +121,7 @@ async fn full_session_over_http() {
             seen.push(tool);
         }
     }
-    assert_eq!(seen, ["dataset_load", "dataset_sample", "dataset_profile", "stats_hypothesis_test", "result_details"]);
+    assert_eq!(seen, ["dataset_load", "dataset_sample", "dataset_profile", "table_create", "table_edit", "dataset_unload", "stats_hypothesis_test", "result_details"]);
     ok(&c, "ui_focus_result", json!({ "result_id": result })).await;
     assert!(matches!(events.try_recv(), Ok(AppEvent::FocusResult { result_id }) if result_id == result));
 

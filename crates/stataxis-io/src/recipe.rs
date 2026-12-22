@@ -1,9 +1,11 @@
 //! Applies transformation recipes without touching the source.
 
+use stataxis_core::{t, tf};
 use crate::convert::{get, kind_of, to_f64, to_strings, ColumnKind};
 use crate::polars_err;
 use polars::prelude::*;
-use stataxis_core::expr::Expression;
+use crate::values::{parse_date, parse_number};
+use stataxis_core::i18n::Lang;
 use stataxis_core::recipe::{Comparison, ImputeMethod, MathFunction, TargetType};
 use stataxis_core::{Result, StatError, TransformStep};
 use std::collections::HashMap;
@@ -14,7 +16,7 @@ pub fn apply(df: &DataFrame, steps: &[TransformStep]) -> Result<DataFrame> {
     for (i, step) in steps.iter().enumerate() {
         out = apply_step(&out, step).map_err(|e| match e {
             StatError::Cancelled => e,
-            e => StatError::invalid(format!("Paso {} de la receta ({}): {e}", i + 1, step.describe())),
+            e => StatError::invalid(tf!("Paso {} de la receta ({}): {}", i + 1, step.describe(), e)),
         })?;
     }
     Ok(out)
@@ -46,7 +48,7 @@ fn apply_step(df: &DataFrame, step: &TransformStep) -> Result<DataFrame> {
             let mask = filter_mask(get(df, column)?, *cmp, value)?;
             let kept = df.filter(&BooleanChunked::from_iter_values("m".into(), mask.into_iter())).map_err(polars_err)?;
             if kept.height() == 0 {
-                return Err(StatError::invalid("el filtro no deja ninguna fila."));
+                return Err(StatError::invalid(t!("el filtro no deja ninguna fila.")));
             }
             Ok(kept)
         }
@@ -56,19 +58,19 @@ fn apply_step(df: &DataFrame, step: &TransformStep) -> Result<DataFrame> {
             let name = output.as_deref().unwrap_or(column);
             let ok: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect();
             if ok.is_empty() {
-                return Err(StatError::insufficient("la transformación", 1, 0));
+                return Err(StatError::insufficient(t!("la transformación"), 1, 0));
             }
             let min = ok.iter().copied().fold(f64::INFINITY, f64::min);
             let max = ok.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let s = match function {
                 MathFunction::Log if min <= 0.0 => {
-                    return Err(StatError::invalid("el logaritmo exige valores positivos."));
+                    return Err(StatError::invalid(t!("el logaritmo exige valores positivos.")));
                 }
                 MathFunction::Sqrt if min < 0.0 => {
-                    return Err(StatError::invalid("la raíz cuadrada exige valores no negativos."));
+                    return Err(StatError::invalid(t!("la raíz cuadrada exige valores no negativos.")));
                 }
                 MathFunction::Zscore | MathFunction::Minmax if min == max => {
-                    return Err(StatError::invalid("la columna es constante y no se puede escalar."));
+                    return Err(StatError::invalid(t!("la columna es constante y no se puede escalar.")));
                 }
                 MathFunction::Log => floats(name, v.iter().map(|x| x.ln())),
                 MathFunction::Sqrt => floats(name, v.iter().map(|x| x.sqrt())),
@@ -81,70 +83,12 @@ fn apply_step(df: &DataFrame, step: &TransformStep) -> Result<DataFrame> {
             };
             set(df, s)
         }
-        TransformStep::Cast { column, to } => {
-            let s = get(df, column)?;
-            let out = match to {
-                TargetType::Text => Series::new(column.as_str().into(), to_strings(s)?),
-                TargetType::Number | TargetType::Integer => {
-                    let v: Vec<f64> = match kind_of(s.dtype()) {
-                        ColumnKind::Number | ColumnKind::Integer => to_f64(s)?,
-                        ColumnKind::Boolean => s
-                            .bool()
-                            .map_err(polars_err)?
-                            .iter()
-                            .map(|b| b.map_or(f64::NAN, |b| f64::from(u8::from(b))))
-                            .collect(),
-                        _ => {
-                            let t = to_strings(s)?;
-                            let v: Vec<f64> = t.iter().map(|x| x.as_deref().and_then(parse_number).unwrap_or(f64::NAN)).collect();
-                            if v.iter().all(|x| x.is_nan()) {
-                                return Err(StatError::invalid("ningún valor se puede interpretar como número."));
-                            }
-                            v
-                        }
-                    };
-                    if *to == TargetType::Integer {
-                        Series::new(
-                            column.as_str().into(),
-                            v.iter().map(|x| x.is_finite().then(|| x.round() as i64)).collect::<Vec<_>>(),
-                        )
-                    } else {
-                        floats(column, v.into_iter())
-                    }
-                }
-                TargetType::Date => {
-                    if kind_of(s.dtype()) == ColumnKind::Date {
-                        s.cast(&DataType::Date).map_err(polars_err)?
-                    } else {
-                        let v: Vec<Option<i64>> = to_strings(s)?.iter().map(|x| x.as_deref().and_then(parse_date)).collect();
-                        if v.iter().all(Option::is_none) {
-                            return Err(StatError::invalid("ningún valor tiene formato de fecha (AAAA-MM-DD o DD/MM/AAAA)."));
-                        }
-                        Series::new(column.as_str().into(), v)
-                            .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
-                            .and_then(|s| s.cast(&DataType::Date))
-                            .map_err(polars_err)?
-                    }
-                }
-            };
-            set(df, out)
-        }
+        TransformStep::Cast { column, to } => cast(df, column, *to),
         TransformStep::Derive { name, expression } => {
             if name.trim().is_empty() {
-                return Err(StatError::invalid("la columna nueva necesita un nombre."));
+                return Err(StatError::invalid(t!("la columna nueva necesita un nombre.")));
             }
-            let e = Expression::parse(expression)?;
-            let cols: Vec<Vec<f64>> = e.variables().iter().map(|v| to_f64(get(df, v)?)).collect::<Result<_>>()?;
-            let mut row = vec![0.0; cols.len()];
-            let v: Vec<f64> = (0..df.height())
-                .map(|r| {
-                    for (slot, c) in row.iter_mut().zip(&cols) {
-                        *slot = c[r];
-                    }
-                    e.eval(&row)
-                })
-                .collect();
-            set(df, floats(name.trim(), v.into_iter()))
+            crate::formula::derive(df, name.trim(), expression)
         }
         TransformStep::Dedupe { columns } => {
             for c in columns {
@@ -167,7 +111,7 @@ fn apply_step(df: &DataFrame, step: &TransformStep) -> Result<DataFrame> {
         TransformStep::Rename { from, to } => {
             get(df, from)?;
             if to.trim().is_empty() || (from != to && df.column(to).is_ok()) {
-                return Err(StatError::invalid("el nombre nuevo está vacío o ya existe."));
+                return Err(StatError::invalid(t!("el nombre nuevo está vacío o ya existe.")));
             }
             let mut out = df.clone();
             out.rename(from, to.as_str().into()).map_err(polars_err)?;
@@ -180,11 +124,61 @@ fn apply_step(df: &DataFrame, step: &TransformStep) -> Result<DataFrame> {
                 out = out.drop(c).map_err(polars_err)?;
             }
             if out.width() == 0 {
-                return Err(StatError::invalid("no se pueden quitar todas las columnas."));
+                return Err(StatError::invalid(t!("no se pueden quitar todas las columnas.")));
             }
             Ok(out)
         }
     }
+}
+
+/// Changes the type of a column. What cannot be converted is left empty.
+pub fn cast(df: &DataFrame, column: &str, to: TargetType) -> Result<DataFrame> {
+    let s = get(df, column)?;
+    let out = match to {
+        TargetType::Text => Series::new(column.into(), to_strings(s)?),
+        TargetType::Number | TargetType::Integer => {
+            let v: Vec<f64> = match kind_of(s.dtype()) {
+                ColumnKind::Number | ColumnKind::Integer => to_f64(s)?,
+                ColumnKind::Boolean => s
+                    .bool()
+                    .map_err(polars_err)?
+                    .iter()
+                    .map(|b| b.map_or(f64::NAN, |b| f64::from(u8::from(b))))
+                    .collect(),
+                _ => {
+                    let t = to_strings(s)?;
+                    let v: Vec<f64> = t.iter().map(|x| x.as_deref().and_then(|x| parse_number(x, Lang::En)).unwrap_or(f64::NAN)).collect();
+                    if v.iter().all(|x| x.is_nan()) {
+                        return Err(StatError::invalid(t!("ningún valor se puede interpretar como número.")));
+                    }
+                    v
+                }
+            };
+            if to == TargetType::Integer {
+                Series::new(
+                    column.into(),
+                    v.iter().map(|x| x.is_finite().then(|| x.round() as i64)).collect::<Vec<_>>(),
+                )
+            } else {
+                floats(column, v.into_iter())
+            }
+        }
+        TargetType::Date => {
+            if kind_of(s.dtype()) == ColumnKind::Date {
+                s.cast(&DataType::Date).map_err(polars_err)?
+            } else {
+                let v: Vec<Option<i64>> = to_strings(s)?.iter().map(|x| x.as_deref().and_then(parse_date)).collect();
+                if v.iter().all(Option::is_none) {
+                    return Err(StatError::invalid(t!("ningún valor tiene formato de fecha (AAAA-MM-DD o DD/MM/AAAA).")));
+                }
+                Series::new(column.into(), v)
+                    .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
+                    .and_then(|s| s.cast(&DataType::Date))
+                    .map_err(polars_err)?
+            }
+        }
+    };
+    set(df, out)
 }
 
 fn filter_mask(s: &Series, cmp: Comparison, value: &serde_json::Value) -> Result<Vec<bool>> {
@@ -212,7 +206,7 @@ fn filter_mask(s: &Series, cmp: Comparison, value: &serde_json::Value) -> Result
     };
     match kind_of(s.dtype()) {
         ColumnKind::Number | ColumnKind::Integer => {
-            let t = number(value).ok_or_else(|| StatError::invalid("el valor del filtro debe ser un número."))?;
+            let t = number(value).ok_or_else(|| StatError::invalid(t!("el valor del filtro debe ser un número.")))?;
             Ok(to_f64(s)?.iter().map(|v| test(v.partial_cmp(&t))).collect())
         }
         // ISO dates order correctly as text.
@@ -229,7 +223,7 @@ fn impute(df: &DataFrame, column: &str, method: ImputeMethod, value: &serde_json
         let v = to_f64(s)?;
         let ok: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect();
         if ok.is_empty() && method != ImputeMethod::Constant {
-            return Err(StatError::invalid("la columna no tiene ningún valor con el que imputar."));
+            return Err(StatError::invalid(t!("la columna no tiene ningún valor con el que imputar.")));
         }
         let fill = match method {
             ImputeMethod::Mean => stataxis_stats::descriptive::mean(&ok),
@@ -245,7 +239,7 @@ fn impute(df: &DataFrame, column: &str, method: ImputeMethod, value: &serde_json
                     .max_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)))
                     .map_or(f64::NAN, |x| x.1)
             }
-            ImputeMethod::Constant => number(value).ok_or_else(|| StatError::invalid("indica un número para imputar."))?,
+            ImputeMethod::Constant => number(value).ok_or_else(|| StatError::invalid(t!("indica un número para imputar.")))?,
         };
         return set(df, floats(column, v.into_iter().map(|x| if x.is_finite() { x } else { fill })));
     }
@@ -260,37 +254,13 @@ fn impute(df: &DataFrame, column: &str, method: ImputeMethod, value: &serde_json
                 .into_iter()
                 .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
                 .map(|x| x.0.to_string())
-                .ok_or_else(|| StatError::invalid("la columna no tiene ningún valor con el que imputar."))?
+                .ok_or_else(|| StatError::invalid(t!("la columna no tiene ningún valor con el que imputar.")))?
         }
         ImputeMethod::Constant => text(value),
         _ => return Err(StatError::NotNumeric(column.into())),
     };
     let filled: Vec<String> = v.into_iter().map(|x| x.unwrap_or_else(|| fill.clone())).collect();
     set(df, Series::new(column.into(), filled))
-}
-
-/// Accepts `1234.5`, `1.234,5` and `1,234.5`, with optional currency or percent signs.
-fn parse_number(s: &str) -> Option<f64> {
-    let t: String = s.chars().filter(|c| !c.is_whitespace() && !"€$£%".contains(*c)).collect();
-    let t = match (t.rfind('.'), t.rfind(',')) {
-        (Some(d), Some(c)) if c > d => t.replace('.', "").replace(',', "."),
-        (Some(_), Some(_)) => t.replace(',', ""),
-        (None, Some(_)) if t.matches(',').count() == 1 => t.replace(',', "."),
-        (None, Some(_)) => t.replace(',', ""),
-        _ => t,
-    };
-    t.parse().ok()
-}
-
-fn parse_date(s: &str) -> Option<i64> {
-    let day = s.trim().split([' ', 'T']).next()?;
-    let parts: Vec<&str> = day.split(['-', '/', '.']).collect();
-    let [a, b, c] = parts[..] else { return None };
-    let (y, m, d) = if a.len() == 4 { (a, b, c) } else { (c, b, a) };
-    let (y, m, d): (i64, i64, i64) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
-    let ms = stataxis_core::table::epoch_ms(y, m, d);
-    // Rejects dates such as 31 February, which would roll over.
-    ((1..=12).contains(&m) && stataxis_core::table::iso_date(ms) == format!("{y:04}-{m:02}-{d:02}")).then_some(ms)
 }
 
 #[cfg(test)]
@@ -366,6 +336,6 @@ mod tests {
         assert_eq!(nums(&out, "valor")[0], 4.0);
         assert_eq!(df.shape(), (4, 4));
         let e = apply(&df, &[steps[0].clone(), step(json!({"op":"math","column":"zz","function":"log"}))]).unwrap_err();
-        assert!(e.to_string().contains("Paso 2"));
+        assert!(stataxis_core::i18n::local(&e.to_string()).contains("Paso 2"));
     }
 }

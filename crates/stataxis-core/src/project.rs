@@ -1,11 +1,12 @@
 //! Versioned `.stataxis` project file.
 
+use crate::{t, tf};
 use crate::{events::now_ms, DataSource, Result, ResultRecord, StatError, TransformStep, DEFAULT_SEED};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const FORMAT: &str = "stataxis-project";
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DatasetEntry {
@@ -14,6 +15,9 @@ pub struct DatasetEntry {
     pub source: DataSource,
     #[serde(default)]
     pub recipe: Vec<TransformStep>,
+    /// Tables created or edited in the project: Parquet in base 64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
 }
 
 /// Configured model that can be executed again.
@@ -23,6 +27,9 @@ pub struct SavedModel {
     pub name: String,
     pub kind: String,
     pub params: serde_json::Value,
+    /// Condition that the rows must meet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,13 +92,11 @@ impl ProjectManifest {
     pub fn from_json(text: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(text)?;
         if value.get("format").and_then(|f| f.as_str()) != Some(FORMAT) {
-            return Err(StatError::Parse("el archivo no es un proyecto de StatAxis.".into()));
+            return Err(StatError::Parse(t!("el archivo no es un proyecto de StatAxis.").into()));
         }
         let version = value.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
         if version == 0 || version > u64::from(FORMAT_VERSION) {
-            return Err(StatError::Parse(format!(
-                "el proyecto usa la versión de formato {version}; esta aplicación admite hasta la {FORMAT_VERSION}."
-            )));
+            return Err(StatError::Parse(tf!("el proyecto usa la versión de formato {}; esta aplicación admite hasta la {}.", version, FORMAT_VERSION)));
         }
         Ok(serde_json::from_value(value)?)
     }
@@ -128,6 +133,7 @@ mod tests {
                 spec: JoinSpec { kind: JoinKind::Left, left_on: vec!["k".into()], right_on: vec!["k".into()] },
             },
             recipe: vec![TransformStep::Impute { column: "x".into(), method: ImputeMethod::Median, value: serde_json::Value::Null }],
+            data: None,
         });
         p.report.push(ReportBlock::Note { id: "n".into(), text: "Nota".into() });
         let path = std::env::temp_dir().join(format!("stataxis-{}.stataxis", uuid::Uuid::new_v4()));

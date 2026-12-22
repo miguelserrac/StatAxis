@@ -5,6 +5,7 @@
 //! regression coefficients and the variance are concentrated out and only the
 //! ARMA parameters are optimised, always inside the stationary region.
 
+use stataxis_core::t;
 use crate::tsa::kpss;
 use stataxis_core::{Result, RunContext, StatError};
 use stataxis_stats::dist::{norm_quantile, norm_two_sided};
@@ -55,13 +56,13 @@ impl Order {
 
     fn validate(&self) -> Result<()> {
         if self.p > 8 || self.q > 8 || self.sp > 3 || self.sq > 3 || self.d > 2 || self.sd > 1 {
-            return Err(StatError::invalid("Órdenes fuera de rango: p, q ≤ 8; P, Q ≤ 3; d ≤ 2; D ≤ 1."));
+            return Err(StatError::invalid(t!("Órdenes fuera de rango: p, q ≤ 8; P, Q ≤ 3; d ≤ 2; D ≤ 1.")));
         }
         if self.sp + self.sd + self.sq > 0 && self.period < 2 {
-            return Err(StatError::invalid("La parte estacional necesita un periodo mayor que 1."));
+            return Err(StatError::invalid(t!("La parte estacional necesita un periodo mayor que 1.")));
         }
         if self.seasonal() && self.period > 60 {
-            return Err(StatError::invalid("SARIMA admite periodos de hasta 60 observaciones; para periodos largos usa MSTL + ETS."));
+            return Err(StatError::invalid(t!("SARIMA admite periodos de hasta 60 observaciones; para periodos largos usa MSTL + ETS.")));
         }
         Ok(())
     }
@@ -335,7 +336,7 @@ fn evaluate(o: &Order, v: &[f64], cols: &[&[f64]]) -> Option<Evaluation> {
     let n = cols[0].len() as f64;
     let (beta, cov) = if cols.len() > 1 {
         let x = from_columns(&f.white[1..]);
-        let (b, inv) = least_squares(x.as_ref(), &f.white[0], "los regresores de ARIMAX").ok()?;
+        let (b, inv) = least_squares(x.as_ref(), &f.white[0], t!("los regresores de ARIMAX")).ok()?;
         (b, Some(inv))
     } else {
         (vec![], None)
@@ -383,7 +384,7 @@ impl Prepared {
         let w = difference(y, &poly);
         let spread = stataxis_stats::descriptive::variance(&w);
         if spread <= 0.0 || spread.is_nan() {
-            return Err(StatError::invalid("La serie es constante tras diferenciar: no hay nada que modelizar."));
+            return Err(StatError::invalid(t!("La serie es constante tras diferenciar: no hay nada que modelizar.")));
         }
         let mut regressors: Vec<Vec<f64>> = Vec::new();
         if has_constant {
@@ -394,7 +395,7 @@ impl Prepared {
         }
         if !regressors.is_empty() {
             // Fails early, with a clear message, when the regressors are collinear.
-            least_squares(from_columns(&regressors).as_ref(), &w, "los regresores de ARIMAX")?;
+            least_squares(from_columns(&regressors).as_ref(), &w, t!("los regresores de ARIMAX"))?;
         }
         Ok(Self { w, regressors, has_constant, k })
     }
@@ -448,7 +449,7 @@ fn conditional_likelihood(m: &Arma, cols: &[&[f64]]) -> Option<f64> {
             e
         })
         .collect();
-    let beta = if cols.len() > 1 { least_squares(from_columns(&filtered[1..]).as_ref(), &filtered[0], "los regresores de ARIMAX").ok()?.0 } else { vec![] };
+    let beta = if cols.len() > 1 { least_squares(from_columns(&filtered[1..]).as_ref(), &filtered[0], t!("los regresores de ARIMAX")).ok()?.0 } else { vec![] };
     let sse: f64 = (0..n).map(|t| (filtered[0][t] - beta.iter().zip(&filtered[1..]).map(|(b, x)| b * x[t]).sum::<f64>()).powi(2)).sum();
     let l = -0.5 * n as f64 * ((2.0 * std::f64::consts::PI * sse / n as f64).ln() + 1.0);
     l.is_finite().then_some(l)
@@ -570,7 +571,7 @@ fn standard_errors(o: &Order, v: &[f64], cols: &[&[f64]]) -> Vec<f64> {
             hess[j][i] = hess[i][j];
         }
     }
-    match inverse_spd(from_rows(&hess).as_ref(), "la matriz de información") {
+    match inverse_spd(from_rows(&hess).as_ref(), t!("la matriz de información")) {
         Ok(inv) => (0..m).map(|i| inv[(i, i)].sqrt()).collect(),
         Err(_) => vec![f64::NAN; m],
     }
@@ -581,7 +582,7 @@ impl ArimaFit {
     /// exogenous variable with at least `horizon` values.
     pub fn forecast(&self, horizon: usize, future: &[Vec<f64>]) -> Result<ForecastPath> {
         if future.len() != self.exog.len() || future.iter().any(|f| f.len() < horizon) {
-            return Err(StatError::invalid("Faltan valores futuros de las variables exógenas para todo el horizonte."));
+            return Err(StatError::invalid(t!("Faltan valores futuros de las variables exógenas para todo el horizonte.")));
         }
         let poly = difference_poly(&self.order);
         let r = self.state.len();
@@ -694,7 +695,7 @@ pub fn auto(y: &[f64], exog: &[Vec<f64>], names: &[String], period: usize, seaso
             Err(e) => last_error = Some(e),
         }
     }
-    let order = best.map(|b| b.order).ok_or_else(|| last_error.unwrap_or_else(|| StatError::NotConverged("la selección automática de ARIMA".into())))?;
+    let order = best.map(|b| b.order).ok_or_else(|| last_error.unwrap_or_else(|| StatError::NotConverged(t!("la selección automática de ARIMA").into())))?;
     fit(y, exog, names, order, drift, ctx)
 }
 

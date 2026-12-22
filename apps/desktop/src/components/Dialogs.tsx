@@ -1,11 +1,12 @@
 import { ArrowRight, FileSearch, FolderPlus, Trash2 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { locale, t, type Lang } from "../lib/i18n";
 import { asError, call } from "../lib/api";
 import { megabytes, num, plain as plainCell } from "../lib/format";
 import { columnsOf, FAMILIES, KIND_LABEL, MODULES } from "../lib/methods";
 import {
-  applySettings, attempt, choose, exportReport, goTo, kindOf, loadDataset, newProject, openModel, openProject, openResult, printReport, releaseMemory, run, saveModel, saveProject, selectDataset, takeDropped, useStore,
+  activeDataset, applySettings, attempt, editColumn, exportTable, type Dialog, choose, discardWork, exportReport, goTo, kindOf, loadDataset, newProject, newTable, openModel, openProject, openResult, printReport, recoverWork, releaseMemory, run, saveModel, saveProject, selectDataset, takeDropped, useStore,
 } from "../lib/store";
 import type { Cell, DatasetInfo, DataSource, Json } from "../lib/types";
 import { openTemplate } from "../modules/Solver";
@@ -44,7 +45,7 @@ export function ImportDialog() {
     }
   };
   const browse = async () => {
-    const p = await open({ title: "Importar datos", multiple: false, filters: [{ name: "Datos", extensions: ["csv", "tsv", "txt", "parquet", "xlsx", "xlsm", "xls", "xlsb", "ods", "db", "sqlite", "sqlite3"] }] });
+    const p = await open({ title: t("Importar datos"), multiple: false, filters: [{ name: t("Datos"), extensions: ["csv", "tsv", "txt", "parquet", "xlsx", "xlsm", "xls", "xlsb", "ods", "db", "sqlite", "sqlite3"] }] });
     if (typeof p === "string") await inspect(p);
   };
   useEffect(() => {
@@ -77,57 +78,53 @@ export function ImportDialog() {
     }
   };
   return (
-    <Modal title="Importar datos" onClose={close} footer={<><Button onClick={close}>Cancelar</Button><Button variant="primary" disabled={!info || busy} onClick={() => void submit()}>{busy ? "Importando…" : "Importar"}</Button></>}>
+    <Modal title={t("Importar datos")} onClose={close} footer={<><Button onClick={close}>{t("Cancelar")}</Button><Button variant="primary" disabled={!info || busy} onClick={() => void submit()}>{busy ? t("Importando…") : t("Importar")}</Button></>}>
       <div className="flex items-center gap-2">
-        <Button icon={FileSearch} onClick={() => void attempt(browse)}>
-          Elegir archivo
-        </Button>
+        <Button icon={FileSearch} onClick={() => void attempt(browse)}>{t("Elegir archivo")}</Button>
         <span className="min-w-0 truncate text-ink-2" title={path}>
-          {path || "CSV, TSV, Parquet, Excel o SQLite. También puedes arrastrarlo a la ventana."}
+          {path || t("CSV, TSV, Parquet, Excel o SQLite. También puedes arrastrarlo a la ventana.")}
         </span>
       </div>
       {info && (
         <div className="mt-4 space-y-3">
-          <Labeled label="Nombre en el proyecto">
+          <Labeled label={t("Nombre en el proyecto")}>
             <TextInput live value={name} onChange={setName} />
           </Labeled>
           {info.type === "csv" && (
             <>
-              <Labeled label="Separador" help={`Detectado automáticamente. Codificación: ${info.encoding}.`}>
-                <Select value={o.delimiter ?? ""} options={[[",", "Coma (,)"], [";", "Punto y coma (;)"], ["\t", "Tabulador"], ["|", "Barra (|)"], [" ", "Espacio"]]} onChange={(delimiter) => set({ delimiter })} />
+              <Labeled label={t("Separador")} help={t("Detectado automáticamente. Codificación: {}.", info.encoding ?? "UTF-8")}>
+                <Select value={o.delimiter ?? ""} options={[[",", t("Coma (,)")], [";", t("Punto y coma (;)")], ["\t", t("Tabulador")], ["|", t("Barra (|)")], [" ", t("Espacio")]]} onChange={(delimiter) => set({ delimiter })} />
               </Labeled>
-              <Check checked={o.has_header} onChange={(has_header) => set({ has_header })}>
-                La primera fila contiene los nombres
-              </Check>
+              <Check checked={o.has_header} onChange={(has_header) => set({ has_header })}>{t("La primera fila contiene los nombres")}</Check>
             </>
           )}
           {info.type === "excel" && (
             <div className="grid grid-cols-2 gap-3">
-              <Labeled label="Hoja">
+              <Labeled label={t("Hoja")}>
                 <Select value={o.sheet ?? ""} options={(info.sheets ?? []).map((s) => [s, s])} onChange={(sheet) => set({ sheet })} />
               </Labeled>
-              <Labeled label="Rango" help="Vacío: toda la hoja.">
+              <Labeled label={t("Rango")} help={t("Vacío: toda la hoja.")}>
                 <TextInput live mono placeholder="A1:F200" value={o.range} onChange={(range) => set({ range })} />
               </Labeled>
             </div>
           )}
           {info.type === "sqlite" && (
             <>
-              <Labeled label="Origen">
-                <Select value={o.mode} options={[["table", "Tabla o vista"], ["query", "Consulta SELECT"]]} onChange={(mode) => set({ mode })} />
+              <Labeled label={t("Origen")}>
+                <Select value={o.mode} options={[["table", t("Tabla o vista")], ["query", t("Consulta SELECT")]]} onChange={(mode) => set({ mode })} />
               </Labeled>
               {o.mode === "table" ? (
-                <Labeled label="Tabla">
+                <Labeled label={t("Tabla")}>
                   <Select value={o.table} options={(info.tables ?? []).map((s) => [s, s])} onChange={(table) => set({ table })} />
                 </Labeled>
               ) : (
-                <Labeled label="Consulta" help="La base se abre en modo de solo lectura.">
+                <Labeled label={t("Consulta")} help={t("La base se abre en modo de solo lectura.")}>
                   <textarea className="field num" rows={4} spellCheck={false} value={o.query} onChange={(e) => set({ query: e.target.value })} />
                 </Labeled>
               )}
             </>
           )}
-          <p className="text-[11.5px] text-ink-3">Tamaño del archivo: {megabytes(info.size)}</p>
+          <p className="text-[11.5px] text-ink-3">{t("Tamaño del archivo: {}", megabytes(info.size))}</p>
         </div>
       )}
       {error && <p className="mt-3 rounded-sm bg-bad-soft px-3 py-2 text-bad">{error}</p>}
@@ -138,7 +135,7 @@ export function ImportDialog() {
 export function SamplesDialog() {
   const samples = useStore((s) => s.catalog.samples);
   return (
-    <Modal title="Datos de muestra" onClose={close}>
+    <Modal title={t("Datos de muestra")} onClose={close}>
       <ul className="-m-4 divide-y divide-line">
         {samples.map((s) => (
           <li key={s.name}>
@@ -167,7 +164,7 @@ interface Preview {
   unmatched_right: Cell[][];
 }
 function PreviewTable({ columns, rows }: { columns: string[]; rows: Cell[][] }) {
-  if (!rows.length) return <p className="px-3 py-3 text-ink-2">No hay filas.</p>;
+  if (!rows.length) return <p className="px-3 py-3 text-ink-2">{t("No hay filas.")}</p>;
   return (
     <div className="max-h-52 overflow-auto">
       <table className="text-left">
@@ -196,11 +193,11 @@ function PreviewTable({ columns, rows }: { columns: string[]; rows: Cell[][] }) 
   );
 }
 
-const JOINS = [
-  { id: "inner", label: "Interna", text: "Solo filas con pareja", left: false, both: true, right: false },
-  { id: "left", label: "Izquierda", text: "Todas las de la izquierda", left: true, both: true, right: false },
-  { id: "outer", label: "Completa", text: "Todas las filas", left: true, both: true, right: true },
-  { id: "anti", label: "Excluyente", text: "Izquierda sin pareja", left: true, both: false, right: false },
+const joins = () => [
+  { id: "inner", label: t("Interna"), text: t("Solo filas con pareja"), left: false, both: true, right: false },
+  { id: "left", label: t("Izquierda"), text: t("Todas las de la izquierda"), left: true, both: true, right: false },
+  { id: "outer", label: t("Completa"), text: t("Todas las filas"), left: true, both: true, right: true },
+  { id: "anti", label: t("Excluyente"), text: t("Izquierda sin pareja"), left: true, both: false, right: false },
 ];
 function Venn({ left, both, right }: { left: boolean; both: boolean; right: boolean }) {
   const on = "var(--accent)", off = "transparent";
@@ -267,19 +264,19 @@ export function JoinDialog() {
     });
   const views: [string, string, string[], Cell[][]][] = preview
     ? [
-        ["sample", `Resultado (${num(preview.result_rows, 0)} filas)`, preview.columns, preview.sample],
-        ["left", `Sin pareja a la izquierda (${num(preview.left_rows - preview.left_matched, 0)})`, preview.unmatched_left_columns, preview.unmatched_left],
-        ["right", `Sin pareja a la derecha (${num(preview.right_rows - preview.right_matched, 0)})`, preview.unmatched_right_columns, preview.unmatched_right],
+        ["sample", t("Resultado ({} filas)", num(preview.result_rows, 0)), preview.columns, preview.sample],
+        ["left", t("Sin pareja a la izquierda ({})", num(preview.left_rows - preview.left_matched, 0)), preview.unmatched_left_columns, preview.unmatched_left],
+        ["right", t("Sin pareja a la derecha ({})", num(preview.right_rows - preview.right_matched, 0)), preview.unmatched_right_columns, preview.unmatched_right],
       ]
     : [];
   return (
-    <Modal title="Unir tablas" width={820} onClose={close} footer={<><Button onClick={close}>Cancelar</Button><Button variant="primary" disabled={!preview || !preview.result_rows} onClick={accept}>Crear tabla unida</Button></>}>
+    <Modal title={t("Unir tablas")} width={820} onClose={close} footer={<><Button onClick={close}>{t("Cancelar")}</Button><Button variant="primary" disabled={!preview || !preview.result_rows} onClick={accept}>{t("Crear tabla unida")}</Button></>}>
       <div className="grid grid-cols-[1fr_1fr] gap-3">
-        <Labeled label="Tabla izquierda"><Select value={left} options={options} onChange={(v) => change(v, right)} /></Labeled>
-        <Labeled label="Tabla derecha"><Select value={right} options={options} onChange={(v) => change(left, v)} /></Labeled>
+        <Labeled label={t("Tabla izquierda")}><Select value={left} options={options} onChange={(v) => change(v, right)} /></Labeled>
+        <Labeled label={t("Tabla derecha")}><Select value={right} options={options} onChange={(v) => change(left, v)} /></Labeled>
       </div>
-      <div className="mt-3 grid grid-cols-4 gap-2" role="radiogroup" aria-label="Tipo de unión">
-        {JOINS.map((j) => (
+      <div className="mt-3 grid grid-cols-4 gap-2" role="radiogroup" aria-label={t("Tipo de unión")}>
+        {joins().map((j) => (
           <button key={j.id} type="button" role="radio" aria-checked={kind === j.id} className={cx("flex items-center gap-2 rounded-md border px-2 py-1.5 text-left hover:bg-hover", kind === j.id ? "border-accent bg-accent-soft" : "border-line-strong")} onClick={() => setKind(j.id)}>
             <Venn {...j} />
             <span>
@@ -289,20 +286,18 @@ export function JoinDialog() {
           </button>
         ))}
       </div>
-      <p className="mb-1 mt-3 text-[11.5px] text-ink-2">Columnas que deben coincidir</p>
+      <p className="mb-1 mt-3 text-[11.5px] text-ink-2">{t("Columnas que deben coincidir")}</p>
       {keys.map((k, i) => (
         <div key={i} className="mb-1.5 flex items-center gap-2">
-          <Select label="Columna izquierda" value={k[0]} options={columnsOf(l, "any").map((c) => [c, c])} onChange={(v) => setKeys(keys.map((x, n) => (n === i ? [v, x[1]] : x)))} />
+          <Select label={t("Columna izquierda")} value={k[0]} options={columnsOf(l, "any").map((c) => [c, c])} onChange={(v) => setKeys(keys.map((x, n) => (n === i ? [v, x[1]] : x)))} />
           <ArrowRight size={14} className="shrink-0 text-ink-3" aria-hidden />
-          <Select label="Columna derecha" value={k[1]} options={columnsOf(r, "any").map((c) => [c, c])} onChange={(v) => setKeys(keys.map((x, n) => (n === i ? [x[0], v] : x)))} />
-          <IconButton icon={Trash2} label="Quitar par" disabled={keys.length === 1} onClick={() => setKeys(keys.filter((_, n) => n !== i))} />
+          <Select label={t("Columna derecha")} value={k[1]} options={columnsOf(r, "any").map((c) => [c, c])} onChange={(v) => setKeys(keys.map((x, n) => (n === i ? [x[0], v] : x)))} />
+          <IconButton icon={Trash2} label={t("Quitar par")} disabled={keys.length === 1} onClick={() => setKeys(keys.filter((_, n) => n !== i))} />
         </div>
       ))}
       <div className="flex items-end justify-between gap-3">
-        <Button variant="ghost" onClick={() => setKeys([...keys, [l.columns[0].name, r.columns[0].name]])}>
-          Añadir otra columna
-        </Button>
-        <Labeled label="Nombre de la tabla nueva" className="w-64">
+        <Button variant="ghost" onClick={() => setKeys([...keys, [l.columns[0].name, r.columns[0].name]])}>{t("Añadir otra columna")}</Button>
+        <Labeled label={t("Nombre de la tabla nueva")} className="w-64">
           <TextInput live placeholder={`${l.name} + ${r.name}`} value={name} onChange={setName} />
         </Labeled>
       </div>
@@ -319,7 +314,7 @@ export function JoinDialog() {
           {views.filter(([id]) => id === view).map(([id, , c, rows]) => <PreviewTable key={id} columns={c} rows={rows} />)}
         </div>
       )}
-      {preview && preview.result_rows > Math.max(preview.left_rows, preview.right_rows) && <p className="mt-2 text-warn">La unión tiene más filas que las tablas de origen porque hay claves repetidas.</p>}
+      {preview && preview.result_rows > Math.max(preview.left_rows, preview.right_rows) && <p className="mt-2 text-warn">{t("La unión tiene más filas que las tablas de origen porque hay claves repetidas.")}</p>}
     </Modal>
   );
 }
@@ -339,50 +334,45 @@ export function SettingsDialog() {
     }
   };
   const folder = async () => {
-    const p = await open({ title: "Carpeta permitida", directory: true, multiple: false });
+    const p = await open({ title: t("Carpeta permitida"), directory: true, multiple: false });
     if (typeof p === "string" && !s.mcp_folders.includes(p)) set({ mcp_folders: [...s.mcp_folders, p] });
   };
   const token = () => set({ mcp_token: [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("") });
   const group = "border-b border-line pb-4 mb-4 last:border-0 last:mb-0 last:pb-0 space-y-3";
   return (
-    <Modal title="Ajustes" width={600} onClose={close} footer={<><Button onClick={close}>Cancelar</Button><Button variant="primary" onClick={() => void accept()}>Guardar ajustes</Button></>}>
+    <Modal title={t("Ajustes")} width={600} onClose={close} footer={<><Button onClick={close}>{t("Cancelar")}</Button><Button variant="primary" onClick={() => void accept()}>{t("Guardar ajustes")}</Button></>}>
       <section className={group}>
-        <h3 className="font-semibold">General</h3>
-        <div className="grid grid-cols-3 gap-3">
-          <Labeled label="Tema"><Select value={s.theme} options={[["light", "Claro"], ["dark", "Oscuro"]]} onChange={(v) => set({ theme: v as "light" | "dark" })} /></Labeled>
-          <Labeled label="Hilos de cálculo"><NumberInput integer min={1} max={64} value={s.threads} onChange={(v) => v && set({ threads: v })} /></Labeled>
-          <Labeled label="Caché de datos (MB)"><NumberInput integer min={64} max={65536} value={s.memory_mb} onChange={(v) => v && set({ memory_mb: v })} /></Labeled>
+        <h3 className="font-semibold">{t("General")}</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <Labeled label={t("Idioma")}><Select value={s.lang} options={[["es", "Español"], ["en", "English"]]} onChange={(v) => set({ lang: v as Lang })} /></Labeled>
+          <Labeled label={t("Tema")}><Select value={s.theme} options={[["light", t("Claro")], ["dark", t("Oscuro")]]} onChange={(v) => set({ theme: v as "light" | "dark" })} /></Labeled>
+          <Labeled label={t("Hilos de cálculo")}><NumberInput integer min={1} max={64} value={s.threads} onChange={(v) => v && set({ threads: v })} /></Labeled>
+          <Labeled label={t("Caché de datos (MB)")}><NumberInput integer min={64} max={65536} value={s.memory_mb} onChange={(v) => v && set({ memory_mb: v })} /></Labeled>
         </div>
-        <p className="text-[11.5px] text-ink-3">Al llegar al límite se descargan los conjuntos menos usados; se vuelven a leer cuando hacen falta. La lectura de archivos usa los hilos nuevos después de reiniciar.</p>
+        <p className="text-[11.5px] text-ink-3">{t("Al llegar al límite se descargan los conjuntos menos usados; se vuelven a leer cuando hacen falta. La lectura de archivos usa los hilos nuevos después de reiniciar.")}</p>
       </section>
       <section className={group}>
-        <h3 className="font-semibold">Servidor MCP</h3>
-        <Check checked={s.mcp_enabled} onChange={(mcp_enabled) => set({ mcp_enabled })}>
-          Aceptar clientes MCP externos de este equipo
-        </Check>
+        <h3 className="font-semibold">{t("Servidor MCP")}</h3>
+        <Check checked={s.mcp_enabled} onChange={(mcp_enabled) => set({ mcp_enabled })}>{t("Aceptar clientes MCP externos de este equipo")}</Check>
         <div className="grid grid-cols-[110px_1fr_auto] items-end gap-3">
-          <Labeled label="Puerto"><NumberInput integer min={1024} max={65535} value={s.mcp_port} onChange={(v) => v && set({ mcp_port: v })} /></Labeled>
-          <Labeled label="Token Bearer (opcional)"><TextInput live mono placeholder="Sin token" value={s.mcp_token} onChange={(v) => set({ mcp_token: v.trim() })} /></Labeled>
-          <Button onClick={token}>Generar</Button>
+          <Labeled label={t("Puerto")}><NumberInput integer min={1024} max={65535} value={s.mcp_port} onChange={(v) => v && set({ mcp_port: v })} /></Labeled>
+          <Labeled label={t("Token Bearer (opcional)")}><TextInput live mono placeholder={t("Sin token")} value={s.mcp_token} onChange={(v) => set({ mcp_token: v.trim() })} /></Labeled>
+          <Button onClick={token}>{t("Generar")}</Button>
         </div>
-        <Check checked={s.auto_focus} onChange={(auto_focus) => set({ auto_focus })}>
-          Auto-enfocar en vivo cada resultado que llegue por MCP
-        </Check>
+        <Check checked={s.auto_focus} onChange={(auto_focus) => set({ auto_focus })}>{t("Auto-enfocar en vivo cada resultado que llegue por MCP")}</Check>
         <div>
           <div className="flex items-center justify-between">
-            <span className="text-ink-2">Carpetas permitidas para los clientes</span>
-            <Button variant="ghost" icon={FolderPlus} onClick={() => void attempt(folder)}>
-              Añadir carpeta
-            </Button>
+            <span className="text-ink-2">{t("Carpetas permitidas para los clientes")}</span>
+            <Button variant="ghost" icon={FolderPlus} onClick={() => void attempt(folder)}>{t("Añadir carpeta")}</Button>
           </div>
           {s.mcp_folders.length === 0 ? (
-            <p className="text-[11.5px] text-ink-3">Sin lista, los clientes pueden leer cualquier archivo de datos local al que tengas acceso y guardar informes donde indiquen.</p>
+            <p className="text-[11.5px] text-ink-3">{t("Sin lista, los clientes pueden leer cualquier archivo de datos local al que tengas acceso y guardar informes donde indiquen.")}</p>
           ) : (
             <ul className="mt-1 divide-y divide-line rounded-sm border border-line">
               {s.mcp_folders.map((f) => (
                 <li key={f} className="flex items-center pl-2">
                   <span className="min-w-0 flex-1 truncate" title={f}>{f}</span>
-                  <IconButton icon={Trash2} label={`Quitar ${f}`} onClick={() => set({ mcp_folders: s.mcp_folders.filter((x) => x !== f) })} />
+                  <IconButton icon={Trash2} label={t("Quitar {}", f)} onClick={() => set({ mcp_folders: s.mcp_folders.filter((x) => x !== f) })} />
                 </li>
               ))}
             </ul>
@@ -402,12 +392,57 @@ export function SaveModelDialog() {
     close();
   };
   return (
-    <Modal title="Guardar análisis" width={400} onClose={close} footer={<><Button onClick={close}>Cancelar</Button><Button variant="primary" onClick={accept}>Guardar</Button></>}>
+    <Modal title={t("Guardar análisis")} width={400} onClose={close} footer={<><Button onClick={close}>{t("Cancelar")}</Button><Button variant="primary" onClick={accept}>{t("Guardar")}</Button></>}>
       <form onSubmit={(e) => { e.preventDefault(); accept(); }}>
-        <Labeled label="Nombre" help="Guarda la configuración actual para volver a ejecutarla desde el explorador.">
+        <Labeled label={t("Nombre")} help={t("Guarda la configuración actual para volver a ejecutarla desde el explorador.")}>
           <TextInput live value={name} onChange={setName} />
         </Labeled>
       </form>
+    </Modal>
+  );
+}
+
+export function RecoveryDialog() {
+  const list = useStore((s) => s.recoverable);
+  return (
+    <Modal title={t("Trabajo sin guardar")} width={520} onClose={close} footer={<Button onClick={close}>{t("Decidir más tarde")}</Button>}>
+      <p className="mb-3 text-ink-2">{t("StatAxis se cerró de forma inesperada y conserva una copia de lo que no se había guardado.")}</p>
+      <ul className="divide-y divide-line rounded-md border border-line">
+        {list.map((r) => (
+          <li key={r.id} className="flex items-center gap-2 px-3 py-2">
+            <span className="min-w-0 flex-1">
+              <b className="block truncate font-semibold">{r.name || t("Proyecto sin título")}</b>
+              <span className="block truncate text-[11.5px] text-ink-3" title={r.path ?? undefined}>{new Date(r.saved_at).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" })}{r.path ? ` · ${r.path}` : ""}</span>
+            </span>
+            <Button variant="danger" onClick={() => void attempt(() => discardWork(r))}>{t("Descartar")}</Button>
+            <Button variant="primary" onClick={() => void attempt(() => recoverWork(r))}>{t("Recuperar")}</Button>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
+}
+
+export function ShortcutsDialog() {
+  const groups: [string, [string, string][]][] = [
+    [t("General"), [["Ctrl+K", t("Buscar una orden")], ["Ctrl+Enter", t("Ejecutar el análisis actual")], ["Ctrl+S", t("Guardar proyecto")], ["Ctrl+E", t("Exportar informe en HTML")], ["F9", t("Guardar residuos y predichos en la tabla")], ["Ctrl+B", t("Mostrar u ocultar los paneles laterales")], ["Ctrl+J", t("Mostrar u ocultar el panel inferior")]]],
+    [t("Tabla"), [["Ctrl+F", t("Buscar y reemplazar")], ["F2", t("Editar la celda")], ["Enter / Tab", t("Aceptar y bajar, o pasar a la derecha")], [t("Supr"), t("Vaciar la selección")], [t("Mayús + flechas"), t("Ampliar la selección")], ["Ctrl+C / X / V", t("Copiar, cortar y pegar")], ["Ctrl+D / Ctrl+R", t("Rellenar hacia abajo o a la derecha")], ["Ctrl+Z / Ctrl+Y", t("Deshacer y rehacer")], ["Ctrl+A", t("Seleccionar todo")]]],
+  ];
+  return (
+    <Modal title={t("Atajos de teclado")} width={480} onClose={close}>
+      {groups.map(([title, keys]) => (
+        <section key={title} className="mb-4 last:mb-0">
+          <h3 className="mb-1.5 font-semibold">{title}</h3>
+          <dl className="grid grid-cols-[150px_1fr] gap-y-1">
+            {keys.map(([k, text]) => (
+              <Fragment key={k}>
+                <dt className="num text-ink-3">{k}</dt>
+                <dd>{text}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </section>
+      ))}
     </Modal>
   );
 }
@@ -424,27 +459,31 @@ export function Palette() {
   const [at, setAt] = useState(0);
   const list = useRef<HTMLUListElement>(null);
   const commands = useMemo<Command[]>(() => {
+    const tool = (dialog: Dialog) => () => { goTo("datos"); useStore.setState({ dialog }); };
     const go = (f: () => unknown) => () => void attempt(async () => f());
     return [
-      { label: "Ejecutar el análisis actual", group: "Ctrl+Enter", run: () => void run() },
-      ...MODULES.map((m) => ({ label: `Ir a ${m.label}`, group: "Módulo", run: () => goTo(m.id) })),
-      ...Object.values(FAMILIES).flatMap((f) => f!.flatMap((g) => g.items.map((i) => ({ label: `${g.label}: ${i.label}`, group: "Análisis", run: () => choose(i.kind, i.preset) })))),
-      { label: "Simulación de Monte Carlo", group: "Análisis", run: () => choose("risk.monte_carlo") },
-      ...s.catalog.optimization_templates.map((t) => ({ label: `Plantilla: ${t.title}`, group: "Solver", run: () => openTemplate(t.id) })),
-      { label: "Importar datos", group: "Datos", run: () => useStore.setState({ dialog: "import" }) },
-      ...(s.datasets.length > 1 ? [{ label: "Unir tablas", group: "Datos", run: () => useStore.setState({ dialog: "join" }) }] : []),
-      ...s.catalog.samples.map((x) => ({ label: `Cargar muestra: ${x.title}`, group: "Datos", run: go(() => loadDataset({ type: "sample", name: x.name })) })),
-      ...s.datasets.map((d) => ({ label: `Usar ${d.name}`, group: "Conjunto", run: () => selectDataset(d.id) })),
-      ...s.project.models.map((m) => ({ label: m.name, group: "Análisis guardado", run: () => openModel(m.id) })),
-      ...[...s.results].reverse().slice(0, 30).map((r) => ({ label: `${r.title} · ${r.subtitle}`, group: "Resultado", run: go(() => openResult(r.id)) })),
-      { label: "Nuevo proyecto", group: "Proyecto", run: go(newProject) },
-      { label: "Abrir proyecto", group: "Proyecto", run: go(() => openProject()) },
-      { label: "Guardar proyecto", group: "Ctrl+S", run: go(() => saveProject()) },
-      { label: "Exportar informe en HTML", group: "Ctrl+E", run: go(() => exportReport("html")) },
-      { label: "Imprimir informe o guardar como PDF", group: "Informe", run: go(printReport) },
-      { label: "Cambiar entre tema claro y oscuro", group: "Ajustes", run: go(() => applySettings({ ...s.settings, theme: s.settings.theme === "dark" ? "light" : "dark" })) },
-      { label: "Liberar la caché de datos", group: "Ajustes", run: go(releaseMemory) },
-      { label: "Abrir ajustes", group: "Ajustes", run: () => useStore.setState({ dialog: "settings" }) },
+      { label: t("Ejecutar el análisis actual"), group: "Ctrl+Enter", run: () => void run() },
+      ...MODULES.map((m) => ({ label: t("Ir a {}", m.label), group: t("Módulo"), run: () => goTo(m.id) })),
+      ...Object.values(FAMILIES).flatMap((f) => f!.flatMap((g) => g.items.map((i) => ({ label: `${g.label}: ${i.label}`, group: t("Análisis"), run: () => choose(i.kind, i.preset) })))),
+      { label: t("Simulación de Monte Carlo"), group: t("Análisis"), run: () => choose("risk.monte_carlo") },
+      ...s.catalog.optimization_templates.map((x) => ({ label: t("Plantilla: {}", x.title), group: "Solver", run: () => openTemplate(x.id) })),
+      { label: t("Importar datos"), group: t("Datos"), run: () => useStore.setState({ dialog: "import" }) },
+      { label: t("Nueva tabla"), group: t("Datos"), run: go(newTable) },
+      ...(s.datasets.length > 1 ? [{ label: t("Unir tablas"), group: t("Datos"), run: () => useStore.setState({ dialog: "join" }) }] : []),
+      ...(s.active ? ([[t("Columna calculada"), () => editColumn("formula")], [t("Transformar columna"), () => editColumn("transform")], [t("Recodificar columna"), () => editColumn("recode")], [t("Dividir columna"), () => editColumn("split")], [t("Combinar columnas"), () => editColumn("combine")], [t("Ordenar filas"), tool("sort")], [t("Filtrar filas"), tool("filter")], [t("Quitar duplicados"), tool("dedupe")], [t("Buscar y reemplazar"), tool("find")], [t("Apilar o desapilar"), tool("reshape")], [t("Exportar datos a Excel o CSV"), go(() => exportTable(activeDataset(s)!))]] as [string, () => void][]).map(([label, act]) => ({ label, group: t("Datos"), run: act })) : []),
+      ...s.catalog.samples.map((x) => ({ label: t("Cargar muestra: {}", x.title), group: t("Datos"), run: go(() => loadDataset({ type: "sample", name: x.name })) })),
+      ...s.datasets.map((d) => ({ label: t("Usar {}", d.name), group: t("Conjunto"), run: () => selectDataset(d.id) })),
+      ...s.project.models.map((m) => ({ label: m.name, group: t("Análisis guardado"), run: () => openModel(m.id) })),
+      ...[...s.results].reverse().slice(0, 30).map((r) => ({ label: `${r.title} · ${r.subtitle}`, group: t("Resultado"), run: go(() => openResult(r.id)) })),
+      { label: t("Atajos de teclado"), group: t("Ayuda"), run: () => useStore.setState({ dialog: "shortcuts" }) },
+      { label: t("Nuevo proyecto en blanco"), group: t("Proyecto"), run: go(newProject) },
+      { label: t("Abrir proyecto"), group: t("Proyecto"), run: go(() => openProject()) },
+      { label: t("Guardar proyecto"), group: "Ctrl+S", run: go(() => saveProject()) },
+      { label: t("Exportar informe en HTML"), group: "Ctrl+E", run: go(() => exportReport("html")) },
+      { label: t("Imprimir informe o guardar como PDF"), group: t("Informe"), run: go(printReport) },
+      { label: t("Cambiar entre tema claro y oscuro"), group: t("Ajustes"), run: go(() => applySettings({ ...s.settings, theme: s.settings.theme === "dark" ? "light" : "dark" })) },
+      { label: t("Liberar la caché de datos"), group: t("Ajustes"), run: go(releaseMemory) },
+      { label: t("Abrir ajustes"), group: t("Ajustes"), run: () => useStore.setState({ dialog: "settings" }) },
     ];
   }, []);
   const words = plain(query).split(/\s+/).filter(Boolean);
@@ -460,15 +499,15 @@ export function Palette() {
   };
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/25 pt-[11vh]" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div role="dialog" aria-modal="true" aria-label="Paleta de órdenes" className="enter card w-[580px] max-w-[92vw] overflow-hidden shadow-[0_8px_28px_rgba(0,0,0,0.16)]">
+      <div role="dialog" aria-modal="true" aria-label={t("Paleta de órdenes")} className="enter card w-[580px] max-w-[92vw] overflow-hidden shadow-[0_8px_28px_rgba(0,0,0,0.16)]">
         <input
           autoFocus
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-list"
           aria-activedescendant={found[index] ? `cmd-${index}` : undefined}
-          aria-label="Buscar una orden"
-          placeholder="Busca un análisis, un conjunto de datos o una orden"
+          aria-label={t("Buscar una orden")}
+          placeholder={t("Busca un análisis, un conjunto de datos o una orden")}
           className="h-11 w-full border-b border-line bg-transparent px-4 text-[14px] !outline-none"
           value={query}
           onChange={(e) => {
@@ -489,14 +528,14 @@ export function Palette() {
             if (e.key === "Tab") e.preventDefault();
           }}
         />
-        <ul ref={list} id="palette-list" role="listbox" aria-label="Órdenes" className="max-h-[46vh] overflow-y-auto py-1">
+        <ul ref={list} id="palette-list" role="listbox" aria-label={t("Órdenes")} className="max-h-[46vh] overflow-y-auto py-1">
           {found.map((c, i) => (
             <li key={i} id={`cmd-${i}`} role="option" aria-selected={i === index} className={cx("flex h-8 items-center gap-3 px-4", i === index && "bg-hover")} onMouseMove={() => setAt(i)} onClick={() => execute(c)}>
               <span className="min-w-0 flex-1 truncate">{c.label}</span>
               <span className="shrink-0 text-[11px] text-ink-3">{c.group}</span>
             </li>
           ))}
-          {!found.length && <li className="px-4 py-3 text-ink-2">Ninguna orden coincide con «{query}».</li>}
+          {!found.length && <li className="px-4 py-3 text-ink-2">{t("Ninguna orden coincide con «{}».", query)}</li>}
         </ul>
       </div>
     </div>

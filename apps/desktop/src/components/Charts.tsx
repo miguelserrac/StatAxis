@@ -4,6 +4,7 @@ import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
+import { language, locale, t } from "../lib/i18n";
 import { auto, axis } from "../lib/format";
 import type { Chart, ChartData } from "../lib/types";
 import { heightOf, toOption } from "./options";
@@ -28,7 +29,7 @@ function EChart({ chart, height, onPick }: { chart: Chart; height: number; onPic
   pick.current = onPick;
   useEffect(() => {
     const el = ref.current!;
-    const c = echarts.init(el, null, { renderer: "canvas", locale: "ES", width: el.clientWidth, height });
+    const c = echarts.init(el, null, { renderer: "canvas", locale: language().toUpperCase(), width: el.clientWidth, height });
     c.setOption(toOption(chart, palette));
     c.on("click", (e) => {
       if (Array.isArray(e.value) && chart.data.type === "heatmap") pick.current?.(Number(e.value[0]), Number(e.value[1]));
@@ -45,7 +46,7 @@ function EChart({ chart, height, onPick }: { chart: Chart; height: number; onPic
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const DAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
-const spanish = uPlot.fmtDate as unknown as (tpl: string, names: object) => (d: Date) => string;
+const fmtDate = uPlot.fmtDate as unknown as (tpl: string, names?: object) => (d: Date) => string;
 const names = { MMMM: MONTHS, MMM: MONTHS.map((m) => m.slice(0, 3)), WWWW: DAYS, WWW: DAYS.map((d) => d.slice(0, 3)) };
 
 type Line = Extract<ChartData, { type: "line" }>;
@@ -64,16 +65,16 @@ function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: 
     const tables = [...data.bands.map((b) => clean(b.x, [b.upper, b.lower])), ...data.series.map((s) => clean(s.x, [s.y])), ...data.points.map((s) => clean(s.x, [s.y]))];
     const joined = tables.length > 1 ? uPlot.join(tables) : tables[0];
     const value = (_: uPlot, v: number | null) => (v === null || v === undefined ? "—" : auto(v));
-    const series: uPlot.Series[] = [{ label: "Fecha", value: (_, v) => (v === null ? "—" : new Date(v).toLocaleDateString("es-ES", { timeZone: "UTC" })) }];
+    const series: uPlot.Series[] = [{ label: t("Fecha"), value: (_, v) => (v === null ? "—" : new Date(v).toLocaleDateString(locale(), { timeZone: "UTC" })) }];
     const bands: uPlot.Band[] = [];
     data.bands.forEach((b, i) => {
       const k = series.length;
       const fill = alpha(palette.series[0], i === 0 ? 0.13 : 0.2);
-      series.push({ label: `${b.name} sup.`, stroke: "transparent", width: 0, value, points: { show: false } }, { label: `${b.name} inf.`, stroke: "transparent", width: 0, value, points: { show: false } });
+      series.push({ label: t("{} sup.", b.name), stroke: "transparent", width: 0, value, points: { show: false } }, { label: t("{} inf.", b.name), stroke: "transparent", width: 0, value, points: { show: false } });
       bands.push({ series: [k, k + 1], fill });
     });
     data.series.forEach((s) =>
-      series.push({ label: s.name || chart.y_label || "Valor", stroke: s.secondary ? palette.ink3 : seriesColor(palette, main.indexOf(s)), width: s.secondary ? 1.25 : 1.75, dash: s.style === "dashed" ? [6, 4] : undefined, value, points: { show: false } }),
+      series.push({ label: s.name || chart.y_label || t("Valor"), stroke: s.secondary ? palette.ink3 : seriesColor(palette, main.indexOf(s)), width: s.secondary ? 1.25 : 1.75, dash: s.style === "dashed" ? [6, 4] : undefined, value, points: { show: false } }),
     );
     data.points.forEach((s, i) => series.push({ label: s.name, stroke: seriesColor(palette, main.length + i), paths: () => null, value, points: { show: true, size: 7, fill: palette.surface, width: 1.75 } }));
     const font = `11px ${MONO}`;
@@ -116,7 +117,7 @@ function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: 
       {
         width: el.clientWidth, height: height - 34, ms: 1, series, bands, plugins: [markers],
         tzDate: (ts) => uPlot.tzDate(new Date(ts), "Etc/UTC"),
-        fmtDate: (tpl) => spanish(tpl, names),
+        fmtDate: (tpl) => (language() === "es" ? fmtDate(tpl, names) : fmtDate(tpl)),
         cursor: { points: { size: 7 }, focus: { prox: 30 } },
         scales: { y: { range: (_, lo, hi) => { const pad = (hi - lo || Math.abs(hi) || 1) * 0.06; return [lo - pad, hi + pad]; } } },
         axes: [
@@ -133,7 +134,7 @@ function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: 
       u.destroy();
     };
   }, [chart, data, palette, height]);
-  return <div ref={ref} role="img" aria-label={chart.title} className="w-full overflow-hidden" style={{ minHeight: height }} title="Arrastra para ampliar; doble clic para restaurar" />;
+  return <div ref={ref} role="img" aria-label={chart.title} className="w-full overflow-hidden" style={{ minHeight: height }} title={t("Arrastra para ampliar; doble clic para restaurar")} />;
 }
 
 export function ChartView({ chart, height, onPick }: { chart: Chart; height?: number; onPick?: (x: number, y: number) => void }) {

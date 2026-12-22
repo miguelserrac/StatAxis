@@ -1,5 +1,6 @@
 //! R-style formulas: `y ~ x1 + x2 + x1:x2 + C(cat) + I(x^2)`.
 
+use stataxis_core::{t, tf};
 use faer::Mat;
 use stataxis_core::expr::Expression;
 use stataxis_core::table::ColumnData;
@@ -65,13 +66,13 @@ fn split_top(s: &str, separators: &[char]) -> Vec<(char, String)> {
 }
 
 fn bad(message: impl std::fmt::Display) -> StatError {
-    StatError::invalid(format!("Fórmula no válida: {message}"))
+    StatError::invalid(tf!("Fórmula no válida: {}", message))
 }
 
 fn parse_factor(s: &str) -> Result<Factor> {
     let s = s.trim();
     if s.is_empty() {
-        return Err(bad("hay un término vacío."));
+        return Err(bad(t!("hay un término vacío.")));
     }
     if let Some(name) = s.strip_prefix('`').and_then(|r| r.strip_suffix('`')) {
         return Ok(Factor::Var(name.into()));
@@ -79,13 +80,13 @@ fn parse_factor(s: &str) -> Result<Factor> {
     if let Some(open) = s.find('(') {
         let inner = s
             .strip_suffix(')')
-            .ok_or_else(|| bad(format!("paréntesis sin cerrar en «{s}».")))?[open + 1..]
+            .ok_or_else(|| bad(tf!("paréntesis sin cerrar en «{}».", s)))?[open + 1..]
             .trim()
             .to_string();
         return match &s[..open] {
             "C" => match parse_factor(&inner)? {
                 Factor::Var(n) => Ok(Factor::Category(n)),
-                _ => Err(bad("C(…) admite solo el nombre de una columna.")),
+                _ => Err(bad(t!("C(…) admite solo el nombre de una columna."))),
             },
             "I" => {
                 Expression::parse(&inner)?;
@@ -100,7 +101,7 @@ fn parse_factor(s: &str) -> Result<Factor> {
     if s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') && !s.starts_with(|c: char| c.is_ascii_digit()) {
         Ok(Factor::Var(s.into()))
     } else {
-        Err(bad(format!("no se entiende «{s}». Usa I(…) para operaciones y comillas invertidas para nombres con espacios.")))
+        Err(bad(tf!("no se entiende «{}». Usa I(…) para operaciones y comillas invertidas para nombres con espacios.", s)))
     }
 }
 
@@ -108,7 +109,7 @@ impl Formula {
     pub fn parse(source: &str) -> Result<Self> {
         let sides = split_top(source, &['~']);
         let [(_, left), (_, right)] = &sides[..] else {
-            return Err(bad("debe tener la forma «respuesta ~ predictores»."));
+            return Err(bad(t!("debe tener la forma «respuesta ~ predictores».")));
         };
         let response = parse_factor(left)?;
         let mut intercept = true;
@@ -122,7 +123,7 @@ impl Formula {
                     continue;
                 }
                 (_, "1") => continue,
-                ('-', t) => return Err(bad(format!("no se puede restar «{t}»; solo se admite «- 1»."))),
+                ('-', t) => return Err(bad(tf!("no se puede restar «{}»; solo se admite «- 1».", t))),
                 _ => {}
             }
             let crossed = split_top(term, &['*']);
@@ -131,7 +132,7 @@ impl Formula {
                 .map(|(_, p)| split_top(p, &[':']).iter().map(|(_, f)| parse_factor(f)).collect())
                 .collect::<Result<_>>()?;
             if parts.len() > 6 {
-                return Err(bad("demasiadas variables cruzadas con «*»."));
+                return Err(bad(t!("demasiadas variables cruzadas con «*».")));
             }
             // `a*b` expands to `a + b + a:b`, lower orders first.
             let mut masks: Vec<u32> = (1..1u32 << parts.len()).collect();
@@ -147,7 +148,7 @@ impl Formula {
             }
         }
         if terms.is_empty() && !intercept {
-            return Err(bad("el modelo no tiene ningún término."));
+            return Err(bad(t!("el modelo no tiene ningún término.")));
         }
         Ok(Self { response, terms, intercept })
     }
@@ -181,7 +182,7 @@ impl Formula {
         let mut names = Vec::new();
         let mut cols: Vec<Vec<f64>> = Vec::new();
         if self.intercept {
-            names.push("(Intercepto)".to_string());
+            names.push(t!("(Intercepto)").to_string());
             cols.push(vec![1.0; n]);
         }
         let mut full_dummy = !self.intercept;
@@ -210,12 +211,12 @@ impl Formula {
                 cols.push(v);
             }
             if cols.len() > 500 {
-                return Err(StatError::invalid("El modelo tendría más de 500 coeficientes; reduce las categorías."));
+                return Err(StatError::invalid(t!("El modelo tendría más de 500 coeficientes; reduce las categorías.")));
             }
         }
         let rows: Vec<usize> = (0..n).filter(|i| y[*i].is_finite() && cols.iter().all(|c| c[*i].is_finite())).collect();
         if rows.len() < names.len() + 1 {
-            return Err(StatError::insufficient("el modelo", names.len() + 1, rows.len()));
+            return Err(StatError::insufficient(t!("el modelo"), names.len() + 1, rows.len()));
         }
         Ok(Design {
             x: Mat::from_fn(rows.len(), cols.len(), |i, j| cols[j][rows[i]]),
@@ -262,7 +263,7 @@ fn columns(f: &Factor, t: &Table, keep_all: bool) -> Result<Vec<(String, Vec<f64
         Factor::Var(n) | Factor::Category(n) => {
             let factor = t.factor(n)?;
             if factor.levels.len() < 2 {
-                return Err(StatError::invalid(format!("«{n}» tiene una sola categoría y no puede usarse como predictor.")));
+                return Err(StatError::invalid(tf!("«{}» tiene una sola categoría y no puede usarse como predictor.", n)));
             }
             Ok(factor
                 .levels
@@ -301,10 +302,10 @@ mod tests {
 
     #[test]
     fn builds_terms() {
-        assert_eq!(names("y ~ x + I(x^2) + C(g)"), ["(Intercepto)", "x", "x^2", "g[b]", "g[c]"]);
+        assert_eq!(names("y ~ x + I(x^2) + C(g)"), [t!("(Intercepto)"), "x", "x^2", "g[b]", "g[c]"]);
         assert_eq!(names("y ~ x*g - 1"), ["x", "g[a]", "g[b]", "g[c]", "x:g[b]", "x:g[c]"]);
-        assert_eq!(names("log(y) ~ x:g"), ["(Intercepto)", "x:g[b]", "x:g[c]"]);
-        assert_eq!(names("y ~ 1"), ["(Intercepto)"]);
+        assert_eq!(names("log(y) ~ x:g"), [t!("(Intercepto)"), "x:g[b]", "x:g[c]"]);
+        assert_eq!(names("y ~ 1"), [t!("(Intercepto)")]);
     }
 
     #[test]

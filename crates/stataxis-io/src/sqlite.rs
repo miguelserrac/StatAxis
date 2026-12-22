@@ -1,5 +1,6 @@
 //! Read-only access to SQLite databases.
 
+use stataxis_core::{t, tf};
 use crate::polars_err;
 use polars::prelude::*;
 use rusqlite::types::ValueRef;
@@ -41,7 +42,7 @@ impl Builder {
             ValueRef::Integer(i) => Some(i.to_string()),
             ValueRef::Real(f) => Some(f.to_string()),
             ValueRef::Text(t) => Some(String::from_utf8_lossy(t).into_owned()),
-            ValueRef::Blob(b) => Some(format!("<binario de {} bytes>", b.len())),
+            ValueRef::Blob(b) => Some(tf!("<binario de {} bytes>", b.len())),
         };
         match (&mut *self, v) {
             (Self::Empty(n), ValueRef::Null) => *n += 1,
@@ -108,18 +109,18 @@ pub fn load(path: &str, table: Option<&str>, query: Option<&str>) -> Result<Data
         (_, Some(q)) => {
             let first = q.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
             if first != "SELECT" && first != "WITH" {
-                return Err(StatError::PermissionDenied("solo se admiten consultas SELECT de lectura.".into()));
+                return Err(StatError::PermissionDenied(t!("solo se admiten consultas SELECT de lectura.").into()));
             }
             q.to_string()
         }
         (Some(t), None) => format!("SELECT * FROM {}", quote(t)),
-        (None, None) => return Err(StatError::invalid("Elige una tabla o escribe una consulta SELECT.")),
+        (None, None) => return Err(StatError::invalid(t!("Elige una tabla o escribe una consulta SELECT."))),
     };
     let sql_err = |e: rusqlite::Error| StatError::Parse(format!("SQLite: {e}"));
     // `prepare` rejects text holding more than one statement.
     let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
     if !stmt.readonly() {
-        return Err(StatError::PermissionDenied("la consulta modificaría la base de datos.".into()));
+        return Err(StatError::PermissionDenied(t!("la consulta modificaría la base de datos.").into()));
     }
     let mut names: Vec<String> = Vec::new();
     for n in stmt.column_names() {

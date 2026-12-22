@@ -1,5 +1,6 @@
 //! Joins between datasets with a coverage preview.
 
+use stataxis_core::{t, tf};
 use crate::convert::{get, page, to_strings};
 use crate::polars_err;
 use polars::prelude::*;
@@ -33,7 +34,7 @@ struct Matches {
 
 fn matches(left: &DataFrame, right: &DataFrame, spec: &JoinSpec) -> Result<Matches> {
     if spec.left_on.is_empty() || spec.left_on.len() != spec.right_on.len() {
-        return Err(StatError::invalid("Elige el mismo número de columnas clave en ambos conjuntos."));
+        return Err(StatError::invalid(t!("Elige el mismo número de columnas clave en ambos conjuntos.")));
     }
     let (lk, rk) = (keys(left, &spec.left_on)?, keys(right, &spec.right_on)?);
     let mut index: HashMap<&str, Vec<IdxSize>> = HashMap::new();
@@ -44,9 +45,7 @@ fn matches(left: &DataFrame, right: &DataFrame, spec: &JoinSpec) -> Result<Match
     }
     let total: usize = lk.iter().flatten().filter_map(|k| index.get(k.as_str()).map(Vec::len)).sum();
     if total > MAX_ROWS {
-        return Err(StatError::invalid(format!(
-            "La unión generaría {total} filas: las claves se repiten en ambos lados. Agrega o elimina duplicados antes de unir."
-        )));
+        return Err(StatError::invalid(tf!("La unión generaría {} filas: las claves se repiten en ambos lados. Agrega o elimina duplicados antes de unir.", total)));
     }
     let mut out = Matches {
         pairs: Vec::with_capacity(total),

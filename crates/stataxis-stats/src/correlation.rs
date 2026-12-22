@@ -1,5 +1,6 @@
 //! Pearson, Spearman and Kendall correlations.
 
+use stataxis_core::t;
 use crate::descriptive::{mean, ranks};
 use crate::dist::{norm_two_sided, t_two_sided};
 use stataxis_core::{Result, StatError};
@@ -117,7 +118,7 @@ pub fn kendall(x: &[f64], y: &[f64]) -> (f64, f64) {
 pub fn correlate(x: &[f64], y: &[f64], method: CorrelationMethod) -> Result<(f64, f64)> {
     let n = x.len();
     if n < 4 {
-        return Err(StatError::insufficient("la correlación", 4, n));
+        return Err(StatError::insufficient(t!("la correlación"), 4, n));
     }
     let r = match method {
         CorrelationMethod::Pearson => pearson(x, y),

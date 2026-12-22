@@ -1,5 +1,6 @@
 //! Normality tests and QQ plots.
 
+use stataxis_core::t;
 use crate::descriptive::{mean, sorted, std_dev};
 use crate::dist::{chi2_sf, norm_cdf, norm_pdf, norm_quantile};
 use stataxis_core::{Result, StatError};
@@ -23,11 +24,11 @@ pub fn shapiro_wilk(values: &[f64]) -> Result<TestStat> {
     }
     if n > 5000 {
         return Err(StatError::invalid(
-            "Shapiro-Wilk solo es fiable hasta 5.000 observaciones; usa D'Agostino-Pearson.",
+            t!("Shapiro-Wilk solo es fiable hasta 5.000 observaciones; usa D'Agostino-Pearson."),
         ));
     }
     if x[0] == x[n - 1] {
-        return Err(StatError::invalid("Todos los valores son iguales: no se puede contrastar la normalidad."));
+        return Err(StatError::invalid(t!("Todos los valores son iguales: no se puede contrastar la normalidad.")));
     }
     let nf = n as f64;
     let half = n / 2;
@@ -105,7 +106,7 @@ pub fn jarque_bera(values: &[f64]) -> Result<TestStat> {
     }
     let (s, k) = biased_moments(values);
     if !s.is_finite() {
-        return Err(StatError::invalid("La columna es constante: no se puede contrastar la normalidad."));
+        return Err(StatError::invalid(t!("La columna es constante: no se puede contrastar la normalidad.")));
     }
     let jb = n as f64 / 6.0 * (s * s + (k - 3.0).powi(2) / 4.0);
     Ok(TestStat { statistic: jb, p_value: chi2_sf(jb, 2.0) })
@@ -119,7 +120,7 @@ pub fn dagostino_pearson(values: &[f64]) -> Result<TestStat> {
     }
     let (g1, b2) = biased_moments(values);
     if !g1.is_finite() {
-        return Err(StatError::invalid("La columna es constante: no se puede contrastar la normalidad."));
+        return Err(StatError::invalid(t!("La columna es constante: no se puede contrastar la normalidad.")));
     }
     let n = len as f64;
     let y = g1 * ((n + 1.0) * (n + 3.0) / (6.0 * (n - 2.0))).sqrt();

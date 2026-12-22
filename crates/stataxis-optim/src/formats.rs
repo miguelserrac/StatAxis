@@ -1,5 +1,6 @@
 //! Import of `.lp` (CPLEX syntax) and `.mps` (fixed or free) models.
 
+use stataxis_core::{t, tf};
 use crate::problem::{ConstraintSpec, LinearParams, Relation, Sense, VariableKind, VariableSpec};
 use stataxis_core::{Result, StatError};
 use std::collections::{BTreeMap, HashMap};
@@ -34,7 +35,7 @@ impl Builder {
 
     fn finish(self) -> Result<LinearParams> {
         if self.variables.is_empty() {
-            return Err(StatError::Parse("el archivo no define ninguna variable.".into()));
+            return Err(StatError::Parse(t!("el archivo no define ninguna variable.").into()));
         }
         Ok(LinearParams {
             sense: self.sense,
@@ -51,11 +52,11 @@ pub fn import(path: &str) -> Result<LinearParams> {
     let lower = path.to_lowercase();
     let mps = lower.ends_with(".mps");
     if !mps && !lower.ends_with(".lp") {
-        return Err(StatError::invalid("Solo se pueden importar modelos .lp y .mps."));
+        return Err(StatError::invalid(t!("Solo se pueden importar modelos .lp y .mps.")));
     }
     let meta = std::fs::metadata(path).map_err(|e| StatError::io(path, e))?;
     if meta.len() > 64 * 1024 * 1024 {
-        return Err(StatError::invalid("El modelo supera los 64 MB."));
+        return Err(StatError::invalid(t!("El modelo supera los 64 MB.")));
     }
     let bytes = std::fs::read(path).map_err(|e| StatError::io(path, e))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -121,7 +122,7 @@ fn lex(line: &str, n: usize) -> Result<Vec<Tok>> {
                 }
                 out.push(Tok::Rel(r));
             }
-            '[' | ']' | '^' => return Err(StatError::Parse(format!("línea {n}: los términos cuadráticos no están admitidos."))),
+            '[' | ']' | '^' => return Err(StatError::Parse(tf!("línea {}: los términos cuadráticos no están admitidos.", n))),
             ch if ch.is_ascii_digit() || ch == '.' => {
                 let start = i;
                 while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') {
@@ -137,7 +138,7 @@ fn lex(line: &str, n: usize) -> Result<Vec<Tok>> {
                     }
                 }
                 let t: String = c[start..i].iter().collect();
-                out.push(Tok::Num(t.parse().map_err(|_| StatError::Parse(format!("línea {n}: número «{t}» no válido.")))?));
+                out.push(Tok::Num(t.parse().map_err(|_| StatError::Parse(tf!("línea {}: número «{}» no válido.", n, t)))?));
             }
             _ => {
                 let start = i;
@@ -197,7 +198,7 @@ impl Cursor {
                 self.i += 1;
                 Ok(sign * v)
             }
-            _ => Err(StatError::Parse("se esperaba un número tras la comparación.".into())),
+            _ => Err(StatError::Parse(t!("se esperaba un número tras la comparación.").into())),
         }
     }
     /// Terms and constant up to a relation, a label or the end.
@@ -272,11 +273,11 @@ pub fn parse_lp(text: &str) -> Result<LinearParams> {
             // One statement per line, so the end of line matters here.
             Some((Part::Bounds, _)) => parts.push((Part::Bounds, tokens)),
             Some((_, t)) => t.extend(tokens),
-            None => return Err(StatError::Parse("el archivo .lp debe empezar por Maximize o Minimize.".into())),
+            None => return Err(StatError::Parse(t!("el archivo .lp debe empezar por Maximize o Minimize.").into())),
         }
     }
     if parts.first().map(|p| p.0) != Some(Part::Objective) {
-        return Err(StatError::Parse("el archivo .lp debe empezar por Maximize o Minimize.".into()));
+        return Err(StatError::Parse(t!("el archivo .lp debe empezar por Maximize o Minimize.").into()));
     }
     for (part, t) in parts {
         let mut c = Cursor { t, i: 0 };
@@ -285,7 +286,7 @@ pub fn parse_lp(text: &str) -> Result<LinearParams> {
                 c.label();
                 let (terms, constant) = c.expression();
                 if c.peek().is_some() {
-                    return Err(StatError::Parse("la función objetivo no es una expresión lineal.".into()));
+                    return Err(StatError::Parse(t!("la función objetivo no es una expresión lineal.").into()));
                 }
                 for (n, a) in terms {
                     b.variable(&n).cost += a;
@@ -296,12 +297,12 @@ pub fn parse_lp(text: &str) -> Result<LinearParams> {
                 while c.peek().is_some() {
                     let name = c.label().unwrap_or_else(|| format!("R{}", b.constraints.len() + 1));
                     let (left, k) = c.expression();
-                    let r = c.relation().ok_or_else(|| StatError::Parse(format!("la restricción «{name}» no tiene comparación.")))?;
+                    let r = c.relation().ok_or_else(|| StatError::Parse(tf!("la restricción «{}» no tiene comparación.", name)))?;
                     if left.is_empty() {
                         // Range: `low <= expression <= high`.
                         let (terms, k2) = c.expression();
                         if terms.is_empty() {
-                            return Err(StatError::Parse(format!("la restricción «{name}» no contiene variables.")));
+                            return Err(StatError::Parse(tf!("la restricción «{}» no contiene variables.", name)));
                         }
                         b.row(name.clone(), &terms, r.flipped(), k - k2);
                         if let Some(r) = c.relation() {
@@ -353,7 +354,7 @@ fn bound(b: &mut Builder, c: &mut Cursor) -> Result<()> {
             }
         }
     };
-    let wrong = || StatError::Parse("hay una cota que no se entiende en la sección Bounds.".to_string());
+    let wrong = || StatError::Parse(t!("hay una cota que no se entiende en la sección Bounds.").to_string());
     if let Some(Tok::Name(n)) = c.peek().cloned() {
         c.i += 1;
         if let Some(Tok::Name(w)) = c.peek() {
@@ -398,14 +399,14 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
             continue;
         }
         let f: Vec<&str> = line.split_whitespace().collect();
-        let fail = |m: &str| StatError::Parse(format!("línea {}: {m}", i + 1));
-        let number = |s: &str| s.parse::<f64>().map_err(|_| fail(&format!("número «{s}» no válido.")));
+        let fail = |m: &str| StatError::Parse(tf!("línea {}: {}", i + 1, m));
+        let number = |s: &str| s.parse::<f64>().map_err(|_| fail(&tf!("número «{}» no válido.", s)));
         if !line.starts_with([' ', '\t']) {
             state = f[0].to_uppercase();
             match state.as_str() {
                 "NAME" | "ROWS" | "COLUMNS" | "RHS" | "RANGES" | "BOUNDS" | "OBJSENSE" => {}
                 "ENDATA" => break,
-                other => return Err(fail(&format!("sección «{other}» no admitida."))),
+                other => return Err(fail(&tf!("sección «{}» no admitida.", other))),
             }
             if state == "OBJSENSE" && f.len() > 1 {
                 b.sense = if f[1].to_uppercase().starts_with("MAX") { Sense::Maximize } else { Sense::Minimize };
@@ -420,7 +421,7 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
         match state.as_str() {
             "OBJSENSE" => b.sense = if f[0].to_uppercase().starts_with("MAX") { Sense::Maximize } else { Sense::Minimize },
             "ROWS" => {
-                let [kind, name] = f[..] else { return Err(fail("se esperaba tipo y nombre de fila.")) };
+                let [kind, name] = f[..] else { return Err(fail(t!("se esperaba tipo y nombre de fila."))) };
                 let relation = match kind.to_uppercase().as_str() {
                     "N" => {
                         if objective.is_none() { objective = Some(name.into()) } else { ignored.push(name.to_string()) }
@@ -429,7 +430,7 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
                     "L" => Relation::Le,
                     "G" => Relation::Ge,
                     "E" => Relation::Eq,
-                    k => return Err(fail(&format!("tipo de fila «{k}» desconocido."))),
+                    k => return Err(fail(&tf!("tipo de fila «{}» desconocido.", k))),
                 };
                 order.push(name.into());
                 rows.insert(name.into(), (relation, vec![], 0.0, None));
@@ -440,7 +441,7 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
                     continue;
                 }
                 if f.len() < 3 || f.len() % 2 == 0 {
-                    return Err(fail("se esperaba columna, fila y valor."));
+                    return Err(fail(t!("se esperaba columna, fila y valor.")));
                 }
                 let x = b.variable(f[0]);
                 if integer {
@@ -453,7 +454,7 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
                     } else if let Some(r) = rows.get_mut(c[0]) {
                         r.1.push((f[0].into(), v));
                     } else if !ignored.iter().any(|n| n == c[0]) {
-                        return Err(fail(&format!("la fila «{}» no existe.", c[0])));
+                        return Err(fail(&tf!("la fila «{}» no existe.", c[0])));
                     }
                 }
             }
@@ -465,7 +466,7 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
                     } else if let Some(r) = rows.get_mut(&n) {
                         if state == "RHS" { r.2 = v } else { r.3 = Some(v) }
                     } else if !ignored.contains(&n) {
-                        return Err(fail(&format!("la fila «{n}» no existe.")));
+                        return Err(fail(&tf!("la fila «{}» no existe.", n)));
                     }
                 }
             }
@@ -475,10 +476,10 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
                 let (name, value) = match (&f[1..], bare) {
                     ([_, n, v], _) | ([n, v], false) => (*n, Some(number(v)?)),
                     ([_, n], true) | ([n], true) => (*n, None),
-                    _ => return Err(fail("cota incompleta.")),
+                    _ => return Err(fail(t!("cota incompleta."))),
                 };
                 if !b.index.contains_key(name) {
-                    return Err(fail(&format!("la columna «{name}» no existe.")));
+                    return Err(fail(&tf!("la columna «{}» no existe.", name)));
                 }
                 let x = b.variable(name);
                 match (kind.as_str(), value) {
@@ -494,7 +495,7 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
                     ("MI", _) => (x.free, x.lower) = (true, None),
                     ("PL", _) => x.upper = None,
                     ("BV", _) => x.kind = VariableKind::Binary,
-                    _ => return Err(fail(&format!("tipo de cota «{kind}» no admitido."))),
+                    _ => return Err(fail(&tf!("tipo de cota «{}» no admitido.", kind))),
                 }
                 if matches!(kind.as_str(), "UI" | "LI") {
                     x.kind = VariableKind::Integer;
@@ -504,7 +505,7 @@ pub fn parse_mps(text: &str) -> Result<LinearParams> {
         }
     }
     if objective.is_none() {
-        return Err(StatError::Parse("el archivo .mps no define la fila objetivo (tipo N).".into()));
+        return Err(StatError::Parse(t!("el archivo .mps no define la fila objetivo (tipo N).").into()));
     }
     for name in order {
         let Some((relation, terms, rhs, range)) = rows.remove(&name) else { continue };

@@ -1,5 +1,6 @@
 //! Thin, fallible wrappers around `faer`.
 
+use stataxis_core::t;
 use faer::linalg::solvers::{DenseSolveCore, Solve};
 use faer::{Mat, MatRef, Side};
 use stataxis_core::{Result, StatError};
@@ -94,7 +95,7 @@ pub fn eigen_symmetric(a: MatRef<'_, f64>) -> Result<(Vec<f64>, Mat<f64>)> {
     deterministic();
     let e = a
         .self_adjoint_eigen(Side::Lower)
-        .map_err(|_| StatError::NotConverged("la descomposición espectral".into()))?;
+        .map_err(|_| StatError::NotConverged(t!("la descomposición espectral").into()))?;
     let s = e.S();
     Ok(((0..a.nrows()).map(|i| s[i]).collect(), e.U().to_owned()))
 }

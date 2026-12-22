@@ -3,16 +3,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
+import { language, setLanguage, t } from "./i18n.ts";
 import { asError, call } from "./api";
 import { megabytes } from "./format";
 import { KIND_LABEL, METHODS, moduleOf, NEEDS_DATA, type ModuleId } from "./methods";
 import type {
-  Catalog, DatasetInfo, DataSource, EngineEvent, Json, McpCall, McpStatus, Memory, Project, ResultRecord, ResultSummary, RiskModel, Settings, TransformStep,
+  Catalog, DatasetInfo, DataSource, EngineEvent, Json, McpCall, McpStatus, Memory, Project, ResultRecord, ResultSummary, RiskModel, Recoverable, Settings, TableEdit, TransformStep,
 } from "./types";
 
 export type Tab = "modelo" | "resumen" | "diagnosticos" | "tablas" | "validacion";
 export type DrawerTab = "datos" | "receta" | "mcp" | "log";
-export type Dialog = null | "import" | "samples" | "join" | "settings" | "palette" | "save_model";
+export type Dialog = null | "import" | "samples" | "join" | "settings" | "palette" | "save_model" | "shortcuts" | "recovery" | "derive" | "sort" | "filter" | "find" | "dedupe" | "reshape" | "save_columns";
 export interface Toast {
   id: number;
   tone: "info" | "ok" | "error";
@@ -53,6 +54,8 @@ interface State {
   kind: Partial<Record<ModuleId, string>>;
   current: Record<string, string | null>;
   drafts: Record<string, Json>;
+  /** Condition over the rows of each analysis. */
+  filters: Record<string, string>;
   tab: Tab;
   job: Job | null;
   activity: McpCall[];
@@ -64,15 +67,24 @@ interface State {
   drawer: boolean;
   drawerTab: DrawerTab;
   dialog: Dialog;
+  /** Calculated column whose formula is being changed. */
+  target: string | null;
+  /** First way of creating a column that its dialog shows. */
+  way: "formula" | "transform" | "recode" | "split" | "combine";
+  /** Cell that the table must show. */
+  jump: { id: string; row: number; column: number } | null;
+  /** Work that another session did not get to save. */
+  recoverable: Recoverable[];
 }
 
-const emptyProject: Project = { name: "Proyecto sin título", seed: 0, models: [], report: [], notes: "" };
+/** An empty name stands for a project that has not been saved yet. */
+const emptyProject: Project = { name: "", seed: 0, models: [], report: [], notes: "" };
 
 export const useStore = create<State>(() => ({
   ready: false,
   failure: null,
-  catalog: { version: "", samples: [], optimization_templates: [], risk_template: { inputs: [], equations: [], outputs: [], iterations: 10000, sampling: "latin_hypercube" }, functions: [] },
-  settings: { theme: "light", threads: 4, memory_mb: 512, mcp_enabled: true, mcp_port: 47831, mcp_token: "", mcp_folders: [], auto_focus: true, recent: [] },
+  catalog: { version: "", samples: [], optimization_templates: [], risk_template: { inputs: [], equations: [], outputs: [], iterations: 10000, sampling: "latin_hypercube" }, functions: [], formulas: [] },
+  settings: { theme: "light", lang: "es", threads: 4, memory_mb: 512, mcp_enabled: true, mcp_port: 47831, mcp_token: "", mcp_folders: [], auto_focus: true, recent: [] },
   mcp: { running: false, port: 47831, error: null, bridge: "" },
   memory: { cache: 0, budget: 0, process: 0, loaded: 0 },
   datasets: [],
@@ -88,6 +100,7 @@ export const useStore = create<State>(() => ({
   kind: { estadistica: "stats.describe", modelos: "models.regression", riesgo: "risk.monte_carlo", solver: "optim.linear" },
   current: {},
   drafts: {},
+  filters: {},
   tab: "resumen",
   job: null,
   activity: [],
@@ -99,6 +112,10 @@ export const useStore = create<State>(() => ({
   drawer: false,
   drawerTab: "datos",
   dialog: null,
+  target: null,
+  way: "formula",
+  jump: null,
+  recoverable: [],
 }));
 
 const set = useStore.setState;
@@ -182,7 +199,7 @@ export function selectDataset(id: string | null) {
   if (id === s.active) return;
   // Parameters name columns, so they are rebuilt for the new dataset.
   const keep = Object.fromEntries(Object.entries(s.drafts).filter(([k]) => ["risk.monte_carlo", "optim.linear", "optim.scenarios"].includes(k)));
-  set({ active: id, column: null, drafts: keep });
+  set({ active: id, column: null, drafts: keep, filters: {} });
   const kind = kindOf(get());
   if (kind) draft(kind);
 }
@@ -190,8 +207,8 @@ export function selectDataset(id: string | null) {
 // -------------------------------------------------------------- workspace
 
 async function refresh() {
-  const [datasets, memory] = await Promise.all([call<DatasetInfo[]>("datasets"), call<Memory>("memory")]);
-  set({ datasets, memory });
+  const { datasets, results, memory } = await call<{ datasets: DatasetInfo[]; results: ResultSummary[]; memory: Memory }>("workspace");
+  set({ datasets, results, memory });
   const s = get();
   if (!datasets.some((d) => d.id === s.active)) selectDataset(datasets[0]?.id ?? null);
 }
@@ -200,7 +217,7 @@ async function reloadWorkspace(path: string | null) {
   const w = await call<{ datasets: DatasetInfo[]; results: ResultSummary[]; project: Project; memory: Memory }>("workspace");
   const records: Record<string, ResultRecord> = {};
   set({
-    datasets: w.datasets, results: w.results, project: w.project, memory: w.memory, records, current: {}, drafts: {}, path, dirty: false,
+    datasets: w.datasets, results: w.results, project: w.project, memory: w.memory, records, current: {}, drafts: {}, filters: {}, path, dirty: false,
     active: w.datasets[0]?.id ?? null, column: null,
   });
   const kind = kindOf(get());
@@ -211,6 +228,81 @@ async function reloadWorkspace(path: string | null) {
 export function updateProject(changes: Partial<Project>) {
   set((s) => ({ project: { ...s.project, ...changes }, dirty: true }));
   void attempt(() => call("project_set", get().project));
+}
+
+// ------------------------------------------------------------------ tables
+
+let queue: Promise<unknown> = Promise.resolve();
+/** Changes are sent one by one, in the order in which they were made. */
+function change(f: () => Promise<DatasetInfo>): Promise<DatasetInfo> {
+  const next = queue.then(f).then((d) => {
+    set((s) => ({ datasets: s.datasets.map((x) => (x.id === d.id ? d : x)), dirty: true }));
+    return d;
+  });
+  queue = next.catch(() => undefined);
+  return next;
+}
+export const editTable = (id: string, edits: TableEdit[]) => change(() => call("table_edit", { id, edits }));
+export const undoEdit = (id: string) => change(() => call("table_undo", { id }));
+export const redoEdit = (id: string) => change(() => call("table_redo", { id }));
+export const deriveColumn = (id: string, name: string, expression: string) => change(() => call("table_derive", { id, name, expression }));
+export const saveColumns = async (result: string, columns: string[]) => {
+  const d = await change(() => call("result_save_columns", { id: result, columns }));
+  toast({ tone: "ok", text: t("Columnas guardadas en {}.", d.name), action: { label: t("Ver datos"), run: () => { selectDataset(d.id); goTo("datos"); } } });
+};
+export const freezeColumn = (id: string, column: string) => change(() => call("table_freeze", { id, column }));
+
+/** Opens the dialog that creates a column or changes the formula of one. */
+export const editColumn = (way: State["way"] = "formula", target: string | null = null) => set({ dialog: "derive", way, target });
+
+/** Creates another table from this one. */
+export async function reshapeTable(id: string, how: Json) {
+  const d = await call<DatasetInfo>("table_reshape", { id, how });
+  await refresh();
+  selectDataset(d.id);
+  set({ dirty: true, module: "datos" });
+}
+
+export async function exportTable(d: DatasetInfo) {
+  let path = await save({ title: t("Exportar datos"), defaultPath: `${d.name}.xlsx`.replace(/[\\/:*?"<>|]/g, " "), filters: [{ name: t("Libro de Excel"), extensions: ["xlsx"] }, { name: "CSV", extensions: ["csv"] }] });
+  if (!path) return;
+  const csv = path.toLowerCase().endsWith(".csv");
+  if (!csv && !path.toLowerCase().endsWith(".xlsx")) path += ".xlsx";
+  await call("table_export", { id: d.id, path, xlsx: !csv });
+  toast({ tone: "ok", text: t("Exportado a {}.", fileName(path)) });
+}
+
+/** Returns the rows and columns of the block. */
+export async function pasteCells(id: string, row: number, column: number, text: string): Promise<[number, number]> {
+  let size: [number, number] = [0, 0];
+  await change(async () => {
+    const r = await call<{ dataset: DatasetInfo; size: [number, number] }>("table_paste", { id, row, column, text });
+    // The names of the columns do not take up a row.
+    size = [Math.min(r.size[0], r.dataset.rows - row), r.size[1]];
+    return r.dataset;
+  });
+  return size;
+}
+
+interface Range {
+  row: number;
+  column: number;
+  rows: number;
+  columns: number;
+}
+export async function copyCells(id: string, range: Range, header = false) {
+  await navigator.clipboard.writeText(await call<string>("table_copy", { id, ...range, header }));
+}
+export async function cutCells(id: string, range: Range) {
+  await copyCells(id, range);
+  await editTable(id, [{ op: "clear", ...range }]);
+}
+
+export async function newTable() {
+  const d = await call<DatasetInfo>("table_create", {});
+  await refresh();
+  selectDataset(d.id);
+  set({ dirty: true, module: "datos" });
 }
 
 export async function loadDataset(source: DataSource, name?: string) {
@@ -236,7 +328,7 @@ export async function unloadDataset(id: string) {
 export async function releaseMemory() {
   const freed = await call<number>("memory_release");
   await refresh();
-  toast({ tone: "ok", text: `Caché liberada: ${megabytes(freed)}.`, hint: "Los datos se vuelven a leer del disco cuando hagan falta." });
+  toast({ tone: "ok", text: t("Caché liberada: {}.", megabytes(freed)), hint: t("Los datos se vuelven a leer del disco cuando hagan falta.") });
 }
 
 // ---------------------------------------------------------------- analyses
@@ -254,13 +346,13 @@ export async function run(kind = kindOf(get()), extra?: Json) {
   const linked = kind === "optim.portfolio" || Boolean(draft("optim.linear").table && kind.startsWith("optim."));
   const dataset = NEEDS_DATA(kind) || linked ? s.active : null;
   if (NEEDS_DATA(kind) && !dataset) {
-    toast({ tone: "error", text: "Carga un conjunto de datos antes de ejecutar.", action: { label: "Importar datos", run: () => set({ dialog: "import" }) } });
+    toast({ tone: "error", text: t("Carga un conjunto de datos antes de ejecutar."), action: { label: t("Importar datos"), run: () => set({ dialog: "import" }) } });
     return;
   }
   const id = newId("job");
-  set({ job: { id, kind, fraction: 0, message: "Calculando" } });
+  set({ job: { id, kind, fraction: 0, message: t("Calculando") } });
   try {
-    const record = await call<ResultRecord>("run", { kind, params: request(kind), dataset_id: dataset, job_id: id, replace: s.current[kind] ?? null });
+    const record = await call<ResultRecord>("run", { kind, params: request(kind), dataset_id: dataset, filter: dataset ? s.filters[kind]?.trim() || null : null, job_id: id, replace: s.current[kind] ?? null });
     show(record);
   } catch (e) {
     report(e);
@@ -273,6 +365,28 @@ export const cancelRun = () => {
   const j = get().job;
   if (j) void attempt(() => call("cancel", { id: j.id }));
 };
+
+/** Computes again, with the current data, the results that are out of date. */
+export async function recalculate(ids: string[]) {
+  if (get().job) return;
+  let cancelled = false;
+  for (const id of ids) {
+    const r = get().results.find((x) => x.id === id);
+    if (!r || cancelled) continue;
+    const job = newId("job");
+    set({ job: { id: job, kind: r.kind, fraction: 0, message: t("Calculando") } });
+    try {
+      const record = await call<ResultRecord>("rerun", { id, job_id: job });
+      if (get().records[id]) remember(record);
+      set({ dirty: true });
+    } catch (e) {
+      cancelled = asError(e).code === "cancelled";
+      report(e);
+    }
+  }
+  set({ job: null });
+  await refreshResults();
+}
 
 const MAX_RECORDS = 25;
 function remember(r: ResultRecord) {
@@ -310,7 +424,7 @@ export async function openResult(id: string) {
     const base = METHODS[r.kind]?.defaults(activeDataset(get())) ?? (r.kind === "optim.linear" ? emptyLinear() : r.kind === "risk.monte_carlo" ? emptyRisk() : {});
     set((s) => ({ drafts: { ...s.drafts, [r.kind]: { ...base, ...r.params } } }));
   }
-  set({ tab: "resumen" });
+  set((s) => ({ tab: "resumen", filters: { ...s.filters, [r.kind]: r.filter ?? "" } }));
   show(r);
 }
 
@@ -331,19 +445,19 @@ export function pin(id: string) {
   const { project } = get();
   if (project.report.some((b) => b.type === "result" && b.result_id === id)) {
     updateProject({ report: project.report.filter((b) => !(b.type === "result" && b.result_id === id)) });
-    toast({ tone: "info", text: "Quitado del informe." });
+    toast({ tone: "info", text: t("Quitado del informe.") });
     return;
   }
   updateProject({ report: [...project.report, { type: "result", id: newId("b"), result_id: id, comment: "" }] });
-  toast({ tone: "ok", text: "Añadido al informe.", action: { label: "Ver informe", run: () => goTo("informes") } });
+  toast({ tone: "ok", text: t("Añadido al informe."), action: { label: t("Ver informe"), run: () => goTo("informes") } });
 }
 
 export function saveModel(name: string) {
   const s = get();
   const kind = kindOf(s);
   if (!kind) return;
-  updateProject({ models: [...s.project.models, { id: newId("m"), name: name.trim() || KIND_LABEL[kind], kind, params: structuredClone(request(kind)) }] });
-  toast({ tone: "ok", text: "Análisis guardado en el proyecto." });
+  updateProject({ models: [...s.project.models, { id: newId("m"), name: name.trim() || KIND_LABEL[kind], kind, params: structuredClone(request(kind)), ...(s.filters[kind]?.trim() ? { filter: s.filters[kind] } : {}) }] });
+  toast({ tone: "ok", text: t("Análisis guardado en el proyecto.") });
 }
 export function openModel(id: string) {
   const m = get().project.models.find((m) => m.id === id);
@@ -353,12 +467,14 @@ export function openModel(id: string) {
     replaceDraft("optim.linear", model);
     replaceDraft(m.kind, rest);
   } else replaceDraft(m.kind, structuredClone(m.params));
+  set((s) => ({ filters: { ...s.filters, [m.kind]: m.filter ?? "" } }));
   choose(m.kind);
 }
 
 // ----------------------------------------------------------------- project
 
-const PROJECT_FILTER = [{ name: "Proyecto de StatAxis", extensions: ["stataxis"] }];
+const projectFilter = () => [{ name: t("Proyecto de StatAxis"), extensions: ["stataxis"] }];
+export const projectName = (p: Project) => p.name || t("Proyecto sin título");
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 async function remember_path(path: string) {
@@ -369,31 +485,32 @@ async function remember_path(path: string) {
 export async function saveProject(as = false): Promise<boolean> {
   const s = get();
   let path = as ? null : s.path;
-  if (!path) path = await save({ title: "Guardar proyecto", defaultPath: `${s.project.name}.stataxis`, filters: PROJECT_FILTER });
+  if (!path) path = await save({ title: t("Guardar proyecto"), defaultPath: `${projectName(s.project)}.stataxis`, filters: projectFilter() });
   if (!path) return false;
   if (!path.toLowerCase().endsWith(".stataxis")) path += ".stataxis";
   const name = fileName(path).replace(/\.stataxis$/i, "");
-  if (s.project.name === emptyProject.name) {
+  if (!s.project.name) {
     set((s) => ({ project: { ...s.project, name } }));
     await call("project_set", get().project);
   }
   await call("project_save", { path });
   set({ path, dirty: false });
   await remember_path(path);
-  toast({ tone: "ok", text: `Proyecto guardado en ${fileName(path)}.` });
+  toast({ tone: "ok", text: t("Proyecto guardado en {}.", fileName(path)) });
   return true;
 }
 
 /** Asks before losing changes. Returns false when the user keeps working. */
 async function mayDiscard(): Promise<boolean> {
-  return !get().dirty || ask("Hay cambios sin guardar. ¿Quieres descartarlos?", { title: "StatAxis", kind: "warning", okLabel: "Descartar", cancelLabel: "Seguir editando" });
+  return !get().dirty || ask(t("Hay cambios sin guardar. ¿Quieres descartarlos?"), { title: "StatAxis", kind: "warning", okLabel: t("Descartar"), cancelLabel: t("Seguir editando") });
 }
 
 export async function openProject(path?: string) {
   if (!(await mayDiscard())) return;
-  const target = path ?? (await open({ title: "Abrir proyecto", multiple: false, filters: PROJECT_FILTER }));
+  const target = path ?? (await open({ title: t("Abrir proyecto"), multiple: false, filters: projectFilter() }));
   if (typeof target !== "string") return;
   await call("project_open", { path: target });
+  await call("autosave_forget");
   await reloadWorkspace(target);
   await remember_path(target);
   set({ module: get().datasets.length ? "datos" : "inicio" });
@@ -402,21 +519,51 @@ export async function openProject(path?: string) {
 export async function newProject() {
   if (!(await mayDiscard())) return;
   await call("project_new");
+  await call("autosave_forget");
+  await call("table_create", {});
   await reloadWorkspace(null);
-  set({ module: "inicio" });
+  set({ module: "datos" });
+}
+
+const AUTOSAVE_MS = 8_000;
+let unsaved = false;
+/** A copy of the work is kept while there are changes, in case of a failure. */
+function watchChanges() {
+  useStore.subscribe((s, before) => {
+    if (s.dirty && (s.datasets !== before.datasets || s.project !== before.project || !before.dirty)) unsaved = true;
+    if (!s.dirty) unsaved = false;
+  });
+  setInterval(() => {
+    if (!unsaved) return;
+    unsaved = false;
+    call("autosave", { path: get().path }).catch((e) => set((s) => ({ log: [...s.log.slice(-499), { level: "warn", message: asError(e).message, at: Date.now() }] })));
+  }, AUTOSAVE_MS);
+}
+
+export async function recoverWork(r: Recoverable) {
+  await call("recovery_open", { id: r.id });
+  await reloadWorkspace(r.path);
+  set((s) => ({ dirty: true, dialog: null, recoverable: s.recoverable.filter((x) => x.id !== r.id), module: s.datasets.length ? "datos" : "inicio" }));
+}
+export async function discardWork(r: Recoverable) {
+  await call("recovery_discard", { id: r.id });
+  set((s) => {
+    const recoverable = s.recoverable.filter((x) => x.id !== r.id);
+    return { recoverable, dialog: recoverable.length ? s.dialog : null };
+  });
 }
 
 export type ReportFormat = "html" | "markdown" | "json" | "xlsx";
-const FORMATS: Record<ReportFormat, [string, string]> = { html: ["Página HTML", "html"], markdown: ["Markdown", "md"], json: ["JSON reproducible", "json"], xlsx: ["Libro de Excel", "xlsx"] };
+const formats = (): Record<ReportFormat, [string, string]> => ({ html: [t("Página HTML"), "html"], markdown: ["Markdown", "md"], json: [t("JSON reproducible"), "json"], xlsx: [t("Libro de Excel"), "xlsx"] });
 
 /** Exports the report, or one result when its identifier is given. */
 export async function exportReport(format: ReportFormat, result?: ResultRecord) {
-  const [name, extension] = FORMATS[format];
-  let path = await save({ title: "Exportar", defaultPath: `${result?.title ?? get().project.name}.${extension}`.replace(/[\\/:*?"<>|]/g, " "), filters: [{ name, extensions: [extension] }] });
+  const [name, extension] = formats()[format];
+  let path = await save({ title: t("Exportar"), defaultPath: `${result?.title ?? projectName(get().project)}.${extension}`.replace(/[\\/:*?"<>|]/g, " "), filters: [{ name, extensions: [extension] }] });
   if (!path) return;
   if (!path.toLowerCase().endsWith(`.${extension}`)) path += `.${extension}`;
   await call("report_export", { path, format, results: result ? [result.id] : [] });
-  toast({ tone: "ok", text: `Exportado a ${fileName(path)}.` });
+  toast({ tone: "ok", text: t("Exportado a {}.", fileName(path)) });
 }
 
 /** Prints through the system dialog, which also saves as PDF. */
@@ -439,8 +586,22 @@ export async function printReport() {
 export async function applySettings(settings: Settings) {
   const mcp = await invoke<McpStatus>("settings_set", { settings });
   document.documentElement.dataset.theme = settings.theme;
+  const translated = settings.lang !== language();
+  setLanguage(settings.lang);
   set({ settings, mcp });
+  if (translated) await translate();
   return mcp;
+}
+
+/** Texts written by the engine are read again in the new language; nothing is recomputed. */
+async function translate() {
+  const shown = Object.values(get().current).filter((id): id is string => Boolean(id));
+  const [catalog, w, ...records] = await Promise.all([
+    call<Catalog>("catalog"),
+    call<{ datasets: DatasetInfo[]; results: ResultSummary[] }>("workspace"),
+    ...shown.map((id) => call<ResultRecord>("result", { id }).catch(() => null)),
+  ]);
+  set({ catalog, datasets: w.datasets, results: w.results, records: Object.fromEntries(records.flatMap((r) => (r ? [[r.id, r]] : []))), toasts: [] });
 }
 
 // ----------------------------------------------------------------- startup
@@ -463,7 +624,7 @@ function onEngineEvent(e: EngineEvent) {
       if (e.origin === "mcp") {
         void attempt(refreshResults);
         if (get().settings.auto_focus) void attempt(() => openResult(e.result_id));
-        else toast({ tone: "info", text: `Cliente MCP: ${e.title}`, action: { label: "Abrir", run: () => void attempt(() => openResult(e.result_id)) } });
+        else toast({ tone: "info", text: t("Cliente MCP: {}", e.title), action: { label: t("Abrir"), run: () => void attempt(() => openResult(e.result_id)) } });
       }
       break;
     case "project_changed":
@@ -478,7 +639,7 @@ export async function start() {
   try {
     await listen<EngineEvent>("engine:event", (e) => onEngineEvent(e.payload));
     await listen<McpCall>("mcp:event", ({ payload }) => {
-      const edits = payload.ok && ["dataset_load", "dataset_transform", "dataset_join", "dataset_unload"].includes(payload.tool);
+      const edits = payload.ok && ["dataset_load", "dataset_transform", "dataset_join", "dataset_unload", "table_create", "table_edit"].includes(payload.tool);
       set((s) => ({ activity: [...s.activity.slice(-299), payload], dirty: s.dirty || edits }));
       if (!payload.result_id || !payload.ok) toast({ tone: payload.ok ? "info" : "error", text: `MCP · ${payload.tool}`, hint: payload.message });
     });
@@ -489,13 +650,18 @@ export async function start() {
       invoke<string | null>("startup_file"),
     ]);
     document.documentElement.dataset.theme = settings.theme;
+    setLanguage(settings.lang);
     set({ settings, mcp, catalog });
     await reloadWorkspace(null);
     set({ ready: true });
     if (file) await attempt(() => openProject(file));
-    if (settings.mcp_enabled && !mcp.running) toast({ tone: "error", text: `El servidor MCP no pudo abrir el puerto ${mcp.port}.`, hint: "Cambia el puerto en Ajustes." });
+    const recoverable = (await attempt(() => call<Recoverable[]>("recovery_list"))) ?? [];
+    if (recoverable.length) set({ recoverable, dialog: "recovery" });
+    watchChanges();
+    if (settings.mcp_enabled && !mcp.running) toast({ tone: "error", text: t("El servidor MCP no pudo abrir el puerto {}.", mcp.port), hint: t("Cambia el puerto en Ajustes.") });
     await getCurrentWindow().onCloseRequested(async (e) => {
       if (!(await mayDiscard())) e.preventDefault();
+      else await call("autosave_forget").catch(() => undefined);
     });
     await getCurrentWindow().onDragDropEvent((e) => {
       if (e.payload.type === "drop" && e.payload.paths[0]) dropped(e.payload.paths[0]);

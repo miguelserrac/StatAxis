@@ -1,6 +1,7 @@
 use crate::svg::{escape, render};
 use crate::{date_time, provenance, status_label, Block, Document, TABLE_ROWS};
-use stataxis_core::{Cell, ResultRecord, ResultTable, Status};
+use stataxis_core::i18n::{self, local};
+use stataxis_core::{t, tf, Cell, ResultRecord, ResultTable, Status};
 use std::fmt::Write;
 
 const CSS: &str = r#"
@@ -37,13 +38,17 @@ figure{margin:18px 0 0}figcaption{font-weight:600;font-size:13px;margin-bottom:6
 "#;
 
 pub fn to_html(d: &Document) -> String {
+    i18n::with(d.lang, || local(&page(d)).into_owned())
+}
+
+fn page(d: &Document) -> String {
     let mut o = String::new();
     let _ = write!(
         o,
-        "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{0}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n<h1>{0}</h1>\n<p class=\"meta\">Generado con StatAxis {1} el {2}</p>\n",
+        "<!DOCTYPE html>\n<html lang=\"{2}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{0}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n<h1>{0}</h1>\n<p class=\"meta\">{1}</p>\n",
         escape(&d.title),
-        escape(&d.app_version),
-        date_time(d.generated_at)
+        tf!("Generado con StatAxis {} el {}", escape(&d.app_version), date_time(d.generated_at)),
+        d.lang.code(),
     );
     if !d.notes.trim().is_empty() {
         let _ = writeln!(o, "<p class=\"note\">{}</p>", escape(d.notes.trim()));
@@ -60,9 +65,9 @@ pub fn to_html(d: &Document) -> String {
         }
     }
     if !d.datasets.is_empty() {
-        o.push_str("<h2>Datos utilizados</h2>\n<section>");
+        let _ = write!(o, "<h2>{}</h2>\n<section>", t!("Datos utilizados"));
         for s in &d.datasets {
-            let _ = write!(o, "<h4>{}</h4><p class=\"meta\">{}</p>", escape(&s.name), escape(s.source.path().unwrap_or("Conjunto interno del proyecto")));
+            let _ = write!(o, "<h4>{}</h4><p class=\"meta\">{}</p>", escape(&s.name), escape(s.source.path().unwrap_or(t!("Conjunto interno del proyecto"))));
             if !s.recipe.is_empty() {
                 o.push_str("<ul>");
                 s.recipe.iter().for_each(|r| {
@@ -97,14 +102,14 @@ fn result(o: &mut String, r: &ResultRecord, comment: &str) {
     }
     o.push_str("</div>\n");
     if !a.interpretation.is_empty() {
-        o.push_str("<h4>Interpretación</h4>\n<ul>");
+        let _ = write!(o, "<h4>{}</h4>\n<ul>", t!("Interpretación"));
         a.interpretation.iter().for_each(|t| {
             let _ = write!(o, "<li>{}</li>", escape(t));
         });
         o.push_str("</ul>\n");
     }
     if !a.assumptions.is_empty() {
-        o.push_str("<h4>Supuestos y comprobaciones</h4>\n<ul class=\"checks\">");
+        let _ = write!(o, "<h4>{}</h4>\n<ul class=\"checks\">", t!("Supuestos y comprobaciones"));
         for c in &a.assumptions {
             let _ = write!(o, "<li class=\"{}\"><b>{}: {}.</b> <span>{}</span></li>", class(c.status), escape(&c.name), status_label(c.status), escape(&c.explanation));
         }
@@ -134,6 +139,6 @@ fn table(o: &mut String, t: &ResultTable) {
     }
     o.push_str("</tbody></table></div>\n");
     if t.rows.len() > TABLE_ROWS {
-        let _ = writeln!(o, "<p class=\"meta\">Se muestran {TABLE_ROWS} de {} filas. La exportación a Excel las incluye todas.</p>", t.rows.len());
+        let _ = writeln!(o, "<p class=\"meta\">{}</p>", tf!("Se muestran {} de {} filas. La exportación a Excel las incluye todas.", TABLE_ROWS, t.rows.len()));
     }
 }

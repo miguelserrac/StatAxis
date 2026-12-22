@@ -1,5 +1,6 @@
 //! K-Means++, agglomerative clustering, DBSCAN and silhouettes.
 
+use stataxis_core::{t, tf};
 use rayon::prelude::*;
 use stataxis_core::rng::{open_uniform, seeded_rng};
 use stataxis_core::{Merge, Result, RunContext, StatError};
@@ -23,7 +24,7 @@ pub struct KMeans {
 pub fn kmeans(x: &[Vec<f64>], k: usize, restarts: usize, ctx: &RunContext) -> Result<KMeans> {
     let n = x.len();
     if k < 1 || k > n {
-        return Err(StatError::invalid(format!("El número de grupos debe estar entre 1 y {n}.")));
+        return Err(StatError::invalid(tf!("El número de grupos debe estar entre 1 y {}.", n)));
     }
     let runs: Vec<KMeans> = (0..restarts.max(1))
         .into_par_iter()
@@ -162,12 +163,10 @@ pub enum Linkage {
 pub fn hierarchical(x: &[Vec<f64>], linkage: Linkage, ctx: &RunContext) -> Result<Vec<Merge>> {
     let n = x.len();
     if n < 2 {
-        return Err(StatError::insufficient("el clustering jerárquico", 2, n));
+        return Err(StatError::insufficient(t!("el clustering jerárquico"), 2, n));
     }
     if n > MAX_PAIRWISE {
-        return Err(StatError::invalid(format!(
-            "El clustering jerárquico admite hasta {MAX_PAIRWISE} filas y hay {n}. Filtra los datos o usa K-Means."
-        )));
+        return Err(StatError::invalid(tf!("El clustering jerárquico admite hasta {} filas y hay {}. Filtra los datos o usa K-Means.", MAX_PAIRWISE, n)));
     }
     let at = |i: usize, j: usize| {
         let (a, b) = if i > j { (i, j) } else { (j, i) };
@@ -276,10 +275,10 @@ pub fn cut_tree(merges: &[Merge], n: usize, k: usize) -> Vec<usize> {
 pub fn dbscan(x: &[Vec<f64>], eps: f64, min_pts: usize, ctx: &RunContext) -> Result<Vec<Option<usize>>> {
     let n = x.len();
     if !(eps > 0.0 && eps.is_finite()) || min_pts < 1 {
-        return Err(StatError::invalid("DBSCAN necesita ε > 0 y minPts ≥ 1."));
+        return Err(StatError::invalid(t!("DBSCAN necesita ε > 0 y minPts ≥ 1.")));
     }
     if n > 50_000 {
-        return Err(StatError::invalid("DBSCAN admite hasta 50.000 filas; filtra los datos o usa K-Means."));
+        return Err(StatError::invalid(t!("DBSCAN admite hasta 50.000 filas; filtra los datos o usa K-Means.")));
     }
     let e2 = eps * eps;
     // Sorting by the first coordinate limits the candidates to a window.

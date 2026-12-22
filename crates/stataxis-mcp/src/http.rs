@@ -1,5 +1,6 @@
 //! Streamable HTTP endpoint, reachable only from this machine.
 
+use stataxis_core::{t, tf};
 use crate::{server::StatServer, Engine};
 use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
@@ -29,9 +30,9 @@ impl HttpServer {
     pub async fn start(engine: Engine, port: u16, token: Option<String>) -> Result<Self> {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| {
             StatError::invalid(if e.kind() == std::io::ErrorKind::AddrInUse {
-                format!("El puerto {port} está ocupado por otra aplicación. Elige otro en Ajustes.")
+                tf!("El puerto {} está ocupado por otra aplicación. Elige otro en Ajustes.", port)
             } else {
-                format!("No se pudo abrir el puerto {port}: {e}")
+                tf!("No se pudo abrir el puerto {}: {}", port, e)
             })
         })?;
         let port = listener.local_addr().map_err(|e| StatError::Internal(e.to_string()))?.port();
@@ -80,7 +81,7 @@ async fn authorize(State(token): State<Arc<Option<String>>>, request: Request, n
     if let Some(expected) = token.as_ref() {
         let given = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.split_once(' '));
         if !given.is_some_and(|(scheme, t)| scheme.eq_ignore_ascii_case("bearer") && same(t.trim().as_bytes(), expected.as_bytes())) {
-            return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(json!({ "error": "Token de acceso ausente o incorrecto." }))).into_response();
+            return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(json!({ "error": t!("Token de acceso ausente o incorrecto.") }))).into_response();
         }
     }
     next.run(request).await

@@ -1,5 +1,6 @@
 //! Uniform result model shared by the interface, the reports and MCP.
 
+use crate::t;
 use crate::lttb::lttb_indices;
 use crate::{DOWNSAMPLE_TARGET, DOWNSAMPLE_TRIGGER};
 use serde::{Deserialize, Serialize};
@@ -97,7 +98,7 @@ impl Cell {
     pub fn display(&self, format: NumberFormat) -> String {
         match self {
             Self::Null => "—".into(),
-            Self::Bool(b) => if *b { "Sí" } else { "No" }.into(),
+            Self::Bool(b) => if *b { t!("Sí") } else { t!("No") }.into(),
             Self::Text(t) => t.clone(),
             Self::Num(v) => match format {
                 NumberFormat::Auto => crate::format::auto(*v),
@@ -105,7 +106,7 @@ impl Cell {
                 NumberFormat::Percent => crate::format::pct(*v, 2),
                 NumberFormat::PValue => {
                     if *v < 0.001 {
-                        "< 0,001".into()
+                        format!("< {}", crate::format::num(0.001, 3))
                     } else {
                         crate::format::num(*v, 4)
                     }
@@ -610,6 +611,15 @@ pub struct ResultRecord {
     pub dataset_id: Option<String>,
     #[serde(default)]
     pub dataset_name: Option<String>,
+    /// Condition that the rows had to meet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+    /// Rows that met it and rows in the dataset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<[usize; 2]>,
+    /// Identifies the data that were read, to know when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
     pub seed: u64,
     pub origin: Origin,
     pub created_at: i64,

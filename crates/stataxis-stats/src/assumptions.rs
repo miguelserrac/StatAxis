@@ -1,5 +1,6 @@
 //! Automatic assumption engine: checks, explains and proposes an alternative.
 
+use stataxis_core::{t, tf};
 use crate::descriptive::{mean, shape, variance};
 use crate::dist::norm_two_sided;
 use crate::means::levene;
@@ -47,36 +48,28 @@ pub fn normality(groups: &Groups, alpha: f64, action: Option<QuickAction>) -> As
             "normality",
             "Normalidad",
             Status::Warn,
-            "No hay observaciones suficientes para evaluar la normalidad de los grupos.".into(),
+            t!("No hay observaciones suficientes para evaluar la normalidad de los grupos.").into(),
         );
     };
-    let label = if groups.len() > 1 { format!(" en «{name}»") } else { String::new() };
+    let label = if groups.len() > 1 { tf!(" en «{}»", name) } else { String::new() };
     let (status, mut text) = if p >= alpha {
         (
             Status::Ok,
-            format!("{test} no detecta desviaciones de la normalidad (menor valor{label}: {}).", p_value(p)),
+            tf!("{} no detecta desviaciones de la normalidad (menor valor{}: {}).", test, label, p_value(p)),
         )
     } else if serious {
         (
             Status::Violated,
-            format!(
-                "{test} rechaza la normalidad{label} ({}, n = {n}, asimetría {}). Con esta forma y tamaño la media no resume bien los datos; conviene un contraste por rangos.",
-                p_value(p),
-                num(skew, 2)
-            ),
+            tf!("{} rechaza la normalidad{} ({}, n = {}, asimetría {}). Con esta forma y tamaño la media no resume bien los datos; conviene un contraste por rangos.", test, label, p_value(p), n, num(skew, 2)),
         )
     } else {
         (
             Status::Warn,
-            format!(
-                "{test} rechaza la normalidad{label} ({}), pero con n = {n} y asimetría moderada ({}) el contraste de medias sigue siendo aproximadamente válido.",
-                p_value(p),
-                num(skew, 2)
-            ),
+            tf!("{} rechaza la normalidad{} ({}), pero con n = {} y asimetría moderada ({}) el contraste de medias sigue siendo aproximadamente válido.", test, label, p_value(p), n, num(skew, 2)),
         )
     };
     if !skipped.is_empty() {
-        text.push_str(&format!(" Sin evaluar por falta de datos: {}.", skipped.join(", ")));
+        text.push_str(&tf!(" Sin evaluar por falta de datos: {}.", skipped.join(", ")));
     }
     AssumptionCheck {
         statistic: Some(stat),
@@ -91,9 +84,9 @@ pub fn homoscedasticity(groups: &Groups, alpha: f64, action: Option<QuickAction>
     let Ok((f, p)) = levene(groups, true) else {
         return check(
             "homoscedasticity",
-            "Homocedasticidad",
+            t!("Homocedasticidad"),
             Status::Warn,
-            "No se pudo evaluar la igualdad de varianzas: algún grupo tiene muy pocos datos o es constante.".into(),
+            t!("No se pudo evaluar la igualdad de varianzas: algún grupo tiene muy pocos datos o es constante.").into(),
         );
     };
     let vars: Vec<f64> = groups.iter().map(|g| variance(&g.1)).collect();
@@ -102,32 +95,24 @@ pub fn homoscedasticity(groups: &Groups, alpha: f64, action: Option<QuickAction>
     let (status, text) = if p >= alpha {
         (
             Status::Ok,
-            format!("Brown-Forsythe no detecta diferencias entre varianzas ({}).", p_value(p)),
+            tf!("Brown-Forsythe no detecta diferencias entre varianzas ({}).", p_value(p)),
         )
     } else if ratio < 2.0 {
         (
             Status::Warn,
-            format!(
-                "Brown-Forsythe detecta varianzas distintas ({}), aunque la razón entre la mayor y la menor es pequeña ({}).",
-                p_value(p),
-                num(ratio, 1)
-            ),
+            tf!("Brown-Forsythe detecta varianzas distintas ({}), aunque la razón entre la mayor y la menor es pequeña ({}).", p_value(p), num(ratio, 1)),
         )
     } else {
         (
             Status::Violated,
-            format!(
-                "Las varianzas difieren entre grupos (Brown-Forsythe {}; la mayor es {} veces la menor). Un contraste que asume varianzas iguales puede dar un valor p engañoso.",
-                p_value(p),
-                num(ratio, 1)
-            ),
+            tf!("Las varianzas difieren entre grupos (Brown-Forsythe {}; la mayor es {} veces la menor). Un contraste que asume varianzas iguales puede dar un valor p engañoso.", p_value(p), num(ratio, 1)),
         )
     };
     AssumptionCheck {
         statistic: Some(f),
         p_value: Some(p),
         action: action.filter(|_| status == Status::Violated),
-        ..check("homoscedasticity", "Homocedasticidad", status, text)
+        ..check("homoscedasticity", t!("Homocedasticidad"), status, text)
     }
 }
 
@@ -137,9 +122,9 @@ pub fn independence(residuals_in_order: &[f64]) -> AssumptionCheck {
     if n < 10 {
         return check(
             "independence",
-            "Independencia",
+            t!("Independencia"),
             Status::Warn,
-            "Muestra demasiado corta para comprobar la independencia; depende del diseño del estudio.".into(),
+            t!("Muestra demasiado corta para comprobar la independencia; depende del diseño del estudio.").into(),
         );
     }
     let m = mean(residuals_in_order);
@@ -149,21 +134,18 @@ pub fn independence(residuals_in_order: &[f64]) -> AssumptionCheck {
     let (status, text) = if !r.is_finite() || p >= 0.01 || r.abs() < 0.1 {
         (
             Status::Ok,
-            "No hay dependencia apreciable entre filas consecutivas. La independencia real depende de cómo se recogieron los datos.".into(),
+            t!("No hay dependencia apreciable entre filas consecutivas. La independencia real depende de cómo se recogieron los datos.").into(),
         )
     } else {
         (
             Status::Warn,
-            format!(
-                "Las filas consecutivas están correlacionadas (r₁ = {}). Si los datos son una serie temporal o medidas repetidas, usa un modelo que lo contemple.",
-                num(r, 2)
-            ),
+            tf!("Las filas consecutivas están correlacionadas (r₁ = {}). Si los datos son una serie temporal o medidas repetidas, usa un modelo que lo contemple.", num(r, 2)),
         )
     };
     AssumptionCheck {
         statistic: r.is_finite().then_some(r),
         p_value: p.is_finite().then_some(p),
-        ..check("independence", "Independencia", status, text)
+        ..check("independence", t!("Independencia"), status, text)
     }
 }
 
@@ -174,24 +156,24 @@ pub fn sample_size(groups: &Groups) -> AssumptionCheck {
     let (status, text) = if min < 5 {
         (
             Status::Violated,
-            format!("El grupo más pequeño tiene solo {min} observaciones: los resultados son muy inestables."),
+            tf!("El grupo más pequeño tiene solo {} observaciones: los resultados son muy inestables.", min),
         )
     } else if min < 15 {
         (
             Status::Warn,
-            format!("El grupo más pequeño tiene {min} observaciones: la potencia es baja y los supuestos pesan más."),
+            tf!("El grupo más pequeño tiene {} observaciones: la potencia es baja y los supuestos pesan más.", min),
         )
     } else if max > 4 * min {
         (
             Status::Warn,
-            format!("Tamaños muy desequilibrados (de {min} a {max} observaciones): el contraste es más sensible a varianzas distintas."),
+            tf!("Tamaños muy desequilibrados (de {} a {} observaciones): el contraste es más sensible a varianzas distintas.", min, max),
         )
     } else {
-        (Status::Ok, format!("Tamaño suficiente en todos los grupos (mínimo {min}, máximo {max})."))
+        (Status::Ok, tf!("Tamaño suficiente en todos los grupos (mínimo {}, máximo {}).", min, max))
     };
     AssumptionCheck {
         statistic: Some(min as f64),
-        ..check("sample_size", "Tamaño muestral", status, text)
+        ..check("sample_size", t!("Tamaño muestral"), status, text)
     }
 }
 

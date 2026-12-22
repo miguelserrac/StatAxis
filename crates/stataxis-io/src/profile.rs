@@ -9,7 +9,7 @@ use stataxis_core::Result;
 use stataxis_stats::descriptive::{histogram, iqr_outliers, mean, quantile_sorted, shape, sorted, std_dev};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ColumnSchema {
     pub name: String,
     pub kind: ColumnKind,

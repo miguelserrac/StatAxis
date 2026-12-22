@@ -1,5 +1,6 @@
 //! Binary logistic regression by iteratively reweighted least squares.
 
+use stataxis_core::t;
 use crate::formula::Design;
 use faer::Mat;
 use stataxis_core::{Result, StatError};
@@ -58,17 +59,17 @@ fn ln1pexp(v: f64) -> f64 {
 
 /// `l2` penalises every coefficient but the intercept.
 pub fn fit(d: &Design, l2: f64, alpha: f64) -> Result<LogisticFit> {
-    const CONTEXT: &str = "la regresión logística";
+    const CONTEXT: &str = t!("la regresión logística");
     let (n, p) = (d.n(), d.p());
     if d.y.iter().any(|v| *v != 0.0 && *v != 1.0) {
-        return Err(StatError::invalid("La respuesta debe ser binaria (0 y 1). Crea una columna derivada, por ejemplo if(x > 10, 1, 0)."));
+        return Err(StatError::invalid(t!("La respuesta debe ser binaria (0 y 1). Crea una columna derivada, por ejemplo if(x > 10, 1, 0).")));
     }
     let positives = d.y.iter().filter(|v| **v == 1.0).count();
     if positives == 0 || positives == n {
-        return Err(StatError::invalid("La respuesta tiene una sola clase; se necesitan ceros y unos."));
+        return Err(StatError::invalid(t!("La respuesta tiene una sola clase; se necesitan ceros y unos.")));
     }
     if !(l2 >= 0.0 && l2.is_finite()) {
-        return Err(StatError::invalid("La penalización L2 no puede ser negativa."));
+        return Err(StatError::invalid(t!("La penalización L2 no puede ser negativa.")));
     }
     let penalty = |j: usize| if d.intercept && j == 0 { 0.0 } else { l2 };
     let eta_of = |b: &[f64]| -> Vec<f64> { (0..n).map(|i| (0..p).map(|j| d.x[(i, j)] * b[j]).sum()).collect() };

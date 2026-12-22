@@ -9,9 +9,10 @@ pub use html::to_html;
 pub use markdown::to_markdown;
 pub use xlsx::to_xlsx;
 
+use stataxis_core::{t, tf};
 use serde::{Deserialize, Serialize};
 use stataxis_core::project::ReportBlock;
-use stataxis_core::{events::now_ms, ProjectManifest, Result, ResultRecord, StatError};
+use stataxis_core::{events::now_ms, i18n, Lang, ProjectManifest, Result, ResultRecord, StatError};
 use std::path::Path;
 
 /// Rows printed per table in HTML and Markdown; XLSX and JSON keep them all.
@@ -30,6 +31,9 @@ pub struct Document {
     pub format: String,
     pub title: String,
     pub generated_at: i64,
+    /// Language of the texts and numbers.
+    #[serde(default)]
+    pub lang: Lang,
     pub app_version: String,
     pub notes: String,
     pub datasets: Vec<stataxis_core::project::DatasetEntry>,
@@ -72,7 +76,7 @@ impl Document {
                     .map(|r| Block::Result { record: Box::new(r.clone()), comment: comment.clone() }),
             })
             .collect();
-        Self { notes: p.notes.clone(), datasets: p.datasets.clone(), ..Self::new(&p.name, blocks) }
+        Self { notes: p.notes.clone(), datasets: p.datasets.clone(), ..Self::new(if p.name.trim().is_empty() { t!("Proyecto sin título") } else { &p.name }, blocks) }
     }
 
     pub fn new(title: &str, blocks: Vec<Block>) -> Self {
@@ -80,6 +84,7 @@ impl Document {
             format: "stataxis-report".into(),
             title: title.into(),
             generated_at: now_ms(),
+            lang: Lang::default(),
             app_version: env!("CARGO_PKG_VERSION").into(),
             notes: String::new(),
             datasets: vec![],
@@ -98,12 +103,12 @@ impl Document {
 /// Serialises the report in memory.
 pub fn render(d: &Document, format: Format) -> Result<Vec<u8>> {
     if d.blocks.is_empty() && d.notes.trim().is_empty() {
-        return Err(StatError::invalid("El informe está vacío: ancla algún resultado o añade una nota."));
+        return Err(StatError::invalid(t!("El informe está vacío: ancla algún resultado o añade una nota.")));
     }
     match format {
         Format::Html => Ok(to_html(d).into_bytes()),
         Format::Markdown => Ok(to_markdown(d).into_bytes()),
-        Format::Json => Ok(serde_json::to_vec_pretty(d)?),
+        Format::Json => Ok(serde_json::to_vec_pretty(&i18n::render_all(d, d.lang)?)?),
         Format::Xlsx => to_xlsx(d),
     }
 }
@@ -130,19 +135,22 @@ pub(crate) fn date_time(ms: i64) -> String {
 pub(crate) fn provenance(r: &ResultRecord) -> String {
     let mut parts = vec![];
     if let Some(n) = &r.dataset_name {
-        parts.push(format!("Datos: {n}"));
+        parts.push(tf!("Datos: {}", n));
     }
-    parts.push(format!("Semilla: {}", r.seed));
-    parts.push(format!("Calculado: {}", date_time(r.created_at)));
-    parts.push(format!("Id: {}", r.id));
+    if let (Some(f), Some([n, total])) = (&r.filter, r.selected) {
+        parts.push(tf!("Selección: {} ({} de {} filas)", f, n, total));
+    }
+    parts.push(tf!("Semilla: {}", r.seed));
+    parts.push(tf!("Calculado: {}", date_time(r.created_at)));
+    parts.push(tf!("Id: {}", r.id));
     parts.join(" · ")
 }
 
 pub(crate) fn status_label(s: stataxis_core::Status) -> &'static str {
     match s {
-        stataxis_core::Status::Ok => "Cumple",
-        stataxis_core::Status::Warn => "Atención",
-        stataxis_core::Status::Violated => "No cumple",
+        stataxis_core::Status::Ok => t!("Cumple"),
+        stataxis_core::Status::Warn => t!("Atención"),
+        stataxis_core::Status::Violated => t!("No cumple"),
     }
 }
 

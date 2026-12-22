@@ -1,13 +1,15 @@
 //! Preferences stored in the configuration folder of the user.
 
+use stataxis_core::{t, tf};
 use serde::{Deserialize, Serialize};
-use stataxis_core::{Result, StatError};
+use stataxis_core::{Lang, Result, StatError};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: String,
+    pub lang: Lang,
     pub threads: usize,
     pub memory_mb: usize,
     pub mcp_enabled: bool,
@@ -23,6 +25,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "light".into(),
+            lang: Lang::Es,
             threads: stataxis_core::compute::default_threads(),
             memory_mb: stataxis_core::memory::DEFAULT_BUDGET_BYTES >> 20,
             mcp_enabled: true,
@@ -53,19 +56,19 @@ impl Settings {
 
     pub fn validate(&self) -> Result<()> {
         if !(1..=64).contains(&self.threads) {
-            return Err(StatError::invalid("Los hilos de cálculo deben estar entre 1 y 64."));
+            return Err(StatError::invalid(t!("Los hilos de cálculo deben estar entre 1 y 64.")));
         }
         if !(64..=65_536).contains(&self.memory_mb) {
-            return Err(StatError::invalid("La memoria para datos debe estar entre 64 y 65.536 MB."));
+            return Err(StatError::invalid(t!("La memoria para datos debe estar entre 64 y 65.536 MB.")));
         }
         if self.mcp_port < 1024 {
-            return Err(StatError::invalid("El puerto debe estar entre 1024 y 65535."));
+            return Err(StatError::invalid(t!("El puerto debe estar entre 1024 y 65535.")));
         }
         if !self.mcp_token.chars().all(|c| c.is_ascii_graphic()) {
-            return Err(StatError::invalid("El token solo admite letras, números y signos, sin espacios ni acentos."));
+            return Err(StatError::invalid(t!("El token solo admite letras, números y signos, sin espacios ni acentos.")));
         }
         if let Some(f) = self.mcp_folders.iter().find(|f| !f.is_absolute()) {
-            return Err(StatError::invalid(format!("«{}» no es una ruta completa.", f.display())));
+            return Err(StatError::invalid(tf!("«{}» no es una ruta completa.", f.display())));
         }
         Ok(())
     }

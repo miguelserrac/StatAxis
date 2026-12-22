@@ -1,19 +1,20 @@
 import { ChevronDown, ChevronUp, CircleCheck, CircleX } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { locale, t } from "../lib/i18n";
 import { clock, num } from "../lib/format";
 import { activeDataset, attempt, openResult, useStore, type DrawerTab } from "../lib/store";
 import { RecipePanel } from "./RecipePanel";
-import { DataGrid } from "./Tables";
+import { DataGrid } from "./Grid";
 import { cx, IconButton, Tabs } from "./ui";
 
 function Activity() {
   const list = useStore((s) => s.activity);
-  if (!list.length) return <p className="p-4 text-ink-2">Aquí aparecen las operaciones que pidan los clientes MCP externos conectados.</p>;
+  if (!list.length) return <p className="p-4 text-ink-2">{t("Aquí aparecen las operaciones que pidan los clientes MCP externos conectados.")}</p>;
   return (
     <table className="w-full text-left">
       <thead className="sticky top-0 bg-subtle text-[11.5px] text-ink-2">
         <tr>
-          {["Hora", "Herramienta", "Argumentos", "Respuesta", "ms"].map((h) => (
+          {[t("Hora"), t("Herramienta"), t("Argumentos"), t("Respuesta"), "ms"].map((h) => (
             <th key={h} className="border-b border-line-strong px-3 py-1 font-semibold last:text-right">
               {h}
             </th>
@@ -26,7 +27,7 @@ function Activity() {
             <td className="num whitespace-nowrap px-3 py-1 text-ink-3">{clock(e.at)}</td>
             <td className="num whitespace-nowrap px-3 py-1">
               <span className="flex items-center gap-1.5">
-                {e.ok ? <CircleCheck size={13} className="text-ok" aria-label="Correcto" /> : <CircleX size={13} className="text-bad" aria-label="Error" />}
+                {e.ok ? <CircleCheck size={13} className="text-ok" aria-label={t("Correcto")} /> : <CircleX size={13} className="text-bad" aria-label={t("Error")} />}
                 {e.tool}
               </span>
             </td>
@@ -36,9 +37,7 @@ function Activity() {
             <td className="selectable px-3 py-1">
               {e.message}
               {e.result_id && (
-                <button type="button" className="ml-2 text-accent hover:underline" onClick={() => void attempt(() => openResult(e.result_id!))}>
-                  Abrir
-                </button>
+                <button type="button" className="ml-2 text-accent hover:underline" onClick={() => void attempt(() => openResult(e.result_id!))}>{t("Abrir")}</button>
               )}
             </td>
             <td className="num px-3 py-1 text-right text-ink-3">{num(e.duration_ms, 0)}</td>
@@ -55,7 +54,7 @@ function Log() {
   useEffect(() => {
     void end.current?.scrollIntoView({ block: "nearest" });
   }, [list]);
-  if (!list.length) return <p className="p-4 text-ink-2">El registro está vacío.</p>;
+  if (!list.length) return <p className="p-4 text-ink-2">{t("El registro está vacío.")}</p>;
   return (
     <div className="num selectable p-3 text-[11.5px] leading-relaxed">
       {list.map((l, i) => (
@@ -73,20 +72,20 @@ export function Drawer() {
   const { drawer, drawerTab, activity, module } = useStore();
   const dataset = useStore(activeDataset);
   const tabs: { id: DrawerTab; label: string; count?: number }[] = [
-    { id: "datos", label: "Vista de datos" },
-    { id: "receta", label: "Receta de transformaciones", count: dataset?.recipe.length },
-    { id: "mcp", label: "Actividad MCP", count: activity.length },
-    { id: "log", label: "Log de ejecución" },
+    { id: "datos", label: t("Vista de datos") },
+    { id: "receta", label: t("Receta de transformaciones"), count: dataset?.recipe.length },
+    { id: "mcp", label: t("Actividad MCP"), count: activity.length },
+    { id: "log", label: t("Log de ejecución") },
   ];
   return (
-    <section aria-label="Panel inferior" className={cx("flex shrink-0 flex-col border-t border-line bg-surface", drawer ? "h-[34%] min-h-52" : "h-[30px]")}>
+    <section aria-label={t("Panel inferior")} className={cx("flex shrink-0 flex-col border-t border-line bg-surface", drawer ? "h-[34%] min-h-52" : "h-[30px]")}>
       <header className="flex h-[30px] shrink-0 items-center justify-between border-b border-line bg-subtle pl-1 pr-1.5">
-        <Tabs label="Panel inferior" tabs={tabs} value={(drawer ? drawerTab : "") as DrawerTab} onChange={(drawerTab) => useStore.setState({ drawerTab, drawer: true })} />
-        <IconButton icon={drawer ? ChevronDown : ChevronUp} label={drawer ? "Ocultar panel (Ctrl+J)" : "Mostrar panel (Ctrl+J)"} onClick={() => useStore.setState({ drawer: !drawer })} />
+        <Tabs label={t("Panel inferior")} tabs={tabs} value={(drawer ? drawerTab : "") as DrawerTab} onChange={(drawerTab) => useStore.setState({ drawerTab, drawer: true })} />
+        <IconButton icon={drawer ? ChevronDown : ChevronUp} label={drawer ? t("Ocultar panel (Ctrl+J)") : t("Mostrar panel (Ctrl+J)")} onClick={() => useStore.setState({ drawer: !drawer })} />
       </header>
       {drawer && (
         <div className="min-h-0 flex-1 overflow-auto">
-          {drawerTab === "datos" && (!dataset ? <p className="p-4 text-ink-2">Selecciona un conjunto de datos.</p> : module === "datos" ? <p className="p-4 text-ink-2">Los datos ya se muestran en el área central.</p> : <DataGrid dataset={dataset} />)}
+          {drawerTab === "datos" && (!dataset ? <p className="p-4 text-ink-2">{t("Selecciona un conjunto de datos.")}</p> : module === "datos" ? <p className="p-4 text-ink-2">{t("Los datos ya se muestran en el área central.")}</p> : <DataGrid dataset={dataset} />)}
           {drawerTab === "receta" && <RecipePanel />}
           {drawerTab === "mcp" && <Activity />}
           {drawerTab === "log" && <Log />}
@@ -102,14 +101,12 @@ export function StatusBar() {
   const last = activity[activity.length - 1];
   return (
     <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-line bg-subtle px-3 text-[11px] text-ink-2">
-      <span role="status">{job ? `Motor Rust: ${job.message.toLowerCase()}` : "Motor Rust: listo"}</span>
-      <span>
-        Semilla <span className="num">{project.seed}</span>
-      </span>
-      <span className="truncate">{dataset ? `${dataset.name} · ${num(dataset.rows, 0)} filas` : "Sin datos activos"}</span>
-      <span className="ml-auto truncate">{last ? `Última llamada MCP: ${last.tool} a las ${clock(last.at)}` : "Sin llamadas MCP"}</span>
-      <span className="num shrink-0">{settings.threads} hilos</span>
-      <span className="shrink-0">es-ES</span>
+      <span role="status">{job ? t("Motor Rust: {}", job.message.toLowerCase()) : t("Motor Rust: listo")}</span>
+      <span>{t("Semilla {}", project.seed)}</span>
+      <span className="truncate">{dataset ? t("{} · {} filas", dataset.name, num(dataset.rows, 0)) : t("Sin datos activos")}</span>
+      <span className="ml-auto truncate">{last ? t("Última llamada MCP: {} a las {}", last.tool, clock(last.at)) : t("Sin llamadas MCP")}</span>
+      <span className="num shrink-0">{t("{} hilos", settings.threads)}</span>
+      <span className="shrink-0">{locale()}</span>
     </footer>
   );
 }

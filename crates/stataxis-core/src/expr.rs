@@ -3,6 +3,7 @@
 //! Expressions are parsed into an AST whose variables are resolved to slots,
 //! so evaluation performs no lookups, no allocation of names and no I/O.
 
+use crate::{t, tf};
 use crate::{Result, StatError};
 
 /// Function callable from an expression.
@@ -37,7 +38,7 @@ pub const MATH_FUNCTIONS: &[FunctionDef] = &[
     FunctionDef { name: "round", min_args: 1, max_args: 2, signature: "round(x[, decimales])", eval: |a| { let k = 10f64.powi(a.get(1).copied().unwrap_or(0.0) as i32); (a[0] * k).round() / k } },
     FunctionDef { name: "floor", min_args: 1, max_args: 1, signature: "floor(x)", eval: |a| a[0].floor() },
     FunctionDef { name: "ceil", min_args: 1, max_args: 1, signature: "ceil(x)", eval: |a| a[0].ceil() },
-    FunctionDef { name: "if", min_args: 3, max_args: 3, signature: "if(condición, sí, no)", eval: |a| if a[0] != 0.0 { a[1] } else { a[2] } },
+    FunctionDef { name: "if", min_args: 3, max_args: 3, signature: t!("if(condición, sí, no)"), eval: |a| if a[0] != 0.0 { a[1] } else { a[2] } },
     FunctionDef { name: "and", min_args: 1, max_args: VARIADIC, signature: "and(a, b, …)", eval: |a| truth(a.iter().all(|v| *v != 0.0)) },
     FunctionDef { name: "or", min_args: 1, max_args: VARIADIC, signature: "or(a, b, …)", eval: |a| truth(a.iter().any(|v| *v != 0.0)) },
     FunctionDef { name: "not", min_args: 1, max_args: 1, signature: "not(a)", eval: |a| truth(a[0] == 0.0) },
@@ -90,7 +91,7 @@ impl Expression {
     /// Parses with additional functions (for instance, financial ones).
     pub fn parse_with(source: &str, extra: &[FunctionDef]) -> Result<Self> {
         if source.chars().count() > 4_000 {
-            return Err(err("la expresión es demasiado larga", 4_000));
+            return Err(err(t!("la expresión es demasiado larga"), 4_000));
         }
         let tokens = tokenize(source)?;
         let mut p = Parser {
@@ -103,7 +104,7 @@ impl Expression {
         };
         let root = p.comparison()?;
         if let Some((_, at)) = p.tokens.get(p.pos) {
-            return Err(err("sobra texto al final", *at));
+            return Err(err(t!("sobra texto al final"), *at));
         }
         Ok(Self {
             source: source.trim().to_string(),
@@ -128,10 +129,7 @@ impl Expression {
             .iter()
             .map(|v| {
                 resolve(v).ok_or_else(|| {
-                    StatError::invalid(format!(
-                        "La expresión «{}» usa «{v}», que no está definida.",
-                        self.source
-                    ))
+                    StatError::invalid(tf!("La expresión «{}» usa «{}», que no está definida.", self.source, v))
                 })
             })
             .collect::<Result<_>>()?;
@@ -247,7 +245,7 @@ fn tokenize(source: &str) -> Result<Vec<(Token, usize)>> {
             let text: String = chars[start..i].iter().collect();
             let value = text
                 .parse()
-                .map_err(|_| err(format!("número «{text}» no válido"), at))?;
+                .map_err(|_| err(tf!("número «{}» no válido", text), at))?;
             out.push((Token::Num(value), at));
         } else if c.is_alphabetic() || c == '_' {
             let start = i;
@@ -262,7 +260,7 @@ fn tokenize(source: &str) -> Result<Vec<(Token, usize)>> {
                 i += 1;
             }
             if i == chars.len() {
-                return Err(err("falta cerrar la comilla invertida", at));
+                return Err(err(t!("falta cerrar la comilla invertida"), at));
             }
             out.push((Token::Ident(chars[start..i].iter().collect()), at));
             i += 1;
@@ -292,7 +290,7 @@ fn tokenize(source: &str) -> Result<Vec<(Token, usize)>> {
                 ',' | ';' => ",",
                 '<' => "<",
                 '>' => ">",
-                _ => return Err(err(format!("símbolo «{c}» no reconocido"), at)),
+                _ => return Err(err(tf!("símbolo «{}» no reconocido", c), at)),
             };
             out.push((Token::Op(op), at));
             i += 1;
@@ -327,7 +325,7 @@ impl Parser<'_> {
     fn comparison(&mut self) -> Result<Node> {
         self.depth += 1;
         if self.depth > 200 {
-            return Err(err("demasiados niveles de anidamiento", self.here()));
+            return Err(err(t!("demasiados niveles de anidamiento"), self.here()));
         }
         let mut left = self.sum()?;
         loop {
@@ -395,7 +393,7 @@ impl Parser<'_> {
     fn atom(&mut self) -> Result<Node> {
         let at = self.here();
         let Some((token, _)) = self.tokens.get(self.pos).cloned() else {
-            return Err(err("la expresión está incompleta", at));
+            return Err(err(t!("la expresión está incompleta"), at));
         };
         self.pos += 1;
         match token {
@@ -403,11 +401,11 @@ impl Parser<'_> {
             Token::Op("(") => {
                 let inner = self.comparison()?;
                 if !self.eat(")") {
-                    return Err(err("falta un paréntesis de cierre", self.here()));
+                    return Err(err(t!("falta un paréntesis de cierre"), self.here()));
                 }
                 Ok(inner)
             }
-            Token::Op(o) => Err(err(format!("no se esperaba «{o}»"), at)),
+            Token::Op(o) => Err(err(tf!("no se esperaba «{}»", o), at)),
             Token::Ident(name) => {
                 if self.eat("(") {
                     return self.call(&name, at);
@@ -434,7 +432,7 @@ impl Parser<'_> {
             .chain(self.extra)
             .find(|f| f.name == lower)
             .copied()
-            .ok_or_else(|| err(format!("función «{name}» desconocida"), at))?;
+            .ok_or_else(|| err(tf!("función «{}» desconocida", name), at))?;
         let mut args = Vec::new();
         if !self.eat(")") {
             loop {
@@ -443,13 +441,13 @@ impl Parser<'_> {
                     break;
                 }
                 if !self.eat(",") {
-                    return Err(err("se esperaba «,» o «)»", self.here()));
+                    return Err(err(t!("se esperaba «,» o «)»"), self.here()));
                 }
             }
         }
         if args.len() < def.min_args || args.len() > def.max_args {
             return Err(err(
-                format!("número de argumentos incorrecto; uso: {}", def.signature),
+                tf!("número de argumentos incorrecto; uso: {}", def.signature),
                 at,
             ));
         }
@@ -476,7 +474,7 @@ mod tests {
         assert_eq!(value("clamp(15, 0, 10) + max(1, 2, 3)"), 13.0);
         assert_eq!(value("1.5e3"), 1500.0);
         assert!((value("log(8, 2)") - 3.0).abs() < 1e-12);
-        assert_eq!(value("round(3.14159, 2)"), 3.14);
+        assert_eq!(value("round(2.34567, 2)"), 2.35);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Rank-based tests.
 
+use stataxis_core::t;
 use crate::descriptive::{median, ranks};
 use crate::dist::{bonferroni, chi2_sf, holm, norm_two_sided};
 use stataxis_core::{Result, StatError};
@@ -54,7 +55,7 @@ pub fn mann_whitney(a: &[f64], b: &[f64]) -> Result<RankTest> {
     let mu = na * nb / 2.0;
     let sigma = (na * nb / 12.0 * ((n + 1.0) - ties / (n * (n - 1.0)))).sqrt();
     if sigma <= 0.0 || sigma.is_nan() {
-        return Err(StatError::invalid("Todos los valores son iguales: Mann-Whitney no está definido."));
+        return Err(StatError::invalid(t!("Todos los valores son iguales: Mann-Whitney no está definido.")));
     }
     let z = (u - mu - 0.5 * (u - mu).signum() * f64::from(u8::from(u != mu))) / sigma;
     let exact = ties == 0.0 && a.len() <= 30 && b.len() <= 30;
@@ -80,7 +81,7 @@ pub fn mann_whitney(a: &[f64], b: &[f64]) -> Result<RankTest> {
 pub fn wilcoxon(a: &[f64], b: &[f64]) -> Result<RankTest> {
     let d: Vec<f64> = a.iter().zip(b).map(|(x, y)| x - y).filter(|v| *v != 0.0).collect();
     if d.len() < 5 {
-        return Err(StatError::insufficient("Wilcoxon (diferencias no nulas)", 5, d.len()));
+        return Err(StatError::insufficient(t!("Wilcoxon (diferencias no nulas)"), 5, d.len()));
     }
     let abs: Vec<f64> = d.iter().map(|v| v.abs()).collect();
     let (r, ties) = ranks(&abs);
@@ -127,14 +128,14 @@ pub struct KruskalWallis {
 
 pub fn kruskal_wallis(groups: &[(String, Vec<f64>)]) -> Result<KruskalWallis> {
     if groups.len() < 2 {
-        return Err(StatError::invalid("Kruskal-Wallis necesita al menos dos grupos con datos."));
+        return Err(StatError::invalid(t!("Kruskal-Wallis necesita al menos dos grupos con datos.")));
     }
     let all: Vec<f64> = groups.iter().flat_map(|g| g.1.iter().copied()).collect();
     let n = all.len() as f64;
     let (r, ties) = ranks(&all);
     let correction = 1.0 - ties / (n * n * n - n);
     if correction <= 0.0 || correction.is_nan() {
-        return Err(StatError::invalid("Todos los valores son iguales: Kruskal-Wallis no está definido."));
+        return Err(StatError::invalid(t!("Todos los valores son iguales: Kruskal-Wallis no está definido.")));
     }
     let mut start = 0;
     let mut mean_ranks = Vec::new();

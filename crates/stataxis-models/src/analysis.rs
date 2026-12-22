@@ -1,5 +1,6 @@
 //! Regression and multivariate analyses: parameters in, displayable result out.
 
+use stataxis_core::{t, tf};
 use crate::cluster::{self, Linkage};
 use crate::formula::{Design, Formula};
 use crate::linear::LinearFit;
@@ -59,7 +60,7 @@ fn check_alpha(alpha: f64) -> Result<()> {
     if alpha > 0.0 && alpha < 0.5 {
         Ok(())
     } else {
-        Err(StatError::invalid("El nivel de significación debe estar entre 0 y 0,5."))
+        Err(StatError::invalid(t!("El nivel de significación debe estar entre 0 y 0,5.")))
     }
 }
 
@@ -82,7 +83,7 @@ fn smooth(x: &[f64], y: &[f64]) -> LineSeries {
         sx.push(mean(&x[s..s + w]));
         sy.push(mean(&ys[0][s..s + w]));
     }
-    LineSeries::new("Tendencia", &sx, &sy)
+    LineSeries::new(t!("Tendencia"), &sx, &sy)
 }
 
 // -------------------------------------------------------------- regression
@@ -135,14 +136,15 @@ pub fn regression(t: &Table, p: &RegressionParams, ctx: &RunContext) -> Result<A
     }
 }
 
-fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -> Result<AnalysisResult> {
+/// Data of the model with the weights, without the rows that lack one.
+fn weighted(t: &Table, p: &RegressionParams, d: Design) -> Result<(Design, Option<Vec<f64>>)> {
     let mut d = d;
     let weights: Option<Vec<f64>> = if p.method == RegressionMethod::Wls {
         let name = p
             .weights
             .as_ref()
             .filter(|w| !w.is_empty())
-            .ok_or_else(|| StatError::invalid("WLS necesita una columna de pesos."))?;
+            .ok_or_else(|| StatError::invalid(t!("WLS necesita una columna de pesos.")))?;
         let w = t.numeric(name)?;
         let keep: Vec<usize> = (0..d.n()).filter(|i| w[d.rows[*i]].is_finite()).collect();
         if keep.len() < d.n() {
@@ -159,9 +161,21 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
     } else {
         None
     };
+    Ok((d, weights))
+}
+
+/// The fit alone, for the columns that are saved in the table.
+pub fn linear_fit(t: &Table, p: &RegressionParams) -> Result<(Design, LinearFit)> {
+    let (d, w) = weighted(t, p, Formula::parse(&p.formula)?.design(t)?)?;
+    let f = linear::fit(&d, w.as_deref(), p.hc3, p.alpha)?;
+    Ok((d, f))
+}
+
+fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -> Result<AnalysisResult> {
+    let (d, weights) = weighted(t, p, d)?;
     let fit = linear::fit(&d, weights.as_deref(), p.hc3, p.alpha)?;
     ctx.check()?;
-    let name = if weights.is_some() { "Regresión WLS" } else { "Regresión OLS" };
+    let name = if weights.is_some() { t!("Regresión WLS") } else { t!("Regresión OLS") };
     let mut out = AnalysisResult::new(Module::Models, format!("{name} · {}", d.response));
     out.subtitle = p.formula.trim().to_string();
     let loo: Vec<f64> = (0..d.n()).map(|i| fit.residuals[i] / (1.0 - fit.leverage[i]).max(1e-12)).collect();
@@ -171,28 +185,28 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
     let r2_pred = 1.0 - loo.iter().map(|v| v * v).sum::<f64>() / sst;
     out.metrics = vec![
         Metric::new("r2", "R²", fit.r_squared),
-        Metric::new("adj_r2", "R² ajustado", fit.adj_r_squared),
+        Metric::new("adj_r2", t!("R² ajustado"), fit.adj_r_squared),
         Metric::new("f", "F", fit.f_statistic),
         Metric::new("f_p", "p (F)", fit.f_p_value).format(Nf::PValue),
-        Metric::new("sigma", "Error est. residual", fit.sigma),
+        Metric::new("sigma", t!("Error est. residual"), fit.sigma),
         Metric::new("aic", "AIC", fit.aic),
         Metric::new("bic", "BIC", fit.bic),
-        Metric::new("n", "Observaciones", fit.n).format(Nf::Integer),
+        Metric::new("n", t!("Observaciones"), fit.n).format(Nf::Integer),
     ];
     out.assumptions = linear_assumptions(p, &d, &fit);
 
     let level = pct(1.0 - p.alpha, 0);
     let mut coef = ResultTable::new(
         "coefficients",
-        if p.hc3 { "Coeficientes (errores robustos HC3)" } else { "Coeficientes" },
+        if p.hc3 { t!("Coeficientes (errores robustos HC3)") } else { t!("Coeficientes") },
         &[
-            ("Término", Nf::Auto),
-            ("Estimación", Nf::Auto),
-            ("Error est.", Nf::Auto),
+            (t!("Término"), Nf::Auto),
+            (t!("Estimación"), Nf::Auto),
+            (t!("Error est."), Nf::Auto),
             ("t", Nf::Auto),
-            ("Valor p", Nf::PValue),
-            (&format!("IC {level} inf."), Nf::Auto),
-            (&format!("IC {level} sup."), Nf::Auto),
+            (t!("Valor p"), Nf::PValue),
+            (&tf!("IC {} inf.", level), Nf::Auto),
+            (&tf!("IC {} sup.", level), Nf::Auto),
             ("VIF", Nf::Auto),
         ],
     );
@@ -209,11 +223,11 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
         ]);
     }
     out.tables.push(coef);
-    let mut diag = ResultTable::new("diagnostics", "Contrastes sobre los residuos", &[("Contraste", Nf::Auto), ("Estadístico", Nf::Auto), ("Valor p", Nf::PValue)])
+    let mut diag = ResultTable::new("diagnostics", t!("Contrastes sobre los residuos"), &[(t!("Contraste"), Nf::Auto), (t!("Estadístico"), Nf::Auto), (t!("Valor p"), Nf::PValue)])
         .section(Section::Diagnostics);
     diag.push(vec!["Breusch-Pagan (Koenker)".into(), fit.breusch_pagan.into(), fit.breusch_pagan_p.into()]);
     if let Ok((test, r)) = recommended(&fit.studentized) {
-        diag.push(vec![format!("Normalidad ({test})").into(), r.statistic.into(), r.p_value.into()]);
+        diag.push(vec![tf!("Normalidad ({})", test).into(), r.statistic.into(), r.p_value.into()]);
     }
     diag.push(vec!["Durbin-Watson".into(), fit.durbin_watson.into(), Cell::Null]);
     out.tables.push(diag);
@@ -221,18 +235,18 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
     order.sort_by(|a, b| fit.cooks_distance[*b].total_cmp(&fit.cooks_distance[*a]));
     let mut inf = ResultTable::new(
         "influence",
-        "Observaciones más influyentes",
+        t!("Observaciones más influyentes"),
         &[
-            ("Fila", Nf::Integer),
-            ("Observado", Nf::Auto),
-            ("Ajustado", Nf::Auto),
-            ("IC media inf.", Nf::Auto),
-            ("IC media sup.", Nf::Auto),
-            ("IP inf.", Nf::Auto),
-            ("IP sup.", Nf::Auto),
-            ("Residuo est.", Nf::Auto),
-            ("Apalancamiento", Nf::Auto),
-            ("Distancia de Cook", Nf::Auto),
+            (t!("Fila"), Nf::Integer),
+            (t!("Observado"), Nf::Auto),
+            (t!("Ajustado"), Nf::Auto),
+            (t!("IC media inf."), Nf::Auto),
+            (t!("IC media sup."), Nf::Auto),
+            (t!("IP inf."), Nf::Auto),
+            (t!("IP sup."), Nf::Auto),
+            (t!("Residuo est."), Nf::Auto),
+            (t!("Apalancamiento"), Nf::Auto),
+            (t!("Distancia de Cook"), Nf::Auto),
         ],
     )
     .section(Section::Diagnostics);
@@ -251,7 +265,7 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
         ]);
     }
     out.tables.push(inf);
-    let mut val = ResultTable::new("validation", "Error dentro y fuera de muestra", &[("Medida", Nf::Auto), ("Ajuste", Nf::Auto), ("Dejando uno fuera", Nf::Auto)])
+    let mut val = ResultTable::new("validation", t!("Error dentro y fuera de muestra"), &[(t!("Medida"), Nf::Auto), (t!("Ajuste"), Nf::Auto), (t!("Dejando uno fuera"), Nf::Auto)])
         .section(Section::Validation);
     let mae = |e: &[f64]| e.iter().map(|v| v.abs()).sum::<f64>() / e.len() as f64;
     val.push(vec!["RMSE".into(), rmse(&fit.residuals).into(), rmse(&loo).into()]);
@@ -273,11 +287,11 @@ fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64
         out.charts.push(
             Chart::new(
                 "fit",
-                "Recta ajustada con bandas de confianza y predicción",
+                t!("Recta ajustada con bandas de confianza y predicción"),
                 scatter(
-                    vec![PointSet::new("Observaciones", &x, &d.y)],
-                    vec![LineSeries::new("Ajuste", &sx, &s[0])],
-                    vec![Band::new("Predicción", &sx, &s[3], &s[4]), Band::new("Confianza", &sx, &s[1], &s[2])],
+                    vec![PointSet::new(t!("Observaciones"), &x, &d.y)],
+                    vec![LineSeries::new(t!("Ajuste"), &sx, &s[0])],
+                    vec![Band::new(t!("Predicción"), &sx, &s[3], &s[4]), Band::new(t!("Confianza"), &sx, &s[1], &s[2])],
                     vec![],
                 ),
             )
@@ -286,33 +300,33 @@ fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64
     }
     let bounds = |v: &[f64]| v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
     let (lo, hi) = bounds(&f.fitted);
-    let identity = || LineSeries::new("Predicción perfecta", &[lo, hi], &[lo, hi]).dashed();
+    let identity = || LineSeries::new(t!("Predicción perfecta"), &[lo, hi], &[lo, hi]).dashed();
     let (sx, s) = by_x(&f.fitted, &[&f.prediction_ci.0, &f.prediction_ci.1]);
     out.charts.push(
         Chart::new(
             "observed_fitted",
-            "Observado frente a ajustado",
+            t!("Observado frente a ajustado"),
             scatter(
-                vec![PointSet::new("Observaciones", &f.fitted, &d.y)],
+                vec![PointSet::new(t!("Observaciones"), &f.fitted, &d.y)],
                 vec![identity()],
-                if simple { vec![] } else { vec![Band::new("Intervalo de predicción", &sx, &s[0], &s[1])] },
+                if simple { vec![] } else { vec![Band::new(t!("Intervalo de predicción"), &sx, &s[0], &s[1])] },
                 vec![],
             ),
         )
-        .labels("Ajustado", &d.response),
+        .labels(t!("Ajustado"), &d.response),
     );
     let slopes: Vec<_> = f.coefficients.iter().skip(usize::from(d.intercept)).take(25).collect();
     if slopes.len() > 1 {
         out.charts.push(
             Chart::new(
                 "t_values",
-                "Peso de cada término (|t|)",
+                t!("Peso de cada término (|t|)"),
                 ChartData::Bar {
                     categories: slopes.iter().map(|c| c.name.clone()).collect(),
                     series: vec![BarSeries { name: "|t|".into(), values: slopes.iter().map(|c| c.t.abs()).collect() }],
                     horizontal: true,
                     stacked: false,
-                    markers: vec![Marker::x(t_quantile(0.975, f.df_residual), "Significativo al 5 %")],
+                    markers: vec![Marker::x(t_quantile(0.975, f.df_residual), t!("Significativo al 5 %"))],
                     lines: vec![],
                 },
             )
@@ -322,35 +336,35 @@ fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64
     out.charts.push(
         Chart::new(
             "resid_fitted",
-            "Residuos frente a ajustados",
-            scatter(vec![PointSet::new("Residuos", &f.fitted, &f.residuals)], vec![smooth(&f.fitted, &f.residuals)], vec![], vec![Marker::y(0.0, "")]),
+            t!("Residuos frente a ajustados"),
+            scatter(vec![PointSet::new(t!("Residuos"), &f.fitted, &f.residuals)], vec![smooth(&f.fitted, &f.residuals)], vec![], vec![Marker::y(0.0, "")]),
         )
-        .labels("Ajustado", "Residuo")
+        .labels(t!("Ajustado"), t!("Residuo"))
         .section(Section::Diagnostics),
     );
     let q = qq_plot(&f.studentized);
     out.charts.push(
         Chart::new(
             "qq",
-            "QQ-plot de los residuos estudentizados",
+            t!("QQ-plot de los residuos estudentizados"),
             scatter(
-                vec![PointSet::new("Residuos", &q.theoretical, &q.sample)],
-                vec![LineSeries::new("Referencia", &q.theoretical, &q.line).dashed()],
-                vec![Band::new("Banda 95%", &q.theoretical, &q.lower, &q.upper)],
+                vec![PointSet::new(t!("Residuos"), &q.theoretical, &q.sample)],
+                vec![LineSeries::new(t!("Referencia"), &q.theoretical, &q.line).dashed()],
+                vec![Band::new(t!("Banda 95%"), &q.theoretical, &q.lower, &q.upper)],
                 vec![],
             ),
         )
-        .labels("Cuantiles teóricos", "Residuo estudentizado")
+        .labels(t!("Cuantiles teóricos"), t!("Residuo estudentizado"))
         .section(Section::Diagnostics),
     );
     let scale: Vec<f64> = f.studentized.iter().map(|r| r.abs().sqrt()).collect();
     out.charts.push(
         Chart::new(
             "scale_location",
-            "Escala-localización",
-            scatter(vec![PointSet::new("Residuos", &f.fitted, &scale)], vec![smooth(&f.fitted, &scale)], vec![], vec![]),
+            t!("Escala-localización"),
+            scatter(vec![PointSet::new(t!("Residuos"), &f.fitted, &scale)], vec![smooth(&f.fitted, &scale)], vec![], vec![]),
         )
-        .labels("Ajustado", "√|residuo estudentizado|")
+        .labels(t!("Ajustado"), t!("√|residuo estudentizado|"))
         .section(Section::Diagnostics),
     );
     // Contours of Cook's distance: r = ±sqrt(D p (1-h) / h).
@@ -376,20 +390,20 @@ fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64
     out.charts.push(
         Chart::new(
             "leverage",
-            "Residuos frente a apalancamiento",
-            scatter(vec![PointSet::new("Observaciones", &f.leverage, &f.studentized)], contours, vec![], vec![Marker::y(0.0, "")]),
+            t!("Residuos frente a apalancamiento"),
+            scatter(vec![PointSet::new(t!("Observaciones"), &f.leverage, &f.studentized)], contours, vec![], vec![Marker::y(0.0, "")]),
         )
-        .labels("Apalancamiento", "Residuo estudentizado")
+        .labels(t!("Apalancamiento"), t!("Residuo estudentizado"))
         .section(Section::Diagnostics),
     );
     let predicted: Vec<f64> = d.y.iter().zip(loo).map(|(y, e)| y - e).collect();
     out.charts.push(
         Chart::new(
             "loo",
-            "Observado frente a predicho dejando cada fila fuera",
-            scatter(vec![PointSet::new("Observaciones", &predicted, &d.y)], vec![identity()], vec![], vec![]),
+            t!("Observado frente a predicho dejando cada fila fuera"),
+            scatter(vec![PointSet::new(t!("Observaciones"), &predicted, &d.y)], vec![identity()], vec![], vec![]),
         )
-        .labels("Predicho sin usar la fila", &d.response)
+        .labels(t!("Predicho sin usar la fila"), &d.response)
         .section(Section::Validation),
     );
 }
@@ -404,22 +418,22 @@ fn linear_assumptions(p: &RegressionParams, d: &Design, f: &LinearFit) -> Vec<As
     // Homoscedasticity.
     let bp = f.breusch_pagan_p;
     let mut c = if bp.is_nan() || bp >= p.alpha {
-        check("homoscedasticity", "Homocedasticidad", Status::Ok, format!("Breusch-Pagan no detecta varianza cambiante ({}).", p_value(bp)))
+        check("homoscedasticity", t!("Homocedasticidad"), Status::Ok, tf!("Breusch-Pagan no detecta varianza cambiante ({}).", p_value(bp)))
     } else if p.hc3 {
         check(
             "homoscedasticity",
-            "Homocedasticidad",
+            t!("Homocedasticidad"),
             Status::Warn,
-            format!("La varianza de los residuos cambia ({}), pero los errores estándar HC3 ya lo tienen en cuenta. Los intervalos de predicción siguen suponiendo varianza constante.", p_value(bp)),
+            tf!("La varianza de los residuos cambia ({}), pero los errores estándar HC3 ya lo tienen en cuenta. Los intervalos de predicción siguen suponiendo varianza constante.", p_value(bp)),
         )
     } else {
         let mut c = check(
             "homoscedasticity",
-            "Homocedasticidad",
+            t!("Homocedasticidad"),
             Status::Violated,
-            format!("Breusch-Pagan detecta varianza cambiante ({}): los errores estándar clásicos no son fiables.", p_value(bp)),
+            tf!("Breusch-Pagan detecta varianza cambiante ({}): los errores estándar clásicos no son fiables.", p_value(bp)),
         );
-        c.action = action("Usar errores robustos HC3", KIND, json!({ "hc3": true }));
+        c.action = action(t!("Usar errores robustos HC3"), KIND, json!({ "hc3": true }));
         c
     };
     (c.statistic, c.p_value) = (Some(f.breusch_pagan).filter(|v| v.is_finite()), Some(bp).filter(|v| v.is_finite()));
@@ -428,24 +442,24 @@ fn linear_assumptions(p: &RegressionParams, d: &Design, f: &LinearFit) -> Vec<As
     if let Ok((test, r)) = recommended(&f.studentized) {
         let (skew, kurt) = shape(&f.studentized);
         let mut c = if r.p_value >= p.alpha {
-            check("normality", "Normalidad de los residuos", Status::Ok, format!("{test} no detecta desviaciones de la normalidad ({}).", p_value(r.p_value)))
+            check("normality", t!("Normalidad de los residuos"), Status::Ok, tf!("{} no detecta desviaciones de la normalidad ({}).", test, p_value(r.p_value)))
         } else if d.n() >= 50 && skew.abs() < 1.0 && kurt.abs() < 4.0 {
             check(
                 "normality",
-                "Normalidad de los residuos",
+                t!("Normalidad de los residuos"),
                 Status::Warn,
-                format!("{test} rechaza la normalidad ({}), con poca asimetría ({}). Con n = {} los coeficientes siguen siendo fiables; los intervalos de predicción, menos.", p_value(r.p_value), num(skew, 2), d.n()),
+                tf!("{} rechaza la normalidad ({}), con poca asimetría ({}). Con n = {} los coeficientes siguen siendo fiables; los intervalos de predicción, menos.", test, p_value(r.p_value), num(skew, 2), d.n()),
             )
         } else {
             let mut c = check(
                 "normality",
-                "Normalidad de los residuos",
+                t!("Normalidad de los residuos"),
                 Status::Violated,
-                format!("{test} rechaza la normalidad ({}; asimetría {}). Los valores p y los intervalos son aproximados.", p_value(r.p_value), num(skew, 2)),
+                tf!("{} rechaza la normalidad ({}; asimetría {}). Los valores p y los intervalos son aproximados.", test, p_value(r.p_value), num(skew, 2)),
             );
             if skew > 1.0 && d.y.iter().all(|y| *y > 0.0) && !d.response.contains('(') {
                 if let Some((left, right)) = p.formula.split_once('~') {
-                    c.action = action("Modelizar el logaritmo de la respuesta", KIND, json!({ "formula": format!("log({}) ~{right}", left.trim()) }));
+                    c.action = action(t!("Modelizar el logaritmo de la respuesta"), KIND, json!({ "formula": format!("log({}) ~{right}", left.trim()) }));
                 }
             }
             c
@@ -456,13 +470,13 @@ fn linear_assumptions(p: &RegressionParams, d: &Design, f: &LinearFit) -> Vec<As
     // Serial correlation.
     let dw = f.durbin_watson;
     let mut c = if (1.5..=2.5).contains(&dw) {
-        check("independence", "Independencia de los residuos", Status::Ok, format!("Durbin-Watson = {}, cercano a 2: sin autocorrelación apreciable entre filas consecutivas.", num(dw, 2)))
+        check("independence", t!("Independencia de los residuos"), Status::Ok, tf!("Durbin-Watson = {}, cercano a 2: sin autocorrelación apreciable entre filas consecutivas.", num(dw, 2)))
     } else {
         check(
             "independence",
-            "Independencia de los residuos",
+            t!("Independencia de los residuos"),
             if (1.0..=3.0).contains(&dw) { Status::Warn } else { Status::Violated },
-            format!("Durbin-Watson = {}: los residuos consecutivos están correlacionados. Si las filas siguen un orden temporal, usa un modelo de series con regresores (ARIMAX).", num(dw, 2)),
+            tf!("Durbin-Watson = {}: los residuos consecutivos están correlacionados. Si las filas siguen un orden temporal, usa un modelo de series con regresores (ARIMAX).", num(dw, 2)),
         )
     };
     c.statistic = Some(dw).filter(|v| v.is_finite());
@@ -471,15 +485,15 @@ fn linear_assumptions(p: &RegressionParams, d: &Design, f: &LinearFit) -> Vec<As
     if let Some(worst) = f.coefficients.iter().filter(|c| c.vif.is_some()).max_by(|a, b| a.vif.unwrap_or(0.0).total_cmp(&b.vif.unwrap_or(0.0))) {
         let v = worst.vif.unwrap_or(1.0);
         let mut c = if v < 5.0 {
-            check("collinearity", "Multicolinealidad", Status::Ok, format!("VIF máximo de {} ({}).", num(v, 2), worst.name))
+            check("collinearity", t!("Multicolinealidad"), Status::Ok, tf!("VIF máximo de {} ({}).", num(v, 2), worst.name))
         } else {
             let mut c = check(
                 "collinearity",
-                "Multicolinealidad",
+                t!("Multicolinealidad"),
                 if v < 10.0 { Status::Warn } else { Status::Violated },
-                format!("«{}» tiene un VIF de {}: su efecto se confunde con el de otros predictores y su intervalo se ensancha.", worst.name, num(v, 1)),
+                tf!("«{}» tiene un VIF de {}: su efecto se confunde con el de otros predictores y su intervalo se ensancha.", worst.name, num(v, 1)),
             );
-            c.action = action("Estabilizar con Ridge", KIND, json!({ "method": "ridge" }));
+            c.action = action(t!("Estabilizar con Ridge"), KIND, json!({ "method": "ridge" }));
             c
         };
         c.statistic = Some(v);
@@ -491,11 +505,11 @@ fn linear_assumptions(p: &RegressionParams, d: &Design, f: &LinearFit) -> Vec<As
     let mild = f.cooks_distance.iter().filter(|c| **c > limit).count();
     let max = f.cooks_distance.iter().copied().fold(0.0, f64::max);
     let mut c = if over > 0 {
-        check("influence", "Observaciones influyentes", Status::Violated, format!("{over} observaciones superan una distancia de Cook de 1 y pueden dominar el ajuste. Revisa la tabla de influencia."))
+        check("influence", t!("Observaciones influyentes"), Status::Violated, tf!("{} observaciones superan una distancia de Cook de 1 y pueden dominar el ajuste. Revisa la tabla de influencia.", over))
     } else if max > 0.5 {
-        check("influence", "Observaciones influyentes", Status::Warn, format!("La distancia de Cook máxima es {}: hay al menos una fila con mucha influencia.", num(max, 2)))
+        check("influence", t!("Observaciones influyentes"), Status::Warn, tf!("La distancia de Cook máxima es {}: hay al menos una fila con mucha influencia.", num(max, 2)))
     } else {
-        check("influence", "Observaciones influyentes", Status::Ok, format!("Ninguna fila domina el ajuste (Cook máxima {}; {mild} por encima de 4/n).", num(max, 3)))
+        check("influence", t!("Observaciones influyentes"), Status::Ok, tf!("Ninguna fila domina el ajuste (Cook máxima {}; {} por encima de 4/n).", num(max, 3), mild))
     };
     c.statistic = Some(max);
     out.push(c);
@@ -505,44 +519,27 @@ fn linear_assumptions(p: &RegressionParams, d: &Design, f: &LinearFit) -> Vec<As
 fn linear_text(out: &mut AnalysisResult, p: &RegressionParams, d: &Design, f: &LinearFit, r2_pred: f64) {
     let text = &mut out.interpretation;
     if f.f_p_value.is_finite() {
-        text.push(format!(
-            "El modelo explica el {} de la variabilidad de {} y {} (F = {}, {}).",
-            pct(f.r_squared, 1),
-            d.response,
-            if f.f_p_value < p.alpha { "es significativo en conjunto" } else { "no mejora de forma significativa a la media" },
-            num(f.f_statistic, 2),
-            p_value(f.f_p_value)
-        ));
+        text.push(tf!("El modelo explica el {} de la variabilidad de {} y {} (F = {}, {}).", pct(f.r_squared, 1), d.response, if f.f_p_value < p.alpha { t!("es significativo en conjunto") } else { t!("no mejora de forma significativa a la media") }, num(f.f_statistic, 2), p_value(f.f_p_value)));
     }
     let mut terms: Vec<_> = f.coefficients.iter().skip(usize::from(d.intercept)).collect();
     terms.sort_by(|a, b| b.t.abs().total_cmp(&a.t.abs()));
     for c in terms.iter().filter(|c| c.p_value < p.alpha).take(4) {
-        let verb = if c.estimate > 0.0 { "sube" } else { "baja" };
+        let verb = if c.estimate > 0.0 { t!("sube") } else { t!("baja") };
         text.push(match c.name.strip_suffix(']').and_then(|s| s.split_once('[')) {
-            Some((var, level)) if !c.name.contains(':') => format!(
-                "En «{level}» ({var}), {} {verb} {} de media respecto a la categoría de referencia, a igualdad del resto (IC de {} a {}).",
-                d.response, auto(c.estimate.abs()), auto(c.ci_low), auto(c.ci_high)
-            ),
-            _ => format!(
-                "Por cada unidad adicional de {}, {} {verb} {} de media, a igualdad del resto (IC de {} a {}).",
-                c.name, d.response, auto(c.estimate.abs()), auto(c.ci_low), auto(c.ci_high)
-            ),
+            Some((var, level)) if !c.name.contains(':') => tf!("En «{}» ({}), {} {} {} de media respecto a la categoría de referencia, a igualdad del resto (IC de {} a {}).", level, var, d.response, verb, auto(c.estimate.abs()), auto(c.ci_low), auto(c.ci_high)),
+            _ => tf!("Por cada unidad adicional de {}, {} {} {} de media, a igualdad del resto (IC de {} a {}).", c.name, d.response, verb, auto(c.estimate.abs()), auto(c.ci_low), auto(c.ci_high)),
         });
     }
     let weak: Vec<&str> = terms.iter().filter(|c| c.p_value >= p.alpha).map(|c| c.name.as_str()).take(6).collect();
     if !weak.is_empty() {
-        text.push(format!("Sin evidencia suficiente de efecto propio: {}.", weak.join(", ")));
+        text.push(tf!("Sin evidencia suficiente de efecto propio: {}.", weak.join(", ")));
     }
-    text.push(format!(
-        "Al predecir filas no usadas en el ajuste, el R² es {}{}.",
-        num(r2_pred, 3),
-        if f.r_squared - r2_pred > 0.1 { ", bastante menor que el del ajuste: hay indicios de sobreajuste" } else { ", similar al del ajuste" }
-    ));
+    text.push(tf!("Al predecir filas no usadas en el ajuste, el R² es {}{}.", num(r2_pred, 3), if f.r_squared - r2_pred > 0.1 { t!(", bastante menor que el del ajuste: hay indicios de sobreajuste") } else { t!(", similar al del ajuste") }));
 }
 
 fn regularized_result(p: &RegressionParams, d: &Design, ctx: &RunContext) -> Result<AnalysisResult> {
     if !d.intercept {
-        return Err(StatError::invalid("Los modelos regularizados se ajustan siempre con intercepto; quita «- 1» de la fórmula."));
+        return Err(StatError::invalid(t!("Los modelos regularizados se ajustan siempre con intercepto; quita «- 1» de la fórmula.")));
     }
     let (label, l1) = match p.method {
         RegressionMethod::Ridge => ("Ridge", 0.0),
@@ -562,36 +559,36 @@ fn regularized_result(p: &RegressionParams, d: &Design, ctx: &RunContext) -> Res
     let sse: f64 = d.y.iter().zip(&fitted).map(|(a, b)| (a - b).powi(2)).sum();
     let r2 = 1.0 - sse / sst;
     let r2_cv = 1.0 - best.cv_mean * d.n() as f64 / sst;
-    let mut out = AnalysisResult::new(Module::Models, format!("Regresión {label} · {}", d.response));
+    let mut out = AnalysisResult::new(Module::Models, tf!("Regresión {} · {}", label, d.response));
     out.subtitle = p.formula.trim().to_string();
     out.metrics = vec![
-        Metric::new("lambda", "λ óptimo", best.lambda),
-        Metric::new("r2", "R² (ajuste)", r2),
-        Metric::new("r2_cv", "R² (validación cruzada)", r2_cv),
-        Metric::new("rmse_cv", "RMSE (validación cruzada)", best.cv_mean.sqrt()),
-        Metric::new("nonzero", "Términos activos", best.nonzero).format(Nf::Integer),
-        Metric::new("n", "Observaciones", d.n()).format(Nf::Integer),
+        Metric::new("lambda", t!("λ óptimo"), best.lambda),
+        Metric::new("r2", t!("R² (ajuste)"), r2),
+        Metric::new("r2_cv", t!("R² (validación cruzada)"), r2_cv),
+        Metric::new("rmse_cv", t!("RMSE (validación cruzada)"), best.cv_mean.sqrt()),
+        Metric::new("nonzero", t!("Términos activos"), best.nonzero).format(Nf::Integer),
+        Metric::new("n", t!("Observaciones"), d.n()).format(Nf::Integer),
     ];
     let mut order: Vec<usize> = (0..names.len()).collect();
     let weight: Vec<f64> = best.coefficients.iter().zip(&x).map(|(b, x)| b * std_dev(x)).collect();
     order.sort_by(|a, b| weight[*b].abs().total_cmp(&weight[*a].abs()));
     let mut coef = ResultTable::new(
         "coefficients",
-        "Coeficientes penalizados",
-        &[("Término", Nf::Auto), ("λ óptimo", Nf::Auto), ("λ parsimonioso (1 EE)", Nf::Auto), ("Efecto por desv. típica", Nf::Auto)],
+        t!("Coeficientes penalizados"),
+        &[(t!("Término"), Nf::Auto), (t!("λ óptimo"), Nf::Auto), (t!("λ parsimonioso (1 EE)"), Nf::Auto), (t!("Efecto por desv. típica"), Nf::Auto)],
     );
-    coef.push(vec!["(Intercepto)".into(), best.intercept.into(), one.intercept.into(), Cell::Null]);
+    coef.push(vec![t!("(Intercepto)").into(), best.intercept.into(), one.intercept.into(), Cell::Null]);
     for i in &order {
         coef.push(vec![names[*i].as_str().into(), best.coefficients[*i].into(), one.coefficients[*i].into(), weight[*i].into()]);
     }
     out.tables.push(coef);
     let lx: Vec<f64> = fit.path.iter().map(|p| p.lambda.log10()).collect();
     let (xb, xo) = (best.lambda.log10(), one.lambda.log10());
-    let markers = || vec![Marker::x(xb, "λ óptimo"), Marker::x(xo, "λ (1 EE)")];
+    let markers = || vec![Marker::x(xb, t!("λ óptimo")), Marker::x(xo, "λ (1 EE)")];
     out.charts.push(
         Chart::new(
             "path",
-            "Trayectoria de los coeficientes",
+            t!("Trayectoria de los coeficientes"),
             ChartData::Line {
                 series: order
                     .iter()
@@ -607,17 +604,17 @@ fn regularized_result(p: &RegressionParams, d: &Design, ctx: &RunContext) -> Res
                 x_axis: Default::default(),
             },
         )
-        .labels("log₁₀(λ)", "Coeficiente por desviación típica"),
+        .labels("log₁₀(λ)", t!("Coeficiente por desviación típica")),
     );
     let rmse: Vec<f64> = fit.path.iter().map(|p| p.cv_mean.sqrt()).collect();
     let low: Vec<f64> = fit.path.iter().map(|p| (p.cv_mean - p.cv_se).max(0.0).sqrt()).collect();
     let high: Vec<f64> = fit.path.iter().map(|p| (p.cv_mean + p.cv_se).sqrt()).collect();
     let cv = Chart::new(
         "cv",
-        format!("Error de validación cruzada ({} particiones)", p.folds),
+        tf!("Error de validación cruzada ({} particiones)", p.folds),
         ChartData::Line {
             series: vec![LineSeries::new("RMSE", &lx, &rmse)],
-            bands: vec![Band::new("± 1 error estándar", &lx, &low, &high)],
+            bands: vec![Band::new(t!("± 1 error estándar"), &lx, &low, &high)],
             points: vec![],
             markers: markers(),
             x_axis: Default::default(),
@@ -626,44 +623,39 @@ fn regularized_result(p: &RegressionParams, d: &Design, ctx: &RunContext) -> Res
     .labels("log₁₀(λ)", "RMSE");
     out.charts.push(cv.section(Section::Validation));
     out.charts.push(
-        Chart::new("observed_fitted", "Observado frente a ajustado", scatter(vec![PointSet::new("Observaciones", &fitted, &d.y)], vec![], vec![], vec![])).labels("Ajustado", &d.response),
+        Chart::new("observed_fitted", t!("Observado frente a ajustado"), scatter(vec![PointSet::new(t!("Observaciones"), &fitted, &d.y)], vec![], vec![], vec![])).labels(t!("Ajustado"), &d.response),
     );
     let ratio = d.n() as f64 / names.len() as f64;
     out.assumptions.push(check(
         "sample_size",
-        "Filas por término",
+        t!("Filas por término"),
         if ratio >= 10.0 { Status::Ok } else { Status::Warn },
-        format!("Hay {} filas por término candidato.", num(ratio, 1)),
+        tf!("Hay {} filas por término candidato.", num(ratio, 1)),
     ));
     let edge = fit.best == fit.path.len() - 1 && r2 > 0.0;
     out.assumptions.push(check(
         "lambda_edge",
-        "Rango de penalización",
+        t!("Rango de penalización"),
         Status::Ok,
         if edge {
-            "El óptimo está en la menor penalización explorada: la regularización apenas aporta y OLS daría un ajuste equivalente."
+            t!("El óptimo está en la menor penalización explorada: la regularización apenas aporta y OLS daría un ajuste equivalente.")
         } else {
-            "El error de validación alcanza su mínimo dentro del rango explorado."
+            t!("El error de validación alcanza su mínimo dentro del rango explorado.")
         },
     ));
-    out.interpretation.push(format!(
-        "{label} con λ = {} explica el {} de la variabilidad fuera de muestra ({} en el ajuste).",
-        auto(best.lambda),
-        pct(r2_cv, 1),
-        pct(r2, 1)
-    ));
+    out.interpretation.push(tf!("{} con λ = {} explica el {} de la variabilidad fuera de muestra ({} en el ajuste).", label, auto(best.lambda), pct(r2_cv, 1), pct(r2, 1)));
     let dropped: Vec<&str> = names.iter().zip(&best.coefficients).filter(|(_, b)| **b == 0.0).map(|(n, _)| n.as_str()).take(12).collect();
     if l1 > 0.0 {
         out.interpretation.push(if dropped.is_empty() {
-            "Ningún término queda fuera del modelo.".into()
+            t!("Ningún término queda fuera del modelo.").into()
         } else {
-            format!("Términos descartados por la penalización: {}.", dropped.join(", "))
+            tf!("Términos descartados por la penalización: {}.", dropped.join(", "))
         });
     }
     if let Some(i) = order.first() {
-        out.interpretation.push(format!("El término con más peso es {} ({} por desviación típica).", names[*i], auto(weight[*i])));
+        out.interpretation.push(tf!("El término con más peso es {} ({} por desviación típica).", names[*i], auto(weight[*i])));
     }
-    out.interpretation.push("Los coeficientes penalizados están sesgados hacia cero: sirven para predecir y seleccionar, no para contrastar hipótesis.".into());
+    out.interpretation.push(t!("Los coeficientes penalizados están sesgados hacia cero: sirven para predecir y seleccionar, no para contrastar hipótesis.").into());
     Ok(out)
 }
 
@@ -691,7 +683,7 @@ fn binary_response(t: &Table, name: &str) -> Result<Option<(Table, String)>> {
     }
     let f = t.factor(name)?;
     if f.levels.len() != 2 {
-        return Err(StatError::invalid(format!("La respuesta «{name}» tiene {} categorías; la regresión logística necesita exactamente dos.", f.levels.len())));
+        return Err(StatError::invalid(tf!("La respuesta «{}» tiene {} categorías; la regresión logística necesita exactamente dos.", name, f.levels.len())));
     }
     let v: Vec<f64> = f.codes.iter().map(|c| c.map_or(f64::NAN, |c| c as f64)).collect();
     let mut out = t.clone();
@@ -701,43 +693,52 @@ fn binary_response(t: &Table, name: &str) -> Result<Option<(Table, String)>> {
     Ok(Some((out, f.levels[1].clone())))
 }
 
+/// Rows used by the model with their estimated probability.
+pub fn logistic_probabilities(t: &Table, p: &LogisticParams) -> Result<(Vec<usize>, Vec<f64>)> {
+    let f = Formula::parse(&p.formula)?;
+    let recoded = binary_response(t, &f.response_name())?;
+    let d = f.design(recoded.as_ref().map_or(t, |r| &r.0))?;
+    let fit = logistic::fit(&d, p.l2, p.alpha)?;
+    Ok((d.rows, fit.probabilities))
+}
+
 pub fn logistic(t: &Table, p: &LogisticParams, _ctx: &RunContext) -> Result<AnalysisResult> {
     check_alpha(p.alpha)?;
     if !(p.threshold > 0.0 && p.threshold < 1.0) {
-        return Err(StatError::invalid("El umbral debe estar entre 0 y 1."));
+        return Err(StatError::invalid(t!("El umbral debe estar entre 0 y 1.")));
     }
     let f = Formula::parse(&p.formula)?;
     let recoded = binary_response(t, &f.response_name())?;
     let d = f.design(recoded.as_ref().map_or(t, |r| &r.0))?;
     let positive = recoded.map_or_else(|| "1".to_string(), |r| r.1);
     let fit = logistic::fit(&d, p.l2, p.alpha)?;
-    let mut out = AnalysisResult::new(Module::Models, format!("Regresión logística · {}", d.response));
+    let mut out = AnalysisResult::new(Module::Models, tf!("Regresión logística · {}", d.response));
     out.subtitle = p.formula.trim().to_string();
     let c = fit.thresholds[((p.threshold * 100.0).round() as usize).min(100)];
     let accuracy = (c.tp + c.tn) / fit.n as f64;
     out.metrics = vec![
         Metric::new("auc", "AUC", fit.auc),
-        Metric::new("mcfadden", "R² de McFadden", fit.mcfadden),
-        Metric::new("lr", "Razón de verosimilitud", fit.lr_statistic),
+        Metric::new("mcfadden", t!("R² de McFadden"), fit.mcfadden),
+        Metric::new("lr", t!("Razón de verosimilitud"), fit.lr_statistic),
         Metric::new("lr_p", "p (modelo)", fit.lr_p_value).format(Nf::PValue),
-        Metric::new("accuracy", "Exactitud", accuracy).format(Nf::Percent),
+        Metric::new("accuracy", t!("Exactitud"), accuracy).format(Nf::Percent),
         Metric::new("aic", "AIC", fit.aic),
         Metric::new("bic", "BIC", fit.bic),
-        Metric::new("n", "Observaciones", fit.n).format(Nf::Integer),
+        Metric::new("n", t!("Observaciones"), fit.n).format(Nf::Integer),
     ];
     let level = pct(1.0 - p.alpha, 0);
     let mut coef = ResultTable::new(
         "coefficients",
-        "Coeficientes y razones de ventajas",
+        t!("Coeficientes y razones de ventajas"),
         &[
-            ("Término", Nf::Auto),
-            ("Coeficiente", Nf::Auto),
-            ("Error est.", Nf::Auto),
+            (t!("Término"), Nf::Auto),
+            (t!("Coeficiente"), Nf::Auto),
+            (t!("Error est."), Nf::Auto),
             ("z", Nf::Auto),
-            ("Valor p", Nf::PValue),
+            (t!("Valor p"), Nf::PValue),
             ("OR", Nf::Auto),
-            (&format!("OR {level} inf."), Nf::Auto),
-            (&format!("OR {level} sup."), Nf::Auto),
+            (&tf!("OR {} inf.", level), Nf::Auto),
+            (&tf!("OR {} sup.", level), Nf::Auto),
         ],
     );
     for c in &fit.coefficients {
@@ -753,7 +754,7 @@ pub fn logistic(t: &Table, p: &LogisticParams, _ctx: &RunContext) -> Result<Anal
         ]);
     }
     out.tables.push(coef);
-    let mut conf = ResultTable::new("confusion", &format!("Matriz de confusión con umbral {}", num(p.threshold, 2)), &[("Observado", Nf::Auto), ("Predicho 0", Nf::Integer), ("Predicho 1", Nf::Integer)])
+    let mut conf = ResultTable::new("confusion", &tf!("Matriz de confusión con umbral {}", num(p.threshold, 2)), &[(t!("Observado"), Nf::Auto), (t!("Predicho 0"), Nf::Integer), (t!("Predicho 1"), Nf::Integer)])
         .section(Section::Validation);
     conf.push(vec!["0".into(), c.tn.into(), c.fp.into()]);
     conf.push(vec!["1".into(), c.fn_.into(), c.tp.into()]);
@@ -762,27 +763,27 @@ pub fn logistic(t: &Table, p: &LogisticParams, _ctx: &RunContext) -> Result<Anal
     out.charts.push(
         Chart::new(
             "roc",
-            format!("Curva ROC (AUC = {})", num(fit.auc, 3)),
+            tf!("Curva ROC (AUC = {})", num(fit.auc, 3)),
             ChartData::Line {
-                series: vec![LineSeries::new("Modelo", &fit.roc.0, &fit.roc.1), LineSeries::new("Azar", &[0.0, 1.0], &[0.0, 1.0]).dashed()],
+                series: vec![LineSeries::new(t!("Modelo"), &fit.roc.0, &fit.roc.1), LineSeries::new(t!("Azar"), &[0.0, 1.0], &[0.0, 1.0]).dashed()],
                 bands: vec![],
                 points: vec![],
                 markers: vec![],
                 x_axis: Default::default(),
             },
         )
-        .labels("Tasa de falsos positivos", "Sensibilidad"),
+        .labels(t!("Tasa de falsos positivos"), t!("Sensibilidad")),
     );
     let class = |k: f64| fit.probabilities.iter().zip(&d.y).filter(|(_, y)| **y == k).map(|(p, _)| *p).collect::<Vec<_>>();
     out.charts.push(
-        Chart::new("classes", "Probabilidad estimada por clase observada", ChartData::Box { groups: vec![box_group("0", &class(0.0)), box_group("1", &class(1.0))] })
-            .labels("Clase observada", "Probabilidad"),
+        Chart::new("classes", t!("Probabilidad estimada por clase observada"), ChartData::Box { groups: vec![box_group("0", &class(0.0)), box_group("1", &class(1.0))] })
+            .labels(t!("Clase observada"), t!("Probabilidad")),
     );
     // Hosmer-Lemeshow groups double as the calibration curve.
     let mut order: Vec<usize> = (0..fit.n).collect();
     order.sort_by(|a, b| fit.probabilities[*a].total_cmp(&fit.probabilities[*b]));
     let groups = 10.min(fit.n / 5).max(2);
-    let mut cal = ResultTable::new("calibration", "Calibración por grupos de riesgo", &[("Grupo", Nf::Integer), ("n", Nf::Integer), ("Probabilidad media", Nf::Auto), ("Frecuencia observada", Nf::Auto)])
+    let mut cal = ResultTable::new("calibration", t!("Calibración por grupos de riesgo"), &[(t!("Grupo"), Nf::Integer), ("n", Nf::Integer), (t!("Probabilidad media"), Nf::Auto), (t!("Frecuencia observada"), Nf::Auto)])
         .section(Section::Diagnostics);
     let (mut hl, mut cx, mut cy) = (0.0, vec![], vec![]);
     for g in 0..groups {
@@ -797,8 +798,8 @@ pub fn logistic(t: &Table, p: &LogisticParams, _ctx: &RunContext) -> Result<Anal
     }
     out.tables.push(cal);
     out.charts.push(
-        Chart::new("calibration", "Curva de calibración", scatter(vec![PointSet::new("Grupos de riesgo", &cx, &cy)], vec![LineSeries::new("Calibración perfecta", &[0.0, 1.0], &[0.0, 1.0]).dashed(), LineSeries::new("Observado", &cx, &cy)], vec![], vec![]))
-            .labels("Probabilidad estimada", "Frecuencia observada")
+        Chart::new("calibration", t!("Curva de calibración"), scatter(vec![PointSet::new(t!("Grupos de riesgo"), &cx, &cy)], vec![LineSeries::new(t!("Calibración perfecta"), &[0.0, 1.0], &[0.0, 1.0]).dashed(), LineSeries::new(t!("Observado"), &cx, &cy)], vec![], vec![]))
+            .labels(t!("Probabilidad estimada"), t!("Frecuencia observada"))
             .section(Section::Diagnostics),
     );
     let rates = |f: &dyn Fn(&logistic::Threshold) -> f64| fit.thresholds.iter().map(f).collect::<Vec<_>>();
@@ -807,20 +808,20 @@ pub fn logistic(t: &Table, p: &LogisticParams, _ctx: &RunContext) -> Result<Anal
     out.charts.push(
         Chart::new(
             "threshold",
-            "Precisión, sensibilidad y F1 según el umbral",
+            t!("Precisión, sensibilidad y F1 según el umbral"),
             ChartData::Line {
                 series: vec![
-                    LineSeries::new("Precisión", &tx, &rates(&|t| safe(t.tp, t.tp + t.fp))),
-                    LineSeries::new("Sensibilidad", &tx, &rates(&|t| safe(t.tp, t.tp + t.fn_))),
+                    LineSeries::new(t!("Precisión"), &tx, &rates(&|t| safe(t.tp, t.tp + t.fp))),
+                    LineSeries::new(t!("Sensibilidad"), &tx, &rates(&|t| safe(t.tp, t.tp + t.fn_))),
                     LineSeries::new("F1", &tx, &rates(&|t| safe(2.0 * t.tp, 2.0 * t.tp + t.fp + t.fn_))),
                 ],
                 bands: vec![],
                 points: vec![],
-                markers: vec![Marker::x(p.threshold, "Umbral")],
+                markers: vec![Marker::x(p.threshold, t!("Umbral"))],
                 x_axis: Default::default(),
             },
         )
-        .labels("Umbral", "")
+        .labels(t!("Umbral"), "")
         .section(Section::Validation),
     );
 
@@ -828,34 +829,34 @@ pub fn logistic(t: &Table, p: &LogisticParams, _ctx: &RunContext) -> Result<Anal
     let epv = fit.positives.min(fit.n - fit.positives) as f64 / k;
     let mut a = check(
         "events",
-        "Casos por predictor",
+        t!("Casos por predictor"),
         if epv >= 10.0 { Status::Ok } else if epv >= 5.0 { Status::Warn } else { Status::Violated },
-        format!("{} casos de la clase menos frecuente por predictor{}.", num(epv, 1), if epv >= 10.0 { "" } else { "; por debajo de 10 las estimaciones son inestables" }),
+        tf!("{} casos de la clase menos frecuente por predictor{}.", num(epv, 1), if epv >= 10.0 { "" } else { t!("; por debajo de 10 las estimaciones son inestables") }),
     );
     a.statistic = Some(epv);
     if epv < 10.0 && p.l2 == 0.0 {
-        a.action = action("Añadir penalización L2", "models.logistic", json!({ "l2": 1.0 }));
+        a.action = action(t!("Añadir penalización L2"), "models.logistic", json!({ "l2": 1.0 }));
     }
     out.assumptions.push(a);
     let mut a = if fit.separation {
-        check("separation", "Separación completa", Status::Violated, "Algún predictor separa casi por completo las clases: los coeficientes tienden a infinito y sus errores no son válidos.")
+        check("separation", t!("Separación completa"), Status::Violated, t!("Algún predictor separa casi por completo las clases: los coeficientes tienden a infinito y sus errores no son válidos."))
     } else {
-        check("separation", "Separación completa", Status::Ok, "No hay separación completa entre clases.")
+        check("separation", t!("Separación completa"), Status::Ok, t!("No hay separación completa entre clases."))
     };
     if fit.separation && p.l2 == 0.0 {
-        a.action = action("Añadir penalización L2", "models.logistic", json!({ "l2": 1.0 }));
+        a.action = action(t!("Añadir penalización L2"), "models.logistic", json!({ "l2": 1.0 }));
     }
     out.assumptions.push(a);
     if groups > 2 {
         let pv = chi2_sf(hl, (groups - 2) as f64);
         let mut a = check(
             "calibration",
-            "Calibración (Hosmer-Lemeshow)",
+            t!("Calibración (Hosmer-Lemeshow)"),
             if pv >= p.alpha { Status::Ok } else { Status::Warn },
             if pv >= p.alpha {
-                format!("Las probabilidades estimadas concuerdan con las frecuencias observadas ({}).", p_value(pv))
+                tf!("Las probabilidades estimadas concuerdan con las frecuencias observadas ({}).", p_value(pv))
             } else {
-                format!("Las probabilidades se desvían de las frecuencias observadas ({}). Prueba términos no lineales o interacciones.", p_value(pv))
+                tf!("Las probabilidades se desvían de las frecuencias observadas ({}). Prueba términos no lineales o interacciones.", p_value(pv))
             },
         );
         (a.statistic, a.p_value) = (Some(hl), Some(pv));
@@ -863,32 +864,20 @@ pub fn logistic(t: &Table, p: &LogisticParams, _ctx: &RunContext) -> Result<Anal
     }
 
     let quality = match fit.auc {
-        a if a >= 0.9 => "excelente",
-        a if a >= 0.8 => "buena",
-        a if a >= 0.7 => "aceptable",
-        a if a >= 0.6 => "débil",
-        _ => "muy pobre",
+        a if a >= 0.9 => t!("excelente"),
+        a if a >= 0.8 => t!("buena"),
+        a if a >= 0.7 => t!("aceptable"),
+        a if a >= 0.6 => t!("débil"),
+        _ => t!("muy pobre"),
     };
-    out.interpretation.push(format!(
-        "El modelo estima la probabilidad de {} = {positive}. Su capacidad para ordenar los casos es {quality} (AUC = {}), medida sobre los mismos datos del ajuste.",
-        d.response,
-        num(fit.auc, 3)
-    ));
+    out.interpretation.push(tf!("El modelo estima la probabilidad de {} = {}. Su capacidad para ordenar los casos es {} (AUC = {}), medida sobre los mismos datos del ajuste.", d.response, positive, quality, num(fit.auc, 3)));
     let mut terms: Vec<_> = fit.coefficients.iter().skip(usize::from(d.intercept)).filter(|c| c.p_value < p.alpha).collect();
     terms.sort_by(|a, b| b.z.abs().total_cmp(&a.z.abs()));
     for c in terms.iter().take(4) {
-        out.interpretation.push(format!(
-            "{}: {} las ventajas por {} (IC de {} a {}, {}).",
-            c.name,
-            if c.odds_ratio > 1.0 { "multiplica" } else { "reduce" },
-            num(c.odds_ratio, 3),
-            num(c.or_low, 3),
-            num(c.or_high, 3),
-            p_value(c.p_value)
-        ));
+        out.interpretation.push(tf!("{}: {} las ventajas por {} (IC de {} a {}, {}).", c.name, if c.odds_ratio > 1.0 { t!("multiplica") } else { t!("reduce") }, num(c.odds_ratio, 3), num(c.or_low, 3), num(c.or_high, 3), p_value(c.p_value)));
     }
     if terms.is_empty() {
-        out.interpretation.push("Ningún predictor alcanza el nivel de significación elegido.".into());
+        out.interpretation.push(t!("Ningún predictor alcanza el nivel de significación elegido.").into());
     }
     out.payload = json!({
         "thresholds": fit.thresholds,
@@ -940,25 +929,25 @@ pub fn principal_components(t: &Table, p: &PcaParams, _ctx: &RunContext) -> Resu
     let k = r.ratio.len();
     let cumulative: Vec<f64> = r.ratio.iter().scan(0.0, |a, v| { *a += v; Some(*a) }).collect();
     let needed = cumulative.iter().position(|c| *c >= 0.8).map_or(k, |i| i + 1);
-    let mut out = AnalysisResult::new(Module::Models, "Componentes principales");
+    let mut out = AnalysisResult::new(Module::Models, t!("Componentes principales"));
     out.subtitle = p.columns.join(", ");
     out.metrics = vec![
-        Metric::new("pc1", "Varianza CP1", r.ratio[0]).format(Nf::Percent),
-        Metric::new("pc12", "Varianza CP1 + CP2", cumulative[1.min(k - 1)]).format(Nf::Percent),
-        Metric::new("needed", "Componentes para el 80 %", needed).format(Nf::Integer),
-        Metric::new("variables", "Variables", p.columns.len()).format(Nf::Integer),
-        Metric::new("n", "Observaciones", n).format(Nf::Integer),
+        Metric::new("pc1", t!("Varianza CP1"), r.ratio[0]).format(Nf::Percent),
+        Metric::new("pc12", t!("Varianza CP1 + CP2"), cumulative[1.min(k - 1)]).format(Nf::Percent),
+        Metric::new("needed", t!("Componentes para el 80 %"), needed).format(Nf::Integer),
+        Metric::new("variables", t!("Variables"), p.columns.len()).format(Nf::Integer),
+        Metric::new("n", t!("Observaciones"), n).format(Nf::Integer),
     ];
-    let mut var = ResultTable::new("variance", "Varianza explicada", &[("Componente", Nf::Auto), ("Autovalor", Nf::Auto), ("Proporción", Nf::Percent), ("Acumulada", Nf::Percent)]);
+    let mut var = ResultTable::new("variance", t!("Varianza explicada"), &[(t!("Componente"), Nf::Auto), (t!("Autovalor"), Nf::Auto), (t!("Proporción"), Nf::Percent), (t!("Acumulada"), Nf::Percent)]);
     for i in 0..k {
-        var.push(vec![format!("CP{}", i + 1).into(), r.explained[i].into(), r.ratio[i].into(), cumulative[i].into()]);
+        var.push(vec![tf!("CP{}", i + 1).into(), r.explained[i].into(), r.ratio[i].into(), cumulative[i].into()]);
     }
     out.tables.push(var);
     let shown = k.min(8);
-    let labels: Vec<String> = (1..=shown).map(|i| format!("CP{i}")).collect();
-    let mut heads = vec![("Variable", Nf::Auto)];
+    let labels: Vec<String> = (1..=shown).map(|i| tf!("CP{}", i)).collect();
+    let mut heads = vec![(t!("Variable"), Nf::Auto)];
     heads.extend(labels.iter().map(|l| (l.as_str(), Nf::Auto)));
-    let mut load = ResultTable::new("loadings", "Cargas", &heads);
+    let mut load = ResultTable::new("loadings", t!("Cargas"), &heads);
     for (j, name) in p.columns.iter().enumerate() {
         let mut row: Vec<Cell> = vec![name.as_str().into()];
         row.extend((0..shown).map(|c| Cell::from(r.loadings[c][j])));
@@ -970,7 +959,7 @@ pub fn principal_components(t: &Table, p: &PcaParams, _ctx: &RunContext) -> Resu
         Some(g) => {
             let f = t.factor(g)?;
             if f.levels.len() > 12 {
-                return Err(StatError::invalid(format!("«{g}» tiene {} categorías; para colorear el biplot el máximo es 12.", f.levels.len())));
+                return Err(StatError::invalid(tf!("«{}» tiene {} categorías; para colorear el biplot el máximo es 12.", g, f.levels.len())));
             }
             Some((rows.iter().map(|r| f.codes[*r]).collect::<Vec<_>>(), f.levels))
         }
@@ -979,39 +968,39 @@ pub fn principal_components(t: &Table, p: &PcaParams, _ctx: &RunContext) -> Resu
     if k >= 2 {
         let (a, b) = (&r.scores[0], &r.scores[1]);
         let points = match &codes {
-            Some((c, l)) => split_points(a, b, c, l, "Sin dato"),
-            None => vec![PointSet::new("Observaciones", a, b)],
+            Some((c, l)) => split_points(a, b, c, l, t!("Sin dato")),
+            None => vec![PointSet::new(t!("Observaciones"), a, b)],
         };
         let reach = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
         let scale = 0.8 * reach(a).min(reach(b)) / reach(&r.loadings[0]).max(reach(&r.loadings[1])).max(1e-12);
         let vectors = p.columns.iter().enumerate().map(|(j, c)| PointSet::new(c, &[r.loadings[0][j] * scale], &[r.loadings[1][j] * scale])).collect();
         out.charts.push(
-            Chart::new("biplot", "Biplot", ChartData::Scatter { points, lines: vec![], bands: vec![], markers: vec![], vectors })
-                .labels(&format!("CP1 ({})", pct(r.ratio[0], 1)), &format!("CP2 ({})", pct(r.ratio[1], 1))),
+            Chart::new("biplot", t!("Biplot"), ChartData::Scatter { points, lines: vec![], bands: vec![], markers: vec![], vectors })
+                .labels(&tf!("CP1 ({})", pct(r.ratio[0], 1)), &tf!("CP2 ({})", pct(r.ratio[1], 1))),
         );
     }
     out.charts.push(
         Chart::new(
             "scree",
-            "Gráfico de sedimentación",
+            t!("Gráfico de sedimentación"),
             ChartData::Bar {
-                categories: (1..=k).map(|i| format!("CP{i}")).collect(),
-                series: vec![BarSeries { name: "Proporción".into(), values: r.ratio.clone() }],
+                categories: (1..=k).map(|i| tf!("CP{}", i)).collect(),
+                series: vec![BarSeries { name: t!("Proporción").into(), values: r.ratio.clone() }],
                 horizontal: false,
                 stacked: false,
                 markers: vec![],
-                lines: vec![BarSeries { name: "Acumulada".into(), values: cumulative.clone() }],
+                lines: vec![BarSeries { name: t!("Acumulada").into(), values: cumulative.clone() }],
             },
         )
-        .labels("Componente", "Varianza explicada"),
+        .labels(t!("Componente"), t!("Varianza explicada")),
     );
     out.charts.push(
         Chart::new(
             "loadings",
-            "Mapa de cargas",
+            t!("Mapa de cargas"),
             ChartData::Heatmap { x: labels, y: p.columns.clone(), values: (0..p.columns.len()).map(|j| (0..shown).map(|c| r.loadings[c][j]).collect()).collect(), min: -1.0, max: 1.0 },
         )
-        .labels("Componente", "Variable")
+        .labels(t!("Componente"), t!("Variable"))
         .section(Section::Diagnostics),
     );
     out.assumptions = pca_assumptions(p, &x);
@@ -1020,9 +1009,9 @@ pub fn principal_components(t: &Table, p: &PcaParams, _ctx: &RunContext) -> Resu
         o.sort_by(|a, b| r.loadings[c][*b].abs().total_cmp(&r.loadings[c][*a].abs()));
         o.iter().take(3).map(|j| format!("{} ({})", p.columns[*j], num(r.loadings[c][*j], 2))).collect::<Vec<_>>().join(", ")
     };
-    out.interpretation.push(format!("Con {needed} de {k} componentes se conserva al menos el 80 % de la variabilidad."));
+    out.interpretation.push(tf!("Con {} de {} componentes se conserva al menos el 80 % de la variabilidad.", needed, k));
     for c in 0..2.min(k) {
-        out.interpretation.push(format!("CP{} recoge el {} de la varianza; pesan sobre todo {}.", c + 1, pct(r.ratio[c], 1), top(c)));
+        out.interpretation.push(tf!("CP{} recoge el {} de la varianza; pesan sobre todo {}.", c + 1, pct(r.ratio[c], 1), top(c)));
     }
     Ok(out)
 }
@@ -1035,26 +1024,26 @@ fn pca_assumptions(p: &PcaParams, x: &[Vec<f64>]) -> Vec<AssumptionCheck> {
         let ratio = s.iter().copied().fold(0.0, f64::max) / s.iter().copied().fold(f64::INFINITY, f64::min);
         let mut c = check(
             "scale",
-            "Escalas comparables",
+            t!("Escalas comparables"),
             if ratio > 5.0 { Status::Violated } else { Status::Ok },
-            format!("La mayor desviación típica es {} veces la menor{}.", num(ratio, 1), if ratio > 5.0 { ": las variables de mayor escala dominan los componentes" } else { "" }),
+            tf!("La mayor desviación típica es {} veces la menor{}.", num(ratio, 1), if ratio > 5.0 { t!(": las variables de mayor escala dominan los componentes") } else { "" }),
         );
         if ratio > 5.0 {
-            c.action = action("Estandarizar variables", "models.pca", json!({ "standardize": true }));
+            c.action = action(t!("Estandarizar variables"), "models.pca", json!({ "standardize": true }));
         }
         out.push(c);
     }
     let ratio = n as f64 / k as f64;
     out.push(check(
         "sample_size",
-        "Tamaño muestral",
+        t!("Tamaño muestral"),
         if ratio >= 5.0 { Status::Ok } else { Status::Warn },
-        format!("{} observaciones por variable.", num(ratio, 1)),
+        tf!("{} observaciones por variable.", num(ratio, 1)),
     ));
     let corr = faer::Mat::from_fn(k, k, |i, j| if i == j { 1.0 } else { stataxis_stats::correlation::pearson(&x[i], &x[j]) });
     if let (Ok(inv), Ok(l)) = (
-        stataxis_stats::linalg::inverse_spd(corr.as_ref(), "la matriz de correlaciones"),
-        stataxis_stats::linalg::cholesky(corr.as_ref(), "la matriz de correlaciones"),
+        stataxis_stats::linalg::inverse_spd(corr.as_ref(), t!("la matriz de correlaciones")),
+        stataxis_stats::linalg::cholesky(corr.as_ref(), t!("la matriz de correlaciones")),
     ) {
         let (mut r2, mut a2) = (0.0, 0.0);
         for i in 0..k {
@@ -1069,14 +1058,14 @@ fn pca_assumptions(p: &PcaParams, x: &[Vec<f64>]) -> Vec<AssumptionCheck> {
         let pv = chi2_sf(stat, (k * (k - 1)) as f64 / 2.0);
         let mut c = check(
             "correlation",
-            "Correlación entre variables",
+            t!("Correlación entre variables"),
             if pv >= 0.05 { Status::Violated } else if kmo < 0.5 { Status::Warn } else { Status::Ok },
-            format!("Bartlett: {}; índice KMO = {}. {}", p_value(pv), num(kmo, 2), if pv >= 0.05 { "Las variables apenas se correlacionan: el PCA no resume información." } else if kmo < 0.5 { "La estructura común es débil." } else { "Hay estructura común que resumir." }),
+            tf!("Bartlett: {}; índice KMO = {}. {}", p_value(pv), num(kmo, 2), if pv >= 0.05 { t!("Las variables apenas se correlacionan: el PCA no resume información.") } else if kmo < 0.5 { t!("La estructura común es débil.") } else { t!("Hay estructura común que resumir.") }),
         );
         (c.statistic, c.p_value) = (Some(stat), Some(pv));
         out.push(c);
     } else {
-        out.push(check("correlation", "Correlación entre variables", Status::Warn, "Hay variables que son combinación lineal exacta de otras; aparecerán componentes con varianza nula."));
+        out.push(check("correlation", t!("Correlación entre variables"), Status::Warn, t!("Hay variables que son combinación lineal exacta de otras; aparecerán componentes con varianza nula.")));
     }
     out
 }
@@ -1128,12 +1117,12 @@ fn knee(y: &[f64]) -> usize {
 
 pub fn clustering(t: &Table, p: &ClusterParams, ctx: &RunContext) -> Result<AnalysisResult> {
     if p.columns.is_empty() {
-        return Err(StatError::invalid("Selecciona al menos una columna numérica."));
+        return Err(StatError::invalid(t!("Selecciona al menos una columna numérica.")));
     }
     let (_, cols) = complete(t, &p.columns)?;
     let n = cols[0].len();
     if n < 3 {
-        return Err(StatError::insufficient("el clustering", 3, n));
+        return Err(StatError::insufficient(t!("el clustering"), 3, n));
     }
     let scaled: Vec<Vec<f64>> = cols
         .iter()
@@ -1149,7 +1138,7 @@ pub fn clustering(t: &Table, p: &ClusterParams, ctx: &RunContext) -> Result<Anal
             let max_k = 10.min(n - 1).max(p.k);
             let (mut ks, mut inertia, mut sil) = (vec![], vec![], vec![]);
             for k in 1..=max_k.min(12) {
-                ctx.progress(k as f64 / max_k as f64, "Comparando números de grupos");
+                ctx.progress(k as f64 / max_k as f64, t!("Comparando números de grupos"));
                 let r = cluster::kmeans(&x, k, 4, ctx)?;
                 let l: Vec<Option<usize>> = r.labels.iter().map(|l| Some(*l)).collect();
                 ks.push(k as f64);
@@ -1160,17 +1149,17 @@ pub fn clustering(t: &Table, p: &ClusterParams, ctx: &RunContext) -> Result<Anal
                 Chart::new(
                     id,
                     title,
-                    ChartData::Line { series: vec![LineSeries::new(label, &ks, y)], bands: vec![], points: vec![PointSet::new(label, &ks, y)], markers: vec![Marker::x(p.k as f64, "k elegido")], x_axis: Default::default() },
+                    ChartData::Line { series: vec![LineSeries::new(label, &ks, y)], bands: vec![], points: vec![PointSet::new(label, &ks, y)], markers: vec![Marker::x(p.k as f64, t!("k elegido"))], x_axis: Default::default() },
                 )
-                .labels("Número de grupos", label)
+                .labels(t!("Número de grupos"), label)
                 .section(Section::Validation)
             };
-            let charts = vec![line("elbow", "Método del codo", &inertia, "Inercia"), line("silhouette_k", "Silueta media según k", &sil, "Silueta media")];
-            ("K-Means", charts, vec![Metric::new("inertia", "Inercia", km.inertia)], km.labels.into_iter().map(Some).collect())
+            let charts = vec![line("elbow", t!("Método del codo"), &inertia, t!("Inercia")), line("silhouette_k", t!("Silueta media según k"), &sil, t!("Silueta media"))];
+            ("K-Means", charts, vec![Metric::new("inertia", t!("Inercia"), km.inertia)], km.labels.into_iter().map(Some).collect())
         }
         ClusterMethod::Hierarchical => {
             if p.k < 1 || p.k > n {
-                return Err(StatError::invalid("El número de grupos debe estar entre 1 y el número de filas."));
+                return Err(StatError::invalid(t!("El número de grupos debe estar entre 1 y el número de filas.")));
             }
             let merges = cluster::hierarchical(&x, p.linkage, ctx)?;
             let labels = cluster::cut_tree(&merges, n, p.k);
@@ -1180,8 +1169,8 @@ pub fn clustering(t: &Table, p: &ClusterParams, ctx: &RunContext) -> Result<Anal
             } else {
                 merges[n - 2].height * 1.05
             };
-            (match p.linkage { Linkage::Ward => "Clustering jerárquico (Ward)", Linkage::Complete => "Clustering jerárquico (completo)", Linkage::Average => "Clustering jerárquico (promedio)" },
-                vec![dendrogram(&merges, n, cut)], vec![Metric::new("cut", "Altura de corte", cut)], labels.into_iter().map(Some).collect())
+            (match p.linkage { Linkage::Ward => t!("Clustering jerárquico (Ward)"), Linkage::Complete => t!("Clustering jerárquico (completo)"), Linkage::Average => t!("Clustering jerárquico (promedio)") },
+                vec![dendrogram(&merges, n, cut)], vec![Metric::new("cut", t!("Altura de corte"), cut)], labels.into_iter().map(Some).collect())
         }
         ClusterMethod::Dbscan => {
             let kd = cluster::k_distances(&x, p.min_points);
@@ -1191,40 +1180,40 @@ pub fn clustering(t: &Table, p: &ClusterParams, ctx: &RunContext) -> Result<Anal
             let noise = labels.iter().filter(|l| l.is_none()).count();
             let chart = Chart::new(
                 "k_distance",
-                format!("Distancia al vecino {}", p.min_points),
-                ChartData::Line { series: vec![LineSeries::new("Distancia", &pos, &kd)], bands: vec![], points: vec![], markers: vec![Marker::y(eps, "ε")], x_axis: Default::default() },
+                tf!("Distancia al vecino {}", p.min_points),
+                ChartData::Line { series: vec![LineSeries::new(t!("Distancia"), &pos, &kd)], bands: vec![], points: vec![], markers: vec![Marker::y(eps, "ε")], x_axis: Default::default() },
             )
-            .labels("Observaciones ordenadas", "Distancia")
+            .labels(t!("Observaciones ordenadas"), t!("Distancia"))
             .section(Section::Validation);
-            ("DBSCAN", vec![chart], vec![Metric::new("eps", "ε", eps), Metric::new("noise", "Ruido", noise as f64 / n as f64).format(Nf::Percent)], labels)
+            ("DBSCAN", vec![chart], vec![Metric::new("eps", "ε", eps), Metric::new("noise", t!("Ruido"), noise as f64 / n as f64).format(Nf::Percent)], labels)
         }
     };
     ctx.check()?;
     let k = labels.iter().flatten().max().map_or(0, |m| m + 1);
-    let names: Vec<String> = (1..=k).map(|i| format!("Grupo {i}")).collect();
+    let names: Vec<String> = (1..=k).map(|i| tf!("Grupo {}", i)).collect();
     let sil = cluster::silhouette(&x, &labels).map(|s| s.0);
     let mut out = AnalysisResult::new(Module::Models, title);
     out.subtitle = p.columns.join(", ");
-    out.metrics = vec![Metric::new("clusters", "Grupos", k).format(Nf::Integer), Metric::new("silhouette", "Silueta media", sil)];
+    out.metrics = vec![Metric::new("clusters", t!("Grupos"), k).format(Nf::Integer), Metric::new("silhouette", t!("Silueta media"), sil)];
     out.metrics.extend(extra);
-    out.metrics.push(Metric::new("n", "Observaciones", n).format(Nf::Integer));
+    out.metrics.push(Metric::new("n", t!("Observaciones"), n).format(Nf::Integer));
 
     let (px, py, lx, ly) = if cols.len() == 2 {
         (cols[0].clone(), cols[1].clone(), p.columns[0].clone(), p.columns[1].clone())
     } else if cols.len() == 1 {
-        (cols[0].clone(), labels.iter().map(|l| l.map_or(0.0, |l| l as f64 + 1.0)).collect(), p.columns[0].clone(), "Grupo".to_string())
+        (cols[0].clone(), labels.iter().map(|l| l.map_or(0.0, |l| l as f64 + 1.0)).collect(), p.columns[0].clone(), t!("Grupo").to_string())
     } else {
         let r = pca::pca(&scaled, false)?;
-        (r.scores[0].clone(), r.scores[1].clone(), format!("CP1 ({})", pct(r.ratio[0], 1)), format!("CP2 ({})", pct(r.ratio[1], 1)))
+        (r.scores[0].clone(), r.scores[1].clone(), tf!("CP1 ({})", pct(r.ratio[0], 1)), tf!("CP2 ({})", pct(r.ratio[1], 1)))
     };
-    let map = Chart::new("map", "Mapa de grupos", scatter(split_points(&px, &py, &labels, &names, "Ruido"), vec![], vec![], vec![])).labels(&lx, &ly);
-    let mut heads = vec![("Grupo", Nf::Auto), ("n", Nf::Integer), ("Porcentaje", Nf::Percent)];
+    let map = Chart::new("map", t!("Mapa de grupos"), scatter(split_points(&px, &py, &labels, &names, t!("Ruido")), vec![], vec![], vec![])).labels(&lx, &ly);
+    let mut heads = vec![(t!("Grupo"), Nf::Auto), ("n", Nf::Integer), (t!("Porcentaje"), Nf::Percent)];
     heads.extend(p.columns.iter().map(|c| (c.as_str(), Nf::Auto)));
-    let mut centers = ResultTable::new("centers", "Medias por grupo", &heads);
+    let mut centers = ResultTable::new("centers", t!("Medias por grupo"), &heads);
     let mut profile = vec![vec![0.0; p.columns.len()]; k];
     let global: Vec<(f64, f64)> = cols.iter().map(|c| (mean(c), std_dev(c))).collect();
     let mut smallest = n;
-    for (g, name) in names.iter().map(String::as_str).enumerate().map(|(g, s)| (Some(g), s)).chain([(None, "Ruido")]) {
+    for (g, name) in names.iter().map(String::as_str).enumerate().map(|(g, s)| (Some(g), s)).chain([(None, t!("Ruido"))]) {
         let idx: Vec<usize> = (0..n).filter(|i| labels[*i] == g).collect();
         if idx.is_empty() {
             continue;
@@ -1245,32 +1234,32 @@ pub fn clustering(t: &Table, p: &ClusterParams, ctx: &RunContext) -> Result<Anal
     if k > 0 && k <= 30 {
         let reach = profile.iter().flatten().fold(0.5f64, |m, v| m.max(v.abs()));
         out.charts.push(
-            Chart::new("profile", "Perfil de los grupos (desviaciones típicas respecto a la media)", ChartData::Heatmap { x: p.columns.clone(), y: names.clone(), values: profile.clone(), min: -reach, max: reach })
-                .labels("Variable", "Grupo"),
+            Chart::new("profile", t!("Perfil de los grupos (desviaciones típicas respecto a la media)"), ChartData::Heatmap { x: p.columns.clone(), y: names.clone(), values: profile.clone(), min: -reach, max: reach })
+                .labels(t!("Variable"), t!("Grupo")),
         );
     }
     out.charts.append(&mut charts);
 
     let mut a = match sil {
-        Some(s) if s >= 0.5 => check("structure", "Separación de los grupos", Status::Ok, format!("Silueta media de {}: grupos bien separados.", num(s, 2))),
-        Some(s) if s >= 0.25 => check("structure", "Separación de los grupos", Status::Warn, format!("Silueta media de {}: los grupos se solapan en parte.", num(s, 2))),
-        Some(s) => check("structure", "Separación de los grupos", Status::Violated, format!("Silueta media de {}: no hay evidencia de grupos naturales.", num(s, 2))),
-        None => check("structure", "Separación de los grupos", Status::Warn, "Con menos de dos grupos no se puede medir la separación."),
+        Some(s) if s >= 0.5 => check("structure", t!("Separación de los grupos"), Status::Ok, tf!("Silueta media de {}: grupos bien separados.", num(s, 2))),
+        Some(s) if s >= 0.25 => check("structure", t!("Separación de los grupos"), Status::Warn, tf!("Silueta media de {}: los grupos se solapan en parte.", num(s, 2))),
+        Some(s) => check("structure", t!("Separación de los grupos"), Status::Violated, tf!("Silueta media de {}: no hay evidencia de grupos naturales.", num(s, 2))),
+        None => check("structure", t!("Separación de los grupos"), Status::Warn, t!("Con menos de dos grupos no se puede medir la separación.")),
     };
     a.statistic = sil;
     out.assumptions.push(a);
     if !p.standardize && cols.len() > 1 {
         let ratio = global.iter().map(|g| g.1).fold(0.0, f64::max) / global.iter().map(|g| g.1).fold(f64::INFINITY, f64::min);
         if ratio > 5.0 {
-            let mut a = check("scale", "Escalas comparables", Status::Violated, "Las variables tienen escalas muy distintas y las de mayor magnitud dominan las distancias.");
-            a.action = action("Estandarizar variables", "models.cluster", json!({ "standardize": true }));
+            let mut a = check("scale", t!("Escalas comparables"), Status::Violated, t!("Las variables tienen escalas muy distintas y las de mayor magnitud dominan las distancias."));
+            a.action = action(t!("Estandarizar variables"), "models.cluster", json!({ "standardize": true }));
             out.assumptions.push(a);
         }
     }
     if k > 1 && (smallest as f64) < 0.02 * n as f64 {
-        out.assumptions.push(check("balance", "Grupos muy pequeños", Status::Warn, format!("El grupo más pequeño tiene {smallest} filas; puede tratarse de valores atípicos.")));
+        out.assumptions.push(check("balance", t!("Grupos muy pequeños"), Status::Warn, tf!("El grupo más pequeño tiene {} filas; puede tratarse de valores atípicos.", smallest)));
     }
-    out.interpretation.push(format!("{title} separa las {n} filas en {k} grupos{}.", sil.map_or(String::new(), |s| format!(" con una silueta media de {}", num(s, 2)))));
+    out.interpretation.push(tf!("{} separa las {} filas en {} grupos{}.", title, n, k, sil.map_or(String::new(), |s| tf!(" con una silueta media de {}", num(s, 2)))));
     for (g, name) in names.iter().enumerate().take(6) {
         let mut o: Vec<usize> = (0..p.columns.len()).collect();
         o.sort_by(|a, b| profile[g][*b].abs().total_cmp(&profile[g][*a].abs()));
@@ -1278,9 +1267,9 @@ pub fn clustering(t: &Table, p: &ClusterParams, ctx: &RunContext) -> Result<Anal
             .iter()
             .filter(|j| profile[g][**j].abs() >= 0.3)
             .take(2)
-            .map(|j| format!("{} {}", p.columns[*j], if profile[g][*j] > 0.0 { "por encima de la media" } else { "por debajo de la media" }))
+            .map(|j| format!("{} {}", p.columns[*j], if profile[g][*j] > 0.0 { t!("por encima de la media") } else { t!("por debajo de la media") }))
             .collect();
-        out.interpretation.push(if traits.is_empty() { format!("{name}: valores cercanos a la media en todas las variables.") } else { format!("{name}: {}.", traits.join(" y ")) });
+        out.interpretation.push(if traits.is_empty() { tf!("{}: valores cercanos a la media en todas las variables.", name) } else { format!("{name}: {}.", traits.join(" y ")) });
     }
     Ok(out)
 }
@@ -1310,7 +1299,7 @@ fn dendrogram(merges: &[stataxis_core::Merge], n: usize, cut: f64) -> Chart {
         }
         (labels, out)
     };
-    Chart::new("dendrogram", "Dendrograma", ChartData::Dendrogram { labels, merges: shown, cut }).labels("", "Distancia de fusión")
+    Chart::new("dendrogram", t!("Dendrograma"), ChartData::Dendrogram { labels, merges: shown, cut }).labels("", t!("Distancia de fusión"))
 }
 
 #[cfg(test)]

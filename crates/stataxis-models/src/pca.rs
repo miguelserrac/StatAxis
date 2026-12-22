@@ -1,5 +1,6 @@
 //! Principal component analysis through the SVD.
 
+use stataxis_core::t;
 use faer::Mat;
 use stataxis_core::{Result, StatError};
 use stataxis_stats::descriptive::{mean, std_dev};
@@ -19,22 +20,22 @@ pub fn pca(x: &[Vec<f64>], standardize: bool) -> Result<Pca> {
     let p = x.len();
     let n = x.first().map_or(0, Vec::len);
     if p < 2 {
-        return Err(StatError::invalid("El PCA necesita al menos dos variables numéricas."));
+        return Err(StatError::invalid(t!("El PCA necesita al menos dos variables numéricas.")));
     }
     if n < 3 {
-        return Err(StatError::insufficient("el PCA", 3, n));
+        return Err(StatError::insufficient(t!("el PCA"), 3, n));
     }
     let mut cols = Vec::with_capacity(p);
     for c in x {
         let (m, s) = (mean(c), std_dev(c));
         if s <= 0.0 || s.is_nan() {
-            return Err(StatError::invalid("Alguna variable es constante; quítala del PCA."));
+            return Err(StatError::invalid(t!("Alguna variable es constante; quítala del PCA.")));
         }
         let s = if standardize { s } else { 1.0 };
         cols.push(c.iter().map(|v| (v - m) / s).collect::<Vec<f64>>());
     }
     let z: Mat<f64> = stataxis_stats::linalg::from_columns(&cols);
-    let svd = z.thin_svd().map_err(|_| StatError::NotConverged("la descomposición SVD".into()))?;
+    let svd = z.thin_svd().map_err(|_| StatError::NotConverged(t!("la descomposición SVD").into()))?;
     let (s, v) = (svd.S(), svd.V());
     let k = n.min(p);
     let explained: Vec<f64> = (0..k).map(|i| s[i] * s[i] / (n - 1) as f64).collect();

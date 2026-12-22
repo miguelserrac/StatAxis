@@ -1,11 +1,12 @@
 use crate::{date_time, provenance, status_label, Block, Document, TABLE_ROWS};
-use stataxis_core::{Cell, ResultRecord, ResultTable};
+use stataxis_core::i18n::{self, local};
+use stataxis_core::{t, tf, Cell, ResultRecord, ResultTable};
 use std::fmt::Write;
 
 /// Escapes the characters that would break a table or start markup.
 fn text(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
+    for c in local(s).chars() {
         match c {
             '\\' | '|' | '*' | '_' | '`' | '<' | '>' | '[' | ']' | '#' => {
                 o.push('\\');
@@ -19,7 +20,11 @@ fn text(s: &str) -> String {
 }
 
 pub fn to_markdown(d: &Document) -> String {
-    let mut o = format!("# {}\n\nGenerado con StatAxis {} el {}\n", text(&d.title), d.app_version, date_time(d.generated_at));
+    i18n::with(d.lang, || local(&page(d)).into_owned())
+}
+
+fn page(d: &Document) -> String {
+    let mut o = format!("# {}\n\n{}\n", text(&d.title), tf!("Generado con StatAxis {} el {}", d.app_version, date_time(d.generated_at)));
     if !d.notes.trim().is_empty() {
         let _ = write!(o, "\n{}\n", d.notes.trim());
     }
@@ -34,9 +39,9 @@ pub fn to_markdown(d: &Document) -> String {
         };
     }
     if !d.datasets.is_empty() {
-        o.push_str("\n## Datos utilizados\n\n");
+        let _ = write!(o, "\n## {}\n\n", t!("Datos utilizados"));
         for s in &d.datasets {
-            let _ = writeln!(o, "- **{}** — {}", text(&s.name), text(s.source.path().unwrap_or("conjunto interno del proyecto")));
+            let _ = writeln!(o, "- **{}** — {}", text(&s.name), text(s.source.path().unwrap_or(t!("Conjunto interno del proyecto"))));
             s.recipe.iter().for_each(|r| {
                 let _ = writeln!(o, "  - {}", text(&r.describe()));
             });
@@ -56,19 +61,19 @@ fn result(o: &mut String, r: &ResultRecord, comment: &str) {
         let _ = write!(o, "{}\n\n", comment.trim());
     }
     if !a.metrics.is_empty() {
-        o.push_str("| Métrica | Valor |\n| --- | ---: |\n");
+        let _ = writeln!(o, "| {} | {} |\n| --- | ---: |", t!("Métrica"), t!("Valor"));
         for m in &a.metrics {
             let _ = writeln!(o, "| {} | {} |", text(&m.label), text(&m.value.display(m.format)));
         }
     }
     if !a.interpretation.is_empty() {
-        o.push_str("\n**Interpretación**\n\n");
+        let _ = write!(o, "\n**{}**\n\n", t!("Interpretación"));
         a.interpretation.iter().for_each(|t| {
             let _ = writeln!(o, "- {}", text(t));
         });
     }
     if !a.assumptions.is_empty() {
-        o.push_str("\n**Supuestos y comprobaciones**\n\n");
+        let _ = write!(o, "\n**{}**\n\n", t!("Supuestos y comprobaciones"));
         for c in &a.assumptions {
             let _ = writeln!(o, "- **{}: {}.** {}", text(&c.name), status_label(c.status), text(&c.explanation));
         }
@@ -93,6 +98,6 @@ fn table(o: &mut String, t: &ResultTable) {
     }
     o.push('\n');
     if t.rows.len() > TABLE_ROWS {
-        let _ = writeln!(o, "\nSe muestran {TABLE_ROWS} de {} filas.", t.rows.len());
+        let _ = writeln!(o, "\n{}", tf!("Se muestran {} de {} filas.", TABLE_ROWS, t.rows.len()));
     }
 }

@@ -1,5 +1,6 @@
 //! Declarative data sources and reversible transformation steps.
 
+use crate::{t, tf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +42,12 @@ pub enum DataSource {
         name: String,
         #[serde(default)]
         seed: Option<u64>,
+    },
+    /// Tabla guardada en el propio proyecto, creada a mano o a partir de otros datos.
+    Table {
+        /// De dónde se tomaron los datos antes de editarlos.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Box<DataSource>>,
     },
     /// Cruce de dos conjuntos ya cargados, por identificador.
     Join {
@@ -183,49 +190,49 @@ impl TransformStep {
             Self::Filter { column, cmp, value } => {
                 let v = plain(value);
                 match cmp {
-                    Comparison::Eq => format!("Filtrar: {column} = {v}"),
-                    Comparison::Ne => format!("Filtrar: {column} ≠ {v}"),
-                    Comparison::Lt => format!("Filtrar: {column} < {v}"),
-                    Comparison::Le => format!("Filtrar: {column} ≤ {v}"),
-                    Comparison::Gt => format!("Filtrar: {column} > {v}"),
-                    Comparison::Ge => format!("Filtrar: {column} ≥ {v}"),
-                    Comparison::Contains => format!("Filtrar: {column} contiene «{v}»"),
-                    Comparison::IsNull => format!("Filtrar: {column} ausente"),
-                    Comparison::NotNull => format!("Filtrar: {column} con valor"),
+                    Comparison::Eq => tf!("Filtrar: {} = {}", column, v),
+                    Comparison::Ne => tf!("Filtrar: {} ≠ {}", column, v),
+                    Comparison::Lt => tf!("Filtrar: {} < {}", column, v),
+                    Comparison::Le => tf!("Filtrar: {} ≤ {}", column, v),
+                    Comparison::Gt => tf!("Filtrar: {} > {}", column, v),
+                    Comparison::Ge => tf!("Filtrar: {} ≥ {}", column, v),
+                    Comparison::Contains => tf!("Filtrar: {} contiene «{}»", column, v),
+                    Comparison::IsNull => tf!("Filtrar: {} ausente", column),
+                    Comparison::NotNull => tf!("Filtrar: {} con valor", column),
                 }
             }
             Self::Impute { column, method, value } => match method {
-                ImputeMethod::Mean => format!("Imputar {column} con la media"),
-                ImputeMethod::Median => format!("Imputar {column} con la mediana"),
-                ImputeMethod::Mode => format!("Imputar {column} con la moda"),
-                ImputeMethod::Constant => format!("Imputar {column} con {}", plain(value)),
+                ImputeMethod::Mean => tf!("Imputar {} con la media", column),
+                ImputeMethod::Median => tf!("Imputar {} con la mediana", column),
+                ImputeMethod::Mode => tf!("Imputar {} con la moda", column),
+                ImputeMethod::Constant => tf!("Imputar {} con {}", column, plain(value)),
             },
             Self::Math { column, function, output } => {
                 let f = match function {
                     MathFunction::Log => "log",
-                    MathFunction::Sqrt => "raíz cuadrada",
-                    MathFunction::Zscore => "estandarización z",
-                    MathFunction::Minmax => "escala min-max",
+                    MathFunction::Sqrt => t!("raíz cuadrada"),
+                    MathFunction::Zscore => t!("estandarización z"),
+                    MathFunction::Minmax => t!("escala min-max"),
                 };
-                format!("Transformar {column}: {f} → {}", output.as_ref().unwrap_or(column))
+                tf!("Transformar {}: {} → {}", column, f, output.as_ref().unwrap_or(column))
             }
             Self::Cast { column, to } => {
                 let t = match to {
-                    TargetType::Number => "número",
-                    TargetType::Integer => "entero",
-                    TargetType::Text => "texto",
-                    TargetType::Date => "fecha",
+                    TargetType::Number => t!("número"),
+                    TargetType::Integer => t!("entero"),
+                    TargetType::Text => t!("texto"),
+                    TargetType::Date => t!("fecha"),
                 };
-                format!("Convertir {column} a {t}")
+                tf!("Convertir {} a {}", column, t)
             }
-            Self::Derive { name, expression } => format!("Crear {name} = {expression}"),
-            Self::Dedupe { columns } if columns.is_empty() => "Eliminar filas duplicadas".into(),
-            Self::Dedupe { columns } => format!("Eliminar duplicados por {}", columns.join(", ")),
+            Self::Derive { name, expression } => tf!("Crear {} = {}", name, expression),
+            Self::Dedupe { columns } if columns.is_empty() => t!("Eliminar filas duplicadas").into(),
+            Self::Dedupe { columns } => tf!("Eliminar duplicados por {}", columns.join(", ")),
             Self::Sort { column, descending } => {
-                format!("Ordenar por {column} {}", if *descending { "↓" } else { "↑" })
+                tf!("Ordenar por {} {}", column, if *descending { "↓" } else { "↑" })
             }
-            Self::Rename { from, to } => format!("Renombrar {from} → {to}"),
-            Self::Drop { columns } => format!("Quitar {}", columns.join(", ")),
+            Self::Rename { from, to } => tf!("Renombrar {} → {}", from, to),
+            Self::Drop { columns } => tf!("Quitar {}", columns.join(", ")),
         }
     }
 }

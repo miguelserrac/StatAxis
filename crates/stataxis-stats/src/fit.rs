@@ -1,5 +1,6 @@
 //! Maximum likelihood fitting of continuous distributions.
 
+use stataxis_core::{t, tf};
 use crate::descriptive::{mean, sorted, variance};
 use crate::dist::{kolmogorov_sf, norm_cdf, norm_quantile};
 use stataxis_core::{Result, StatError};
@@ -53,10 +54,10 @@ impl Family {
             Self::Normal => "Normal",
             Self::Lognormal => "Lognormal",
             Self::Gamma => "Gamma",
-            Self::Beta => "Beta escalada",
+            Self::Beta => t!("Beta escalada"),
             Self::Weibull => "Weibull",
-            Self::Exponential => "Exponencial",
-            Self::Uniform => "Uniforme",
+            Self::Exponential => t!("Exponencial"),
+            Self::Uniform => t!("Uniforme"),
             Self::Triangular => "Triangular",
         }
     }
@@ -98,11 +99,7 @@ impl Distribution {
         if ok && self.parameters().iter().all(|p| p.1.is_finite()) {
             Ok(())
         } else {
-            Err(StatError::invalid(format!(
-                "Parámetros no válidos para la distribución {}: {}.",
-                self.family().label(),
-                self.describe()
-            )))
+            Err(StatError::invalid(tf!("Parámetros no válidos para la distribución {}: {}.", self.family().label(), self.describe())))
         }
     }
 
@@ -111,14 +108,14 @@ impl Distribution {
             Self::Normal { mean, std } => vec![("μ", mean), ("σ", std)],
             Self::Lognormal { mu, sigma } => vec![("μ log", mu), ("σ log", sigma)],
             Self::Gamma { shape, scale } | Self::Weibull { shape, scale } => {
-                vec![("forma", shape), ("escala", scale)]
+                vec![(t!("forma"), shape), (t!("escala"), scale)]
             }
             Self::Beta { alpha, beta, min, max } => {
-                vec![("α", alpha), ("β", beta), ("mín", min), ("máx", max)]
+                vec![("α", alpha), ("β", beta), (t!("mín"), min), (t!("máx"), max)]
             }
             Self::Exponential { rate } => vec![("λ", rate)],
-            Self::Uniform { min, max } => vec![("mín", min), ("máx", max)],
-            Self::Triangular { min, mode, max } => vec![("mín", min), ("moda", mode), ("máx", max)],
+            Self::Uniform { min, max } => vec![(t!("mín"), min), (t!("máx"), max)],
+            Self::Triangular { min, mode, max } => vec![(t!("mín"), min), (t!("moda"), mode), (t!("máx"), max)],
         }
     }
 
@@ -296,23 +293,20 @@ pub fn trigamma(mut x: f64) -> f64 {
 pub fn fit_family(values: &[f64], family: Family) -> Result<Distribution> {
     let n = values.len();
     if n < 8 {
-        return Err(StatError::insufficient("el ajuste de distribuciones", 8, n));
+        return Err(StatError::insufficient(t!("el ajuste de distribuciones"), 8, n));
     }
     let nf = n as f64;
     let (min, max) = values
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
     if min == max {
-        return Err(StatError::invalid("La columna es constante: no hay distribución que ajustar."));
+        return Err(StatError::invalid(t!("La columna es constante: no hay distribución que ajustar.")));
     }
     let positive = || {
         if min > 0.0 {
             Ok(())
         } else {
-            Err(StatError::invalid(format!(
-                "La distribución {} exige valores estrictamente positivos.",
-                family.label()
-            )))
+            Err(StatError::invalid(tf!("La distribución {} exige valores estrictamente positivos.", family.label())))
         }
     };
     let m = mean(values);
@@ -331,7 +325,7 @@ pub fn fit_family(values: &[f64], family: Family) -> Result<Distribution> {
         }
         Family::Exponential => {
             if min < 0.0 {
-                return Err(StatError::invalid("La distribución Exponencial exige valores no negativos."));
+                return Err(StatError::invalid(t!("La distribución Exponencial exige valores no negativos.")));
             }
             Distribution::Exponential { rate: 1.0 / m }
         }
@@ -481,7 +475,7 @@ pub fn fit_all(values: &[f64], families: &[Family]) -> Result<Vec<FitResult>> {
         }
     }
     if out.is_empty() {
-        return Err(first_error.unwrap_or_else(|| StatError::invalid("Ninguna distribución es compatible con los datos.")));
+        return Err(first_error.unwrap_or_else(|| StatError::invalid(t!("Ninguna distribución es compatible con los datos."))));
     }
     out.sort_by(|a, b| a.aic.total_cmp(&b.aic));
     Ok(out)

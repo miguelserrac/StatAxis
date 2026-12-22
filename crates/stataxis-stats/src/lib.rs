@@ -14,3 +14,4 @@ pub mod normality;
 pub mod nonparametric;
 pub mod optimize;
 pub mod studentized;
+pub mod transform;

@@ -6334,6 +6334,7 @@ dependencies = [
  "rayon",
  "rusqlite",
  "rust_xlsxwriter",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "stataxis-core",
@@ -6346,6 +6347,7 @@ name = "stataxis-mcp"
 version = "0.2.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "rayon",
  "reqwest 0.13.5",
  "rmcp",

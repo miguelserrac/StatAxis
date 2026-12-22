@@ -1,5 +1,6 @@
 //! Excel and OpenDocument spreadsheets.
 
+use stataxis_core::{t, tf};
 use crate::polars_err;
 use calamine::{open_workbook_auto, Data, DataType as _, Reader};
 use polars::prelude::*;
@@ -11,7 +12,7 @@ pub fn sheets(path: &str) -> Result<Vec<String>> {
 
 /// Parses `B2:F200` into zero-based `(row, column)` corners.
 pub fn parse_range(text: &str) -> Result<((u32, u32), (u32, u32))> {
-    let bad = || StatError::invalid(format!("Rango «{text}» no válido; usa el formato B2:F200."));
+    let bad = || StatError::invalid(tf!("Rango «{}» no válido; usa el formato B2:F200.", text));
     let cell = |s: &str| -> Option<(u32, u32)> {
         let s = s.trim().replace('$', "").to_ascii_uppercase();
         let split = s.find(|c: char| c.is_ascii_digit())?;
@@ -33,8 +34,8 @@ pub fn load(path: &str, sheet: Option<&str>, range: Option<&str>) -> Result<Data
     let names = book.sheet_names();
     let sheet = match sheet {
         Some(s) if names.iter().any(|n| n == s) => s.to_string(),
-        Some(s) => return Err(StatError::NotFound(format!("la hoja «{s}»"))),
-        None => names.first().cloned().ok_or_else(|| StatError::invalid("El libro no tiene hojas."))?,
+        Some(s) => return Err(StatError::NotFound(tf!("la hoja «{}»", s))),
+        None => names.first().cloned().ok_or_else(|| StatError::invalid(t!("El libro no tiene hojas.")))?,
     };
     let mut cells = book.worksheet_range(&sheet).map_err(|e| StatError::io(path, e))?;
     if let Some(r) = range {
@@ -45,7 +46,7 @@ pub fn load(path: &str, sheet: Option<&str>, range: Option<&str>) -> Result<Data
     }
     let rows: Vec<&[Data]> = cells.rows().filter(|r| r.iter().any(|c| *c != Data::Empty)).collect();
     if rows.len() < 2 {
-        return Err(StatError::invalid(format!("La hoja «{sheet}» no contiene una tabla con cabecera y datos.")));
+        return Err(StatError::invalid(tf!("La hoja «{}» no contiene una tabla con cabecera y datos.", sheet)));
     }
     let mut used = std::collections::HashSet::new();
     let mut columns = Vec::new();

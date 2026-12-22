@@ -1,5 +1,6 @@
 //! Financial functions, usable directly and from expressions.
 
+use stataxis_core::t;
 use stataxis_core::expr::FunctionDef;
 
 /// Net present value with the first flow at time zero.
@@ -149,10 +150,10 @@ pub const FINANCE_FUNCTIONS: &[FunctionDef] = &[
         name: "xirr",
         min_args: 4,
         max_args: MANY,
-        signature: "xirr(flujo0, día0, flujo1, día1, …)",
+        signature: t!("xirr(flujo0, día0, flujo1, día1, …)"),
         eval: |a| if a.len() % 2 == 0 { xirr(&a.chunks(2).map(|c| (c[0], c[1])).collect::<Vec<_>>()) } else { f64::NAN },
     },
-    FunctionDef { name: "mirr", min_args: 4, max_args: MANY, signature: "mirr(tasa_financiación, tasa_reinversión, flujo0, …)", eval: |a| mirr(a[0], a[1], &a[2..]) },
+    FunctionDef { name: "mirr", min_args: 4, max_args: MANY, signature: t!("mirr(tasa_financiación, tasa_reinversión, flujo0, …)"), eval: |a| mirr(a[0], a[1], &a[2..]) },
     FunctionDef { name: "payback", min_args: 2, max_args: MANY, signature: "payback(flujo0, flujo1, …)", eval: payback },
     FunctionDef { name: "pv", min_args: 3, max_args: 4, signature: "pv(tasa, periodos, pago[, valor_futuro])", eval: |a| pv(a[0], a[1], a[2], a.get(3).copied().unwrap_or(0.0)) },
     FunctionDef { name: "pmt", min_args: 3, max_args: 4, signature: "pmt(tasa, periodos, valor_actual[, valor_futuro])", eval: |a| pmt(a[0], a[1], a[2], a.get(3).copied().unwrap_or(0.0)) },

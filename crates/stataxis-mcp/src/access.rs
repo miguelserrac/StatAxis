@@ -1,5 +1,6 @@
 //! Which files external clients may touch.
 
+use stataxis_core::{t, tf};
 use stataxis_core::{Result, StatError};
 use std::path::{Component, Path, PathBuf};
 
@@ -10,7 +11,7 @@ pub struct AccessPolicy {
 }
 
 fn denied(path: &Path) -> StatError {
-    StatError::PermissionDenied(format!("«{}» está fuera de las carpetas permitidas para clientes MCP.", path.display()))
+    StatError::PermissionDenied(tf!("«{}» está fuera de las carpetas permitidas para clientes MCP.", path.display()))
 }
 
 impl AccessPolicy {
@@ -26,7 +27,7 @@ impl AccessPolicy {
     pub fn write(&self, path: &str) -> Result<PathBuf> {
         let path = local(path)?;
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-            return Err(StatError::invalid("Indica la ruta completa del archivo de destino."));
+            return Err(StatError::invalid(t!("Indica la ruta completa del archivo de destino.")));
         };
         let folder = std::fs::canonicalize(folder).map_err(|e| StatError::io(folder.display().to_string(), e))?;
         self.inside(&folder)?;
@@ -53,10 +54,10 @@ fn local(path: &str) -> Result<PathBuf> {
     let network = network
         || matches!(p.components().next(), Some(Component::Prefix(x)) if !matches!(x.kind(), std::path::Prefix::Disk(_)));
     if network {
-        return Err(StatError::PermissionDenied("Los clientes MCP solo pueden usar archivos de este equipo, no rutas de red.".into()));
+        return Err(StatError::PermissionDenied(t!("Los clientes MCP solo pueden usar archivos de este equipo, no rutas de red.").into()));
     }
     if !p.is_absolute() || p.components().any(|c| c == Component::ParentDir) {
-        return Err(StatError::invalid("Usa una ruta absoluta y sin «..»."));
+        return Err(StatError::invalid(t!("Usa una ruta absoluta y sin «..».")));
     }
     Ok(p)
 }

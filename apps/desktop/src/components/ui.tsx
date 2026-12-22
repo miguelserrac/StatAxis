@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, ChevronDown, OctagonAlert, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { localized, t } from "../lib/i18n";
 import { editable, parseNumber } from "../lib/format";
 import type { Status } from "../lib/types";
 
@@ -58,7 +59,7 @@ export function Labeled({ label, help, children, className }: { label: string; h
 export function Select({ value, options, onChange, label, disabled, className }: { value: string; options: [string, string][]; onChange: (v: string) => void; label?: string; disabled?: boolean; className?: string }) {
   return (
     <select aria-label={label} className={cx("field pr-1", className)} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-      {!options.some(([v]) => v === value) && <option value={value}>{value || "Elige…"}</option>}
+      {!options.some(([v]) => v === value) && <option value={value}>{value || t("Elige…")}</option>}
       {options.map(([v, l]) => (
         <option key={v} value={v}>
           {l}
@@ -150,10 +151,10 @@ export function MultiPick({ options, value, onChange, max = 176 }: { options: st
   const [filter, setFilter] = useState("");
   const shown = options.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
   const toggle = (o: string, on: boolean) => onChange(on ? [...options.filter((x) => value.includes(x) || x === o)] : value.filter((v) => v !== o));
-  if (!options.length) return <p className="text-[11.5px] text-ink-3">No hay columnas de este tipo.</p>;
+  if (!options.length) return <p className="text-[11.5px] text-ink-3">{t("No hay columnas de este tipo.")}</p>;
   return (
     <div className="rounded-sm border border-line-strong bg-surface">
-      {options.length > 8 && <input aria-label="Filtrar columnas" placeholder="Filtrar columnas" className="h-6 w-full border-b border-line bg-transparent px-2 text-[11.5px]" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+      {options.length > 8 && <input aria-label={t("Filtrar columnas")} placeholder={t("Filtrar columnas")} className="h-6 w-full border-b border-line bg-transparent px-2 text-[11.5px]" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       <div className="space-y-1 overflow-y-auto px-2 py-1.5" style={{ maxHeight: max }}>
         {shown.map((o) => (
           <Check key={o} checked={value.includes(o)} onChange={(on) => toggle(o, on)}>
@@ -166,23 +167,22 @@ export function MultiPick({ options, value, onChange, max = 176 }: { options: st
           {value.length}/{options.length}
         </span>
         <span className="space-x-2">
-          <button type="button" className="hover:text-ink" onClick={() => onChange(options)}>
-            Todas
-          </button>
-          <button type="button" className="hover:text-ink" onClick={() => onChange([])}>
-            Ninguna
-          </button>
+          <button type="button" className="hover:text-ink" onClick={() => onChange(options)}>{t("Todas")}</button>
+          <button type="button" className="hover:text-ink" onClick={() => onChange([])}>{t("Ninguna")}</button>
         </span>
       </div>
     </div>
   );
 }
 
-const STATUS: Record<Status, { icon: LucideIcon; label: string; text: string; soft: string }> = {
-  ok: { icon: CheckCircle2, label: "Cumple", text: "text-ok", soft: "bg-ok-soft" },
-  warn: { icon: AlertTriangle, label: "Atención", text: "text-warn", soft: "bg-warn-soft" },
-  violated: { icon: OctagonAlert, label: "No cumple", text: "text-bad", soft: "bg-bad-soft" },
-};
+let STATUS: Record<Status, { icon: LucideIcon; label: string; text: string; soft: string }>;
+localized(() => {
+  STATUS = {
+    ok: { icon: CheckCircle2, label: t("Cumple"), text: "text-ok", soft: "bg-ok-soft" },
+    warn: { icon: AlertTriangle, label: t("Atención"), text: "text-warn", soft: "bg-warn-soft" },
+    violated: { icon: OctagonAlert, label: t("No cumple"), text: "text-bad", soft: "bg-bad-soft" },
+  };
+});
 export const statusStyle = (s: Status) => STATUS[s];
 export function StatusIcon({ status, size = 15 }: { status: Status; size?: number }) {
   const { icon: Icon, label, text } = STATUS[status];
@@ -253,7 +253,7 @@ export function Modal({ title, onClose, children, footer, width = 560 }: { title
       >
         <header className="flex h-10 shrink-0 items-center justify-between border-b border-line pl-4 pr-2">
           <h2 className="text-[13.5px] font-semibold">{title}</h2>
-          <IconButton icon={X} label="Cerrar" onClick={onClose} />
+          <IconButton icon={X} label={t("Cerrar")} onClick={onClose} />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto p-4">{children}</main>
         {footer && <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-2.5">{footer}</footer>}
@@ -280,6 +280,51 @@ export function Popover({ open, onClose, children, width = 320 }: { open: boolea
   return (
     <div ref={ref} className="enter card absolute right-0 top-full z-30 mt-1.5 text-left shadow-[0_6px_20px_rgba(0,0,0,0.13)]" style={{ width }}>
       {children}
+    </div>
+  );
+}
+
+export type MenuItem = "line" | { label: string; hint?: string; checked?: boolean; disabled?: boolean; run: () => void };
+/** Context menu at a point of the window, moved with the arrows. */
+export function Menu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  useEffect(() => {
+    const b = ref.current!.getBoundingClientRect();
+    setAt({ left: Math.max(4, Math.min(x, innerWidth - b.width - 6)), top: Math.max(4, Math.min(y, innerHeight - b.height - 6)) });
+    ref.current!.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    const down = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onClose();
+    addEventListener("mousedown", down, true);
+    return () => removeEventListener("mousedown", down, true);
+  }, [x, y]);
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      className="enter card fixed z-50 min-w-52 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.13)]"
+      style={at}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        const all = [...ref.current!.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+        const i = all.indexOf(document.activeElement as HTMLElement);
+        if (e.key === "ArrowDown") all[(i + 1) % all.length]?.focus();
+        else if (e.key === "ArrowUp") all[(i - 1 + all.length) % all.length]?.focus();
+        else if (e.key === "Escape" || e.key === "Tab") onClose();
+        else return;
+        e.preventDefault();
+      }}
+    >
+      {items.map((m, i) =>
+        m === "line" ? (
+          <hr key={i} className="my-1 border-line" />
+        ) : (
+          <button key={i} type="button" role={m.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={m.checked} disabled={m.disabled} className="flex h-[26px] w-full items-center gap-2 px-3 text-left hover:bg-hover focus:bg-hover disabled:opacity-40" onClick={() => { onClose(); m.run(); }}>
+            <span className={cx("flex-1", m.checked && "font-semibold text-accent")}>{m.label}</span>
+            {m.hint && <span className="text-[11px] text-ink-3">{m.hint}</span>}
+          </button>
+        ),
+      )}
     </div>
   );
 }

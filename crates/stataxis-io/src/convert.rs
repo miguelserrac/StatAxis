@@ -1,5 +1,6 @@
 //! Conversions between Polars frames and the numeric containers.
 
+use stataxis_core::t;
 use crate::polars_err;
 use polars::prelude::*;
 use serde::Serialize;
@@ -58,7 +59,7 @@ pub fn to_strings(s: &Series) -> Result<Vec<Option<String>>> {
             .bool()
             .map_err(polars_err)?
             .iter()
-            .map(|v| v.map(|b| if b { "Sí" } else { "No" }.to_string()))
+            .map(|v| v.map(|b| if b { t!("Sí") } else { t!("No") }.to_string()))
             .collect()),
         _ => {
             let c = s.cast(&DataType::String).map_err(polars_err)?;

@@ -1,5 +1,6 @@
 //! Contingency tables and association measures.
 
+use stataxis_core::t;
 use crate::dist::chi2_sf;
 use stataxis_core::{Factor, Result, StatError};
 use statrs::function::gamma::ln_gamma;
@@ -14,7 +15,7 @@ pub struct CrossTab {
 pub fn crosstab(row: &Factor, col: &Factor) -> Result<CrossTab> {
     if row.levels.len() > 200 || col.levels.len() > 200 {
         return Err(StatError::invalid(
-            "La tabla cruzada tendría más de 200 categorías; elige variables con menos niveles.",
+            t!("La tabla cruzada tendría más de 200 categorías; elige variables con menos niveles."),
         ));
     }
     let mut counts = vec![vec![0.0; col.levels.len()]; row.levels.len()];
@@ -29,7 +30,7 @@ pub fn crosstab(row: &Factor, col: &Factor) -> Result<CrossTab> {
         .filter(|j| counts.iter().map(|r| r[*j]).sum::<f64>() > 0.0)
         .collect();
     if keep_r.len() < 2 || keep_c.len() < 2 {
-        return Err(StatError::invalid("Cada variable debe tener al menos dos categorías con datos."));
+        return Err(StatError::invalid(t!("Cada variable debe tener al menos dos categorías con datos.")));
     }
     Ok(CrossTab {
         rows: keep_r.iter().map(|i| row.levels[*i].clone()).collect(),
@@ -63,7 +64,7 @@ pub fn chi_square(counts: &[Vec<f64>]) -> Result<ChiSquare> {
     let cols: Vec<f64> = (0..k).map(|j| counts.iter().map(|r| r[j]).sum()).collect();
     let n: f64 = rows.iter().sum();
     if rows.len() < 2 || k < 2 || rows.iter().chain(&cols).any(|v| *v <= 0.0) {
-        return Err(StatError::invalid("Cada fila y columna de la tabla debe contener observaciones."));
+        return Err(StatError::invalid(t!("Cada fila y columna de la tabla debe contener observaciones.")));
     }
     let mut stat = 0.0;
     let mut expected = vec![vec![0.0; k]; rows.len()];
@@ -106,7 +107,7 @@ pub struct FisherExact {
 /// Two-sided Fisher exact test for a 2x2 table.
 pub fn fisher_exact(counts: &[Vec<f64>]) -> Result<FisherExact> {
     if counts.len() != 2 || counts.iter().any(|r| r.len() != 2) {
-        return Err(StatError::invalid("El test exacto de Fisher requiere una tabla 2×2."));
+        return Err(StatError::invalid(t!("El test exacto de Fisher requiere una tabla 2×2.")));
     }
     let (a, b, c, d) = (counts[0][0], counts[0][1], counts[1][0], counts[1][1]);
     let ln_choose = |n: f64, k: f64| ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0);

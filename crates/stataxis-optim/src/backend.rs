@@ -1,5 +1,6 @@
 //! Interchangeable solvers behind a common trait.
 
+use stataxis_core::t;
 use crate::problem::{Problem, Relation, Sense};
 use microlp::{ComparisonOp, OptimizationDirection, ResumeOptions, SolutionStatus, SolveOptions, TerminationReason};
 use stataxis_core::{Result, RunContext, StatError};
@@ -17,10 +18,10 @@ pub enum SolveStatus {
 impl SolveStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Optimal => "Óptimo",
-            Self::Infeasible => "Infactible",
-            Self::Unbounded => "No acotado",
-            Self::TimeLimit => "Límite de tiempo",
+            Self::Optimal => t!("Óptimo"),
+            Self::Infeasible => t!("Infactible"),
+            Self::Unbounded => t!("No acotado"),
+            Self::TimeLimit => t!("Límite de tiempo"),
         }
     }
 }
@@ -105,7 +106,7 @@ impl SolverBackend for MicroLp {
             if current.termination_reason() == TerminationReason::TimeLimit {
                 let left = limits.time.saturating_sub(start.elapsed());
                 if !left.is_zero() {
-                    ctx.progress(1.0 - left.as_secs_f64() / limits.time.as_secs_f64(), "Explorando soluciones");
+                    ctx.progress(1.0 - left.as_secs_f64() / limits.time.as_secs_f64(), t!("Explorando soluciones"));
                     let mut r = ResumeOptions::default();
                     r.time_limit = Some(SLICE.min(left));
                     r.mip_gap = Some(limits.mip_gap);
@@ -179,7 +180,7 @@ impl SolverBackend for Highs {
             S::Infeasible => SolveStatus::Infeasible,
             S::Unbounded | S::UnboundedOrInfeasible => SolveStatus::Unbounded,
             S::ReachedTimeLimit => SolveStatus::TimeLimit,
-            other => return Err(StatError::Solver(format!("HiGHS terminó con estado {other:?}"))),
+            other => return Err(StatError::Solver(tf!("HiGHS terminó con estado {}", format!("{:?}", other)))),
         };
         let solution = solved.get_solution();
         let x = solution.columns().to_vec();

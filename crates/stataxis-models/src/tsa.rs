@@ -1,5 +1,6 @@
 //! Autocorrelation, unit root and portmanteau tests.
 
+use stataxis_core::t;
 use stataxis_core::{Result, StatError};
 use stataxis_stats::descriptive::mean;
 use stataxis_stats::dist::{chi2_sf, norm_cdf};
@@ -107,7 +108,7 @@ fn adf_regression(y: &[f64], lags: usize, skip: usize, trend: bool) -> Result<Re
         cols.push((1..=n).map(|i| i as f64).collect());
     }
     let x = from_columns(&cols);
-    let (b, inv) = least_squares(x.as_ref(), target, "el test ADF")?;
+    let (b, inv) = least_squares(x.as_ref(), target, t!("el test ADF"))?;
     let rss: f64 = (0..n)
         .map(|i| (target[i] - b.iter().enumerate().map(|(j, b)| b * x[(i, j)]).sum::<f64>()).powi(2))
         .sum();
@@ -123,7 +124,7 @@ fn adf_regression(y: &[f64], lags: usize, skip: usize, trend: bool) -> Result<Re
 pub fn adf(y: &[f64], trend: bool) -> Result<UnitRoot> {
     let n = y.len();
     if n < 12 {
-        return Err(StatError::insufficient("el test ADF", 12, n));
+        return Err(StatError::insufficient(t!("el test ADF"), 12, n));
     }
     let terms = 1 + usize::from(trend);
     let max = ((12.0 * (n as f64 / 100.0).powf(0.25)).ceil() as usize).min(n / 2 - terms - 1);
@@ -155,12 +156,12 @@ pub fn adf(y: &[f64], trend: bool) -> Result<UnitRoot> {
 pub fn kpss(y: &[f64], trend: bool) -> Result<UnitRoot> {
     let n = y.len();
     if n < 12 {
-        return Err(StatError::insufficient("el test KPSS", 12, n));
+        return Err(StatError::insufficient(t!("el test KPSS"), 12, n));
     }
     let nf = n as f64;
     let e: Vec<f64> = if trend {
         let x = from_columns(&[vec![1.0; n], (1..=n).map(|i| i as f64).collect()]);
-        let (b, _) = least_squares(x.as_ref(), y, "el test KPSS")?;
+        let (b, _) = least_squares(x.as_ref(), y, t!("el test KPSS"))?;
         (0..n).map(|i| y[i] - b[0] - b[1] * (i + 1) as f64).collect()
     } else {
         let m = mean(y);
@@ -169,7 +170,7 @@ pub fn kpss(y: &[f64], trend: bool) -> Result<UnitRoot> {
     let cross = |k: usize| e[k..].iter().zip(&e).map(|(a, b)| a * b).sum::<f64>();
     let mut s0 = cross(0) / nf;
     if s0 <= 0.0 {
-        return Err(StatError::invalid("La serie es constante: no se puede contrastar la estacionariedad."));
+        return Err(StatError::invalid(t!("La serie es constante: no se puede contrastar la estacionariedad.")));
     }
     let mut s1 = 0.0;
     for k in 1..=(nf.powf(2.0 / 9.0) as usize) {

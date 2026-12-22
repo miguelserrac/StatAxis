@@ -1,8 +1,9 @@
 //! Dispatch of analyses by kind.
 
+use stataxis_core::{t, tf};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use stataxis_core::{AnalysisResult, Result, RunContext, StatError, Table};
+use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
 use stataxis_models::{analysis as models, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::analysis as risk;
@@ -36,11 +37,11 @@ pub const KINDS: [(&str, Data); 16] = [
 ];
 
 pub fn data_need(kind: &str) -> Result<Data> {
-    KINDS.iter().find(|k| k.0 == kind).map(|k| k.1).ok_or_else(|| StatError::invalid(format!("No existe el análisis «{kind}».")))
+    KINDS.iter().find(|k| k.0 == kind).map(|k| k.1).ok_or_else(|| StatError::invalid(tf!("No existe el análisis «{}».", kind)))
 }
 
 pub fn parse<T: DeserializeOwned>(params: &Value) -> Result<T> {
-    T::deserialize(params).map_err(|e| StatError::invalid(format!("Parámetros no válidos: {e}.")))
+    T::deserialize(params).map_err(|e| StatError::invalid(tf!("Parámetros no válidos: {}.", e)))
 }
 
 /// Columns mentioned anywhere in the parameters, formulas included.
@@ -55,13 +56,49 @@ pub fn mentioned(params: &Value, columns: &[String]) -> Vec<String> {
     }
     let mut texts = Vec::new();
     walk(params, &mut texts);
-    columns.iter().filter(|c| texts.iter().any(|t| t.contains(c.as_str()))).cloned().collect()
+    // As a whole word, so that `x` is not found inside `max`.
+    let inside = |t: &str, c: &str| {
+        let word = |x: Option<char>| x.is_some_and(|x| x.is_alphanumeric() || x == '_');
+        !c.is_empty() && t.match_indices(c).any(|(i, _)| !word(t[..i].chars().next_back()) && !word(t[i + c.len()..].chars().next()))
+    };
+    columns.iter().filter(|c| texts.iter().any(|t| inside(t, c))).cloned().collect()
+}
+
+const RESIDUALS: [(&str, &str); 5] = [("residuals", t!("RESIDUOS")), ("fitted", t!("PREDICHOS")), ("standardized", t!("RESIDUOS_EST")), ("leverage", t!("LEVERAGE")), ("cook", t!("COOK"))];
+
+/// Columns that a result can write in its table: key and name.
+pub fn savable(r: &ResultRecord) -> Vec<(&'static str, &'static str)> {
+    let penalised = r.params.get("method").and_then(Value::as_str).is_some_and(|m| !matches!(m, "ols" | "wls"));
+    match r.kind.as_str() {
+        "models.regression" if !penalised => RESIDUALS.to_vec(),
+        "models.logistic" => vec![("fitted", t!("PROBABILIDAD"))],
+        _ => vec![],
+    }
+}
+
+/// Computes those columns with the rows of the table that they describe.
+#[allow(clippy::type_complexity)]
+pub fn columns(r: &ResultRecord, table: &Table, ctx: &RunContext) -> Result<(Vec<usize>, Vec<(&'static str, &'static str, Vec<f64>)>)> {
+    let names = savable(r);
+    let (rows, values) = match r.kind.as_str() {
+        "models.regression" if !names.is_empty() => {
+            let (d, f) = models::linear_fit(table, &parse(&r.params)?)?;
+            (d.rows, vec![f.residuals, f.fitted, f.studentized, f.leverage, f.cooks_distance])
+        }
+        "models.logistic" => {
+            let (rows, p) = models::logistic_probabilities(table, &parse(&r.params)?)?;
+            (rows, vec![p])
+        }
+        _ => return Err(StatError::invalid(t!("Este análisis no genera columnas que guardar."))),
+    };
+    ctx.check()?;
+    Ok((rows, names.into_iter().zip(values).map(|((k, n), v)| (k, n, v)).collect()))
 }
 
 /// `payload_of` gives access to stored results, used to link scenarios with a
 /// previous simulation.
 pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &dyn Fn(&str) -> Option<Value>, ctx: &RunContext) -> Result<AnalysisResult> {
-    let t = || table.ok_or_else(|| StatError::invalid("Selecciona un conjunto de datos."));
+    let t = || table.ok_or_else(|| StatError::invalid(t!("Selecciona un conjunto de datos.")));
     match kind {
         "stats.describe" => stats::describe(t()?, &parse(params)?),
         "stats.normality" => stats::normality(t()?, &parse(params)?),
@@ -83,6 +120,6 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
             let percentiles = p.simulation.as_ref().and_then(|s| payload_of(&s.result_id)).and_then(|v| v.get("percentiles").cloned());
             scenarios::scenarios(&p, table, percentiles.as_ref(), ctx)
         }
-        _ => Err(StatError::invalid(format!("No existe el análisis «{kind}»."))),
+        _ => Err(StatError::invalid(tf!("No existe el análisis «{}».", kind))),
     }
 }

@@ -1,46 +1,60 @@
-//! Typed errors with messages aimed at the end user (Spanish).
+//! Typed errors with messages aimed at the end user.
+//!
+//! `Display` gives a translatable text; see [`crate::i18n`].
 
+use crate::{t, tf};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
 pub type Result<T, E = StatError> = std::result::Result<T, E>;
 
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StatError {
-    #[error("{0}")]
     InvalidInput(String),
-    #[error("No existe la columna «{0}» en el conjunto de datos.")]
     ColumnNotFound(String),
-    #[error("La columna «{0}» no es numérica.")]
     NotNumeric(String),
-    #[error("Datos insuficientes para {context}: se necesitan al menos {needed} observaciones y hay {got}.")]
     InsufficientData {
         context: String,
         needed: usize,
         got: usize,
     },
-    #[error("La matriz es singular o está mal condicionada en {0}.")]
     SingularMatrix(String),
-    #[error("El algoritmo no convergió en {0}.")]
     NotConverged(String),
-    #[error("Expresión no válida: {message} (posición {position}).")]
     Expression { message: String, position: usize },
-    #[error("Dependencia circular en el modelo: {0}.")]
     CircularDependency(String),
-    #[error("No se pudo leer o escribir «{path}»: {message}")]
     Io { path: String, message: String },
-    #[error("Contenido no válido: {0}")]
     Parse(String),
-    #[error("Acceso denegado: {0}")]
     PermissionDenied(String),
-    #[error("No se encontró {0}.")]
     NotFound(String),
-    #[error("Ejecución cancelada por el usuario.")]
     Cancelled,
-    #[error("Error del optimizador: {0}")]
     Solver(String),
-    #[error("Error interno: {0}")]
     Internal(String),
+}
+
+impl std::error::Error for StatError {}
+
+impl std::fmt::Display for StatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&match self {
+            Self::InvalidInput(m) => m.clone(),
+            Self::ColumnNotFound(c) => tf!("No existe la columna «{}» en el conjunto de datos.", c),
+            Self::NotNumeric(c) => tf!("La columna «{}» no es numérica.", c),
+            Self::InsufficientData { context, needed, got } => {
+                tf!("Datos insuficientes para {}: se necesitan al menos {} observaciones y hay {}.", context, needed, got)
+            }
+            Self::SingularMatrix(c) => tf!("La matriz es singular o está mal condicionada en {}.", c),
+            Self::NotConverged(c) => tf!("El algoritmo no convergió en {}.", c),
+            Self::Expression { message, position } => tf!("Expresión no válida: {} (posición {}).", message, position),
+            Self::CircularDependency(c) => tf!("Dependencia circular en el modelo: {}.", c),
+            Self::Io { path, message } => tf!("No se pudo leer o escribir «{}»: {}", path, message),
+            Self::Parse(m) => tf!("Contenido no válido: {}", m),
+            Self::PermissionDenied(m) => tf!("Acceso denegado: {}", m),
+            Self::NotFound(m) => tf!("No se encontró {}.", m),
+            Self::Cancelled => t!("Ejecución cancelada por el usuario.").into(),
+            Self::Solver(m) => tf!("Error del optimizador: {}", m),
+            Self::Internal(m) => tf!("Error interno: {}", m),
+        })
+    }
 }
 
 impl StatError {
@@ -88,24 +102,24 @@ impl StatError {
     pub fn hint(&self) -> Option<&'static str> {
         match self {
             Self::NotNumeric(_) => {
-                Some("Elige una columna numérica o conviértela desde la receta de transformaciones.")
+                Some(t!("Elige una columna numérica o conviértela desde la receta de transformaciones."))
             }
             Self::InsufficientData { .. } => {
-                Some("Revisa los filtros y los valores ausentes, o carga más observaciones.")
+                Some(t!("Revisa los filtros y los valores ausentes, o carga más observaciones."))
             }
             Self::SingularMatrix(_) => Some(
-                "Elimina variables redundantes o constantes; la regularización Ridge también tolera la colinealidad.",
+                t!("Elimina variables redundantes o constantes; la regularización Ridge también tolera la colinealidad."),
             ),
             Self::NotConverged(_) => {
-                Some("Estandariza las variables, simplifica el modelo o aumenta el número de observaciones.")
+                Some(t!("Estandariza las variables, simplifica el modelo o aumenta el número de observaciones."))
             }
             Self::CircularDependency(_) => {
-                Some("Reescribe las ecuaciones para que ninguna variable dependa de sí misma.")
+                Some(t!("Reescribe las ecuaciones para que ninguna variable dependa de sí misma."))
             }
             Self::ColumnNotFound(_) => {
-                Some("Comprueba el nombre: puede haber cambiado al editar la receta.")
+                Some(t!("Comprueba el nombre: puede haber cambiado al editar la receta."))
             }
-            Self::Io { .. } => Some("Comprueba que el archivo existe y que no está abierto en exclusiva."),
+            Self::Io { .. } => Some(t!("Comprueba que el archivo existe y que no está abierto en exclusiva.")),
             _ => None,
         }
     }

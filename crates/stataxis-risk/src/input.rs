@@ -1,5 +1,6 @@
 //! Probability distributions of the uncertain inputs.
 
+use stataxis_core::t;
 use rayon::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -49,13 +50,13 @@ impl InputDistribution {
             Self::Lognormal { .. } => "Lognormal",
             Self::Triangular { .. } => "Triangular",
             Self::Pert { .. } => "PERT",
-            Self::Uniform { .. } => "Uniforme",
+            Self::Uniform { .. } => t!("Uniforme"),
             Self::Beta { .. } => "Beta",
-            Self::Discrete { .. } => "Discreta",
+            Self::Discrete { .. } => t!("Discreta"),
             Self::Poisson { .. } => "Poisson",
             Self::Gamma { .. } => "Gamma",
             Self::Weibull { .. } => "Weibull",
-            Self::Exponential { .. } => "Exponencial",
+            Self::Exponential { .. } => t!("Exponencial"),
         }
     }
 
@@ -82,19 +83,19 @@ impl InputDistribution {
         match self {
             Self::Pert { min, mode, max } => {
                 if !(min.is_finite() && max.is_finite() && min < max && min <= mode && mode <= max) {
-                    return Err(StatError::invalid("PERT necesita mínimo ≤ más probable ≤ máximo, con mínimo < máximo."));
+                    return Err(StatError::invalid(t!("PERT necesita mínimo ≤ más probable ≤ máximo, con mínimo < máximo.")));
                 }
                 Ok(())
             }
             Self::Discrete { values, probabilities } => {
                 if values.is_empty() || values.len() != probabilities.len() {
-                    return Err(StatError::invalid("La distribución discreta necesita la misma cantidad de valores y probabilidades."));
+                    return Err(StatError::invalid(t!("La distribución discreta necesita la misma cantidad de valores y probabilidades.")));
                 }
                 if values.iter().any(|v| !v.is_finite())
                     || probabilities.iter().any(|p| !(p.is_finite() && *p >= 0.0))
                     || probabilities.iter().sum::<f64>() <= 0.0
                 {
-                    return Err(StatError::invalid("Las probabilidades deben ser no negativas y sumar más de cero."));
+                    return Err(StatError::invalid(t!("Las probabilidades deben ser no negativas y sumar más de cero.")));
                 }
                 Ok(())
             }
@@ -102,7 +103,7 @@ impl InputDistribution {
                 if *lambda > 0.0 && *lambda <= 1e6 {
                     Ok(())
                 } else {
-                    Err(StatError::invalid("Poisson necesita λ entre 0 y 1.000.000."))
+                    Err(StatError::invalid(t!("Poisson necesita λ entre 0 y 1.000.000.")))
                 }
             }
             _ => self.continuous().map_or(Ok(()), |d| d.validate()),

@@ -1,5 +1,6 @@
 //! Monte Carlo analysis: parameters in, displayable result out.
 
+use stataxis_core::{t, tf};
 use crate::finance::FINANCE_FUNCTIONS;
 use crate::model::{compile, Correlations, Equation, RiskInput, Simulation};
 use crate::sampling::SamplingMethod;
@@ -100,10 +101,7 @@ fn tail(sorted: &[f64], level: f64, goal: Goal) -> (f64, f64) {
 fn output_stats(v: &[f64], o: &RiskOutput) -> Result<OutputStats> {
     let mut sorted: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect();
     if sorted.len() < v.len() / 50 || sorted.len() < 20 {
-        return Err(StatError::invalid(format!(
-            "La salida «{}» no está definida en casi ningún escenario. Revisa divisiones por cero, raíces de negativos o flujos sin cambio de signo.",
-            o.title()
-        )));
+        return Err(StatError::invalid(tf!("La salida «{}» no está definida en casi ningún escenario. Revisa divisiones por cero, raíces de negativos o flujos sin cambio de signo.", o.title())));
     }
     sorted.par_sort_unstable_by(f64::total_cmp);
     let favourable = o.threshold.map(|t| {
@@ -169,30 +167,25 @@ fn check(key: &str, name: &str, status: Status, statistic: Option<f64>, explanat
 
 pub fn monte_carlo(p: &RiskParams, ctx: &RunContext) -> Result<AnalysisResult> {
     if !(MIN_ITERATIONS..=MAX_ITERATIONS).contains(&p.iterations) {
-        return Err(StatError::invalid("El número de iteraciones debe estar entre 1.000 y 250.000."));
+        return Err(StatError::invalid(t!("El número de iteraciones debe estar entre 1.000 y 250.000.")));
     }
     if p.outputs.is_empty() {
-        return Err(StatError::invalid("Elige al menos una ecuación como salida del modelo."));
+        return Err(StatError::invalid(t!("Elige al menos una ecuación como salida del modelo.")));
     }
     let outputs: Vec<String> = p.outputs.iter().map(|o| o.name.trim().to_string()).collect();
     let model = compile(&p.inputs, &p.equations, &outputs)?;
     let sim = model.simulate(&p.inputs, &outputs, p.correlations.as_ref(), p.iterations, p.sampling, ctx)?;
-    ctx.progress(0.92, "Resumiendo resultados");
+    ctx.progress(0.92, t!("Resumiendo resultados"));
     let input_names: Vec<&str> = p.inputs.iter().map(|i| i.name.as_str()).collect();
     let stats: Vec<OutputStats> = p.outputs.iter().zip(&sim.outputs).map(|(o, v)| ctx.check().and_then(|()| output_stats(v, o))).collect::<Result<_>>()?;
     let sens: Vec<Vec<Driver>> = sim.outputs.iter().map(|y| drivers(&sim, &input_names, y, ctx)).collect::<Result<_>>()?;
     ctx.check()?;
 
     let (main, s) = (&p.outputs[0], &stats[0]);
-    let mut out = AnalysisResult::new(Module::Risk, format!("Simulación de riesgo · {}", main.title()));
-    out.subtitle = format!(
-        "{} iteraciones · {} · semilla {}",
-        num(p.iterations as f64, 0),
-        if p.sampling == SamplingMethod::LatinHypercube { "hipercubo latino" } else { "Monte Carlo simple" },
-        ctx.seed
-    );
+    let mut out = AnalysisResult::new(Module::Risk, tf!("Simulación de riesgo · {}", main.title()));
+    out.subtitle = tf!("{} iteraciones · {} · semilla {}", num(p.iterations as f64, 0), if p.sampling == SamplingMethod::LatinHypercube { t!("hipercubo latino") } else { t!("Monte Carlo simple") }, ctx.seed);
     out.metrics = vec![
-        Metric::new("mean", &format!("{} medio", main.title()), s.mean),
+        Metric::new("mean", &tf!("{} medio", main.title()), s.mean),
         Metric::new("p5", "P5", quantile_sorted(&s.sorted, 0.05)),
         Metric::new("p50", "P50", quantile_sorted(&s.sorted, 0.50)),
         Metric::new("p95", "P95", quantile_sorted(&s.sorted, 0.95)),
@@ -206,9 +199,9 @@ pub fn monte_carlo(p: &RiskParams, ctx: &RunContext) -> Result<AnalysisResult> {
         );
     }
     out.metrics.extend([
-        Metric::new("var95", "VaR 95 %", loss(s.tail[0].0, main.goal)),
-        Metric::new("cvar95", "CVaR 95 %", loss(s.tail[0].1, main.goal)),
-        Metric::new("cvar99", "CVaR 99 %", loss(s.tail[1].1, main.goal)),
+        Metric::new("var95", t!("VaR 95 %"), loss(s.tail[0].0, main.goal)),
+        Metric::new("cvar95", t!("CVaR 95 %"), loss(s.tail[0].1, main.goal)),
+        Metric::new("cvar99", t!("CVaR 99 %"), loss(s.tail[1].1, main.goal)),
     ]);
 
     summary_tables(&mut out, p, &stats, &sens);
@@ -224,8 +217,8 @@ pub fn monte_carlo(p: &RiskParams, ctx: &RunContext) -> Result<AnalysisResult> {
     }
     let mut inputs = ResultTable::new(
         "inputs",
-        "Entradas simuladas",
-        &[("Entrada", Nf::Auto), ("Distribución", Nf::Auto), ("Media teórica", Nf::Auto), ("Media simulada", Nf::Auto), ("P10", Nf::Auto), ("P50", Nf::Auto), ("P90", Nf::Auto)],
+        t!("Entradas simuladas"),
+        &[(t!("Entrada"), Nf::Auto), (t!("Distribución"), Nf::Auto), (t!("Media teórica"), Nf::Auto), (t!("Media simulada"), Nf::Auto), ("P10", Nf::Auto), ("P50", Nf::Auto), ("P90", Nf::Auto)],
     )
     .section(Section::Diagnostics);
     let mut percentiles = serde_json::Map::new();
@@ -238,7 +231,7 @@ pub fn monte_carlo(p: &RiskParams, ctx: &RunContext) -> Result<AnalysisResult> {
     }
     out.tables.push(inputs);
     out.charts.push(
-        Chart::new("graph", "Grafo de dependencias", ChartData::Graph { nodes: model.nodes.clone(), edges: model.edges.clone() }).section(Section::Diagnostics),
+        Chart::new("graph", t!("Grafo de dependencias"), ChartData::Graph { nodes: model.nodes.clone(), edges: model.edges.clone() }).section(Section::Diagnostics),
     );
 
     out.assumptions = checks(p, &sim, &stats);
@@ -277,16 +270,16 @@ fn loss(v: f64, goal: Goal) -> f64 {
 fn summary_tables(out: &mut AnalysisResult, p: &RiskParams, stats: &[OutputStats], sens: &[Vec<Driver>]) {
     let mut t = ResultTable::new(
         "outputs",
-        "Resultados simulados",
+        t!("Resultados simulados"),
         &[
-            ("Salida", Nf::Auto), ("Media", Nf::Auto), ("Desv. típica", Nf::Auto), ("Mín.", Nf::Auto), ("P5", Nf::Auto), ("P10", Nf::Auto), ("P25", Nf::Auto),
-            ("P50", Nf::Auto), ("P75", Nf::Auto), ("P90", Nf::Auto), ("P95", Nf::Auto), ("Máx.", Nf::Auto), ("Umbral", Nf::Auto), ("Prob. favorable", Nf::Percent), ("Sin definir", Nf::Percent),
+            (t!("Salida"), Nf::Auto), (t!("Media"), Nf::Auto), (t!("Desv. típica"), Nf::Auto), (t!("Mín."), Nf::Auto), ("P5", Nf::Auto), ("P10", Nf::Auto), ("P25", Nf::Auto),
+            ("P50", Nf::Auto), ("P75", Nf::Auto), ("P90", Nf::Auto), ("P95", Nf::Auto), (t!("Máx."), Nf::Auto), (t!("Umbral"), Nf::Auto), (t!("Prob. favorable"), Nf::Percent), (t!("Sin definir"), Nf::Percent),
         ],
     );
     let mut r = ResultTable::new(
         "tail",
-        "Riesgo de cola",
-        &[("Salida", Nf::Auto), ("Nivel", Nf::Percent), ("Valor en la cola", Nf::Auto), ("Media en la cola", Nf::Auto), ("VaR", Nf::Auto), ("CVaR", Nf::Auto)],
+        t!("Riesgo de cola"),
+        &[(t!("Salida"), Nf::Auto), (t!("Nivel"), Nf::Percent), (t!("Valor en la cola"), Nf::Auto), (t!("Media en la cola"), Nf::Auto), ("VaR", Nf::Auto), ("CVaR", Nf::Auto)],
     );
     for (o, s) in p.outputs.iter().zip(stats) {
         let q = |p| Cell::from(quantile_sorted(&s.sorted, p));
@@ -301,8 +294,8 @@ fn summary_tables(out: &mut AnalysisResult, p: &RiskParams, stats: &[OutputStats
     out.tables.extend([t, r]);
     let mut d = ResultTable::new(
         "drivers",
-        "Sensibilidad a las entradas",
-        &[("Salida", Nf::Auto), ("Entrada", Nf::Auto), ("Spearman", Nf::Auto), ("Contribución a la varianza", Nf::Percent), ("Media con entrada baja (10 %)", Nf::Auto), ("Media con entrada alta (10 %)", Nf::Auto)],
+        t!("Sensibilidad a las entradas"),
+        &[(t!("Salida"), Nf::Auto), (t!("Entrada"), Nf::Auto), ("Spearman", Nf::Auto), (t!("Contribución a la varianza"), Nf::Percent), (t!("Media con entrada baja (10 %)"), Nf::Auto), (t!("Media con entrada alta (10 %)"), Nf::Auto)],
     );
     for (o, s) in p.outputs.iter().zip(sens) {
         for x in s.iter().take(12) {
@@ -321,16 +314,16 @@ fn output_charts(out: &mut AnalysisResult, i: usize, o: &RiskOutput, s: &OutputS
     let n = s.sorted.len() as f64;
     let mut markers = vec![Marker::x(quantile_sorted(&s.sorted, 0.05), "P5"), Marker::x(quantile_sorted(&s.sorted, 0.5), "P50"), Marker::x(quantile_sorted(&s.sorted, 0.95), "P95")];
     if let Some(t) = o.threshold {
-        markers.push(Marker::x(t, "Umbral"));
+        markers.push(Marker::x(t, t!("Umbral")));
     }
     let (cx, cy): (Vec<f64>, Vec<f64>) = (0..=400).map(|i| f64::from(i) / 400.0).map(|p| (quantile_sorted(&s.sorted, p), p)).filter(|(x, _)| *x >= lo && *x <= hi).unzip();
     out.charts.push(
         Chart::new(
             &format!("hist_{i}"),
-            format!("Distribución y probabilidad acumulada · {title}"),
-            ChartData::Histogram { edges, counts: counts.iter().map(|c| c / n).collect(), lines: vec![LineSeries::new("Acumulada", &cx, &cy).secondary()], markers },
+            tf!("Distribución y probabilidad acumulada · {}", title),
+            ChartData::Histogram { edges, counts: counts.iter().map(|c| c / n).collect(), lines: vec![LineSeries::new(t!("Acumulada"), &cx, &cy).secondary()], markers },
         )
-        .labels(title, "Frecuencia relativa"),
+        .labels(title, t!("Frecuencia relativa")),
     );
     let top: Vec<&Driver> = sens.iter().take(10).collect();
     let names: Vec<String> = top.iter().map(|d| d.name.clone()).collect();
@@ -342,8 +335,8 @@ fn output_charts(out: &mut AnalysisResult, i: usize, o: &RiskOutput, s: &OutputS
         )
         .labels(label, "")
     };
-    out.charts.push(bar("tornado", format!("Tornado · {title}"), "Correlación de Spearman", top.iter().map(|d| d.rho).collect()));
-    out.charts.push(bar("variance", format!("Contribución a la varianza · {title}"), "Contribución", top.iter().map(|d| d.share * d.rho.signum()).collect()).section(Section::Diagnostics));
+    out.charts.push(bar("tornado", tf!("Tornado · {}", title), t!("Correlación de Spearman"), top.iter().map(|d| d.rho).collect()));
+    out.charts.push(bar("variance", tf!("Contribución a la varianza · {}", title), t!("Contribución"), top.iter().map(|d| d.share * d.rho.signum()).collect()).section(Section::Diagnostics));
 }
 
 /// Running mean with its 95% confidence band.
@@ -368,17 +361,17 @@ fn convergence(o: &RiskOutput, v: &[f64]) -> Chart {
     }
     Chart::new(
         "convergence",
-        format!("Convergencia de la media · {}", o.title()),
-        ChartData::Line { series: vec![LineSeries::new("Media acumulada", &x, &y)], bands: vec![Band::new("IC 95 %", &x, &lo, &hi)], points: vec![], markers: vec![], x_axis: Default::default() },
+        tf!("Convergencia de la media · {}", o.title()),
+        ChartData::Line { series: vec![LineSeries::new(t!("Media acumulada"), &x, &y)], bands: vec![Band::new(t!("IC 95 %"), &x, &lo, &hi)], points: vec![], markers: vec![], x_axis: Default::default() },
     )
-    .labels("Iteraciones", o.title())
+    .labels(t!("Iteraciones"), o.title())
     .section(Section::Validation)
 }
 
 fn correlation_chart(sim: &Simulation, names: &[&str], c: &Correlations) -> Chart {
     let idx: Vec<usize> = c.names.iter().filter_map(|n| names.iter().position(|m| m == n)).collect();
     let values = idx.iter().map(|i| idx.iter().map(|j| if i == j { 1.0 } else { spearman(&sim.inputs[*i], &sim.inputs[*j]) }).collect()).collect();
-    Chart::new("input_correlation", "Correlación obtenida entre entradas", ChartData::Heatmap { x: c.names.clone(), y: c.names.clone(), values, min: -1.0, max: 1.0 }).section(Section::Diagnostics)
+    Chart::new("input_correlation", t!("Correlación obtenida entre entradas"), ChartData::Heatmap { x: c.names.clone(), y: c.names.clone(), values, min: -1.0, max: 1.0 }).section(Section::Diagnostics)
 }
 
 fn checks(p: &RiskParams, sim: &Simulation, stats: &[OutputStats]) -> Vec<AssumptionCheck> {
@@ -388,45 +381,36 @@ fn checks(p: &RiskParams, sim: &Simulation, stats: &[OutputStats]) -> Vec<Assump
     let relative = error / s.std.max(s.mean.abs()).max(f64::MIN_POSITIVE);
     out.push(check(
         "convergence",
-        "Convergencia",
+        t!("Convergencia"),
         if relative <= 0.015 { Status::Ok } else { Status::Warn },
         Some(error),
-        format!(
-            "Con {} iteraciones, el error de muestreo de la media es como mucho {}{}.",
-            num(p.iterations as f64, 0),
-            auto(error),
-            if relative <= 0.015 { "" } else { "; aumenta las iteraciones para afinar las colas" }
-        ),
+        tf!("Con {} iteraciones, el error de muestreo de la media es como mucho {}{}.", num(p.iterations as f64, 0), auto(error), if relative <= 0.015 { "" } else { t!("; aumenta las iteraciones para afinar las colas") }),
     ));
     let tail = (0.01 * s.sorted.len() as f64) as usize;
     out.push(check(
         "tail",
-        "Escenarios en la cola del 1 %",
+        t!("Escenarios en la cola del 1 %"),
         if tail >= 100 { Status::Ok } else { Status::Warn },
         Some(tail as f64),
-        format!("El CVaR del 99 % se apoya en {tail} escenarios{}.", if tail >= 100 { "" } else { "; con al menos 10.000 iteraciones sería más estable" }),
+        tf!("El CVaR del 99 % se apoya en {} escenarios{}.", tail, if tail >= 100 { "" } else { t!("; con al menos 10.000 iteraciones sería más estable") }),
     ));
     for (o, s) in p.outputs.iter().zip(stats).filter(|(_, s)| s.undefined > 0) {
         let share = s.undefined as f64 / p.iterations as f64;
         out.push(check(
             &format!("undefined_{}", o.name),
-            &format!("Escenarios sin valor · {}", o.title()),
+            &tf!("Escenarios sin valor · {}", o.title()),
             if share < 0.05 { Status::Warn } else { Status::Violated },
             Some(share),
-            format!(
-                "«{}» no existe en el {} de los escenarios (por ejemplo, una inversión que no se recupera o una TIR sin solución). Las estadísticas usan solo el resto; la probabilidad favorable los cuenta como desfavorables.",
-                o.title(),
-                pct(share, 1)
-            ),
+            tf!("«{}» no existe en el {} de los escenarios (por ejemplo, una inversión que no se recupera o una TIR sin solución). Las estadísticas usan solo el resto; la probabilidad favorable los cuenta como desfavorables.", o.title(), pct(share, 1)),
         ));
     }
     let correlated = p.correlations.as_ref().is_some_and(|c| c.names.len() > 1);
     if sim.repaired {
-        out.push(check("correlation", "Matriz de correlaciones", Status::Warn, None, "Las correlaciones indicadas eran incompatibles entre sí y se han sustituido por la matriz válida más próxima. Revisa la correlación obtenida.".into()));
+        out.push(check("correlation", t!("Matriz de correlaciones"), Status::Warn, None, t!("Las correlaciones indicadas eran incompatibles entre sí y se han sustituido por la matriz válida más próxima. Revisa la correlación obtenida.").into()));
     } else if !correlated && p.inputs.len() > 1 {
-        out.push(check("correlation", "Independencia entre entradas", Status::Warn, None, "Las entradas se simulan como independientes. Si algunas se mueven juntas (precio y coste, por ejemplo), añade correlaciones: el riesgo total puede cambiar.".into()));
+        out.push(check("correlation", t!("Independencia entre entradas"), Status::Warn, None, t!("Las entradas se simulan como independientes. Si algunas se mueven juntas (precio y coste, por ejemplo), añade correlaciones: el riesgo total puede cambiar.").into()));
     } else if correlated {
-        out.push(check("correlation", "Matriz de correlaciones", Status::Ok, None, "Las correlaciones son coherentes y se han aplicado con el método de Iman-Conover.".into()));
+        out.push(check("correlation", t!("Matriz de correlaciones"), Status::Ok, None, t!("Las correlaciones son coherentes y se han aplicado con el método de Iman-Conover.").into()));
     }
     out
 }
@@ -435,32 +419,17 @@ fn interpret(out: &mut AnalysisResult, p: &RiskParams, stats: &[OutputStats], se
     for (i, (o, s)) in p.outputs.iter().zip(stats).enumerate() {
         let title = o.title();
         if i < 4 {
-            out.interpretation.push(format!(
-                "{title}: media {}, con un 90 % de los escenarios entre {} y {}.",
-                auto(s.mean),
-                auto(quantile_sorted(&s.sorted, 0.05)),
-                auto(quantile_sorted(&s.sorted, 0.95))
-            ));
+            out.interpretation.push(tf!("{}: media {}, con un 90 % de los escenarios entre {} y {}.", title, auto(s.mean), auto(quantile_sorted(&s.sorted, 0.05)), auto(quantile_sorted(&s.sorted, 0.95))));
         }
         if let (Some(t), Some(f)) = (o.threshold, s.favourable) {
-            out.interpretation.push(format!(
-                "La probabilidad de que {title} {} {} es del {}.",
-                if o.goal == Goal::Higher { "supere" } else { "no pase de" },
-                auto(t),
-                pct(f, 1)
-            ));
+            out.interpretation.push(tf!("La probabilidad de que {} {} {} es del {}.", title, if o.goal == Goal::Higher { t!("supere") } else { t!("no pase de") }, auto(t), pct(f, 1)));
         }
     }
     let (o, s) = (&p.outputs[0], &stats[0]);
-    out.interpretation.push(format!(
-        "En el 5 % de escenarios más desfavorables, {} vale de media {} (en el 1 %, {}).",
-        o.title(),
-        auto(s.tail[0].1),
-        auto(s.tail[1].1)
-    ));
+    out.interpretation.push(tf!("En el 5 % de escenarios más desfavorables, {} vale de media {} (en el 1 %, {}).", o.title(), auto(s.tail[0].1), auto(s.tail[1].1)));
     let main: Vec<String> = sens[0].iter().take(3).filter(|d| d.share > 0.02).map(|d| format!("{} ({})", d.name, pct(d.share, 0))).collect();
     if !main.is_empty() {
-        out.interpretation.push(format!("La incertidumbre de {} procede sobre todo de {}.", o.title(), main.join(", ")));
+        out.interpretation.push(tf!("La incertidumbre de {} procede sobre todo de {}.", o.title(), main.join(", ")));
     }
 }
 
@@ -475,7 +444,7 @@ mod tests {
     fn stops_in_every_phase() {
         let mut p = industrial_dcf();
         p.iterations = 20_000;
-        for phase in ["Generando muestras", "Simulando escenarios", "Resumiendo resultados"] {
+        for phase in [t!("Generando muestras"), t!("Simulando escenarios"), t!("Resumiendo resultados")] {
             let ctx = RunContext::new(1);
             let cancel = ctx.cancel.clone();
             let ctx = ctx.with_progress(std::sync::Arc::new(move |_, message: &str| {
@@ -553,6 +522,6 @@ mod tests {
         p.iterations = 1_000;
         p.outputs.clear();
         assert!(monte_carlo(&p, &RunContext::default()).is_err());
-        assert!(function_signatures().iter().any(|s| s.starts_with("xirr")));
+        assert!(function_signatures().iter().any(|s| s.contains("xirr(")));
     }
 }

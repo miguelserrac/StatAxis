@@ -15,10 +15,11 @@ rayon = { workspace = true }
 calamine = { workspace = true }
 polars = { workspace = true }
 rusqlite = { workspace = true }
+rust_xlsxwriter = { workspace = true }
+schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 encoding_rs = "0.8"
 
 [dev-dependencies]
 tempfile = { workspace = true }
-rust_xlsxwriter = { workspace = true }

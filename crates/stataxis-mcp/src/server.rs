@@ -1,11 +1,13 @@
 //! MCP server: tools, resources and prompts on top of the engine.
 
+use stataxis_io::edit::TableEdit;
+use stataxis_core::{t, tf};
 use crate::engine::{Engine, RunRequest};
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, GetPromptResult, Implementation, ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams, PromptMessage,
+    CallToolResult, GetPromptResult, Implementation, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams, PromptMessage,
     ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ResourceTemplate, Role, ServerCapabilities,
     ServerConfig,
 };
@@ -15,6 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use stataxis_core::events::now_ms;
+use stataxis_core::i18n::{render_value, Lang};
 use stataxis_core::recipe::{JoinKind, JoinSpec};
 use stataxis_core::{AppEvent, DataSource, Origin, Result, ResultRecord, StatError, Status, TransformStep};
 use stataxis_models::{analysis as models, ts_analysis as series};
@@ -86,6 +89,26 @@ pub struct TransformArgs {
     /// `true` sustituye la receta completa; `false` añade los pasos al final.
     #[serde(default)]
     pub replace: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TableCreateArgs {
+    /// Nombre de la tabla.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Nombres de las columnas.
+    pub columns: Vec<String>,
+    /// Filas de valores, en el orden de las columnas. El tipo se deduce de los datos.
+    #[serde(default)]
+    pub rows: Vec<Vec<Value>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TableEditArgs {
+    /// Identificador o nombre del conjunto de datos.
+    pub dataset_id: String,
+    /// Cambios, en orden. Se aplican todos o ninguno.
+    pub edits: Vec<TableEdit>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -210,7 +233,7 @@ fn details(r: &ResultRecord, table: Option<&str>, offset: usize, limit: usize) -
     };
     let t = r.result.tables.iter().find(|t| t.id == id).ok_or_else(|| {
         let ids: Vec<&str> = r.result.tables.iter().map(|t| t.id.as_str()).collect();
-        StatError::invalid(format!("El resultado no tiene la tabla «{id}». Disponibles: {}.", ids.join(", ")))
+        StatError::invalid(tf!("El resultado no tiene la tabla «{}». Disponibles: {}.", id, ids.join(", ")))
     })?;
     let rows: Vec<_> = t.rows.iter().skip(offset).take(limit.clamp(1, MAX_ROWS)).collect();
     let next = offset + rows.len();
@@ -222,8 +245,10 @@ fn details(r: &ResultRecord, table: Option<&str>, offset: usize, limit: usize) -
     }))
 }
 
-fn error_value(e: &StatError) -> Value {
-    json!({ "error": e })
+fn error_value(e: &StatError, lang: Lang) -> Value {
+    let mut v = json!({ "error": e });
+    render_value(&mut v, lang);
+    v
 }
 
 /// Arguments kept in the activity log, shortened.
@@ -244,11 +269,12 @@ impl StatServer {
         let outcome = tokio::task::spawn_blocking(move || work(&engine)).await.unwrap_or_else(|e| Err(StatError::Internal(e.to_string())));
         let (message, result_id) = match &outcome {
             Ok(v) => (
-                v.get("title").or_else(|| v.get("name")).or_else(|| v.get("path")).and_then(Value::as_str).unwrap_or("Completado").to_string(),
+                v.get("title").or_else(|| v.get("name")).or_else(|| v.get("path")).and_then(Value::as_str).unwrap_or(t!("Completado")).to_string(),
                 v.get("result_id").and_then(Value::as_str).map(str::to_string),
             ),
             Err(e) => (e.to_string(), None),
         };
+        let (lang, message) = (self.engine.lang(), self.engine.say(message));
         self.engine.events().publish(AppEvent::McpCall {
             tool: tool.into(),
             arguments: brief(arguments),
@@ -259,15 +285,18 @@ impl StatServer {
             duration_ms: start.elapsed().as_millis() as u64,
         });
         match outcome {
-            Ok(v) => CallToolResult::structured(v),
-            Err(e) => CallToolResult::structured_error(error_value(&e)),
+            Ok(mut v) => {
+                render_value(&mut v, lang);
+                CallToolResult::structured(v)
+            }
+            Err(e) => CallToolResult::structured_error(error_value(&e, lang)),
         }
     }
 
     async fn analyse(&self, tool: &'static str, kind: &'static str, dataset_id: Option<String>, seed: Option<u64>, params: impl Serialize, ct: CancellationToken) -> CallToolResult {
         let params = match serde_json::to_value(params) {
             Ok(p) => p,
-            Err(e) => return CallToolResult::structured_error(error_value(&e.into())),
+            Err(e) => return CallToolResult::structured_error(error_value(&e.into(), self.engine.lang())),
         };
         let mut arguments = params.clone();
         if let (Value::Object(o), Some(d)) = (&mut arguments, &dataset_id) {
@@ -285,7 +314,7 @@ impl StatServer {
     }
 
     fn read(&self, uri: &str) -> Result<Value> {
-        let missing = || StatError::NotFound(format!("el recurso «{uri}»"));
+        let missing = || StatError::NotFound(tf!("el recurso «{}»", uri));
         let rest = uri.strip_prefix("stataxis://").ok_or_else(missing)?;
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let q = |k: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == k).map(|p| p.1.to_string());
@@ -344,7 +373,7 @@ fn profile(engine: &Engine, id: &str) -> Result<Value> {
 
 #[tool_router]
 impl StatServer {
-    #[tool(description = "Carga un conjunto de datos: CSV/TSV, Parquet, Excel, SQLite (solo lectura) o uno de muestra. Devuelve su identificador y el esquema.")]
+    #[tool(description = t!("Carga un conjunto de datos: CSV/TSV, Parquet, Excel, SQLite (solo lectura) o uno de muestra. Devuelve su identificador y el esquema."))]
     async fn dataset_load(&self, Parameters(a): Parameters<LoadArgs>) -> CallToolResult {
         self.call("dataset_load", json!({ "source": a.source, "name": a.name }), move |e| {
             let mut source = a.source;
@@ -352,7 +381,8 @@ impl StatServer {
                 DataSource::Csv { path, .. } | DataSource::Parquet { path } | DataSource::Excel { path, .. } | DataSource::Sqlite { path, .. } => {
                     *path = e.access().read(path)?.to_string_lossy().into_owned();
                 }
-                DataSource::Join { .. } => return Err(StatError::invalid("Usa dataset_join para cruzar conjuntos.")),
+                DataSource::Join { .. } => return Err(StatError::invalid(t!("Usa dataset_join para cruzar conjuntos."))),
+                DataSource::Table { .. } => return Err(StatError::invalid(t!("Usa table_create para crear una tabla en el proyecto."))),
                 DataSource::Sample { .. } => {}
             }
             Ok(dataset_full(&e.load(source, a.name, vec![])?))
@@ -360,7 +390,7 @@ impl StatServer {
         .await
     }
 
-    #[tool(description = "Devuelve unas pocas filas (100 como máximo) para conocer el aspecto de los datos.", annotations(read_only_hint = true))]
+    #[tool(description = t!("Devuelve unas pocas filas (100 como máximo) para conocer el aspecto de los datos."), annotations(read_only_hint = true))]
     async fn dataset_sample(&self, Parameters(a): Parameters<SampleArgs>) -> CallToolResult {
         self.call("dataset_sample", json!({ "dataset_id": a.dataset_id, "offset": a.offset, "limit": a.limit }), move |e| {
             let d = e.dataset(&a.dataset_id)?;
@@ -370,12 +400,12 @@ impl StatServer {
         .await
     }
 
-    #[tool(description = "Perfil de cada columna: tipo, ausentes, distintos, estadísticos, asimetría y atípicos.", annotations(read_only_hint = true))]
+    #[tool(description = t!("Perfil de cada columna: tipo, ausentes, distintos, estadísticos, asimetría y atípicos."), annotations(read_only_hint = true))]
     async fn dataset_profile(&self, Parameters(a): Parameters<DatasetArgs>) -> CallToolResult {
         self.call("dataset_profile", json!({ "dataset_id": a.dataset_id }), move |e| profile(e, &a.dataset_id)).await
     }
 
-    #[tool(description = "Añade pasos a la receta de transformaciones o la sustituye. Es reversible: el archivo original no cambia.")]
+    #[tool(description = t!("Añade pasos a la receta de transformaciones o la sustituye. Es reversible: el archivo original no cambia."))]
     async fn dataset_transform(&self, Parameters(a): Parameters<TransformArgs>) -> CallToolResult {
         self.call("dataset_transform", json!({ "dataset_id": a.dataset_id, "steps": a.steps, "replace": a.replace }), move |e| {
             let d = e.dataset(&a.dataset_id)?;
@@ -386,7 +416,28 @@ impl StatServer {
         .await
     }
 
-    #[tool(description = "Cruza dos conjuntos (inner, left, outer o anti). Con preview=true solo informa de las filas que casan.")]
+    #[tool(description = t!("Crea una tabla en el proyecto a partir de columnas y filas de valores."))]
+    async fn table_create(&self, Parameters(a): Parameters<TableCreateArgs>) -> CallToolResult {
+        let args = json!({ "name": a.name, "columns": a.columns, "rows": a.rows.len() });
+        self.call("table_create", args, move |e| {
+            let width = a.columns.len();
+            let header = a.columns.into_iter().map(Value::from).collect();
+            let cells = std::iter::once(header).chain(a.rows).collect();
+            Ok(dataset_full(&e.create_table(a.name, Some(width), cells, true)?))
+        })
+        .await
+    }
+
+    #[tool(description = t!("Cambia celdas, filas o columnas de un conjunto. Los datos pasan a guardarse en el proyecto y el archivo original no se modifica. Filas y columnas se numeran desde cero."))]
+    async fn table_edit(&self, Parameters(a): Parameters<TableEditArgs>) -> CallToolResult {
+        self.call("table_edit", json!({ "dataset_id": a.dataset_id, "edits": a.edits }), move |e| {
+            let d = e.dataset(&a.dataset_id)?;
+            Ok(dataset_full(&e.edit_table(&d.id, &a.edits)?))
+        })
+        .await
+    }
+
+    #[tool(description = t!("Cruza dos conjuntos (inner, left, outer o anti). Con preview=true solo informa de las filas que casan."))]
     async fn dataset_join(&self, Parameters(a): Parameters<JoinArgs>) -> CallToolResult {
         let args = json!({ "left": a.left, "right": a.right, "kind": a.kind, "left_on": a.left_on, "right_on": a.right_on, "preview": a.preview });
         self.call("dataset_join", args, move |e| {
@@ -400,7 +451,7 @@ impl StatServer {
         .await
     }
 
-    #[tool(description = "Quita un conjunto del proyecto y libera su memoria. El archivo original no se borra.")]
+    #[tool(description = t!("Quita un conjunto del proyecto y libera su memoria. El archivo original no se borra."))]
     async fn dataset_unload(&self, Parameters(a): Parameters<DatasetArgs>) -> CallToolResult {
         self.call("dataset_unload", json!({ "dataset_id": a.dataset_id }), move |e| {
             let d = e.dataset(&a.dataset_id)?;
@@ -410,103 +461,103 @@ impl StatServer {
         .await
     }
 
-    #[tool(description = "Descriptivos de columnas numéricas, opcionalmente por grupos.")]
+    #[tool(description = t!("Descriptivos de columnas numéricas, opcionalmente por grupos."))]
     async fn stats_describe(&self, Parameters(a): Parameters<Analysis<stats::DescribeParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("stats_describe", "stats.describe", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Normalidad: Shapiro-Wilk, Jarque-Bera, D'Agostino-Pearson y gráfico Q-Q.")]
+    #[tool(description = t!("Normalidad: Shapiro-Wilk, Jarque-Bera, D'Agostino-Pearson y gráfico Q-Q."))]
     async fn stats_normality(&self, Parameters(a): Parameters<Analysis<stats::NormalityParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("stats_normality", "stats.normality", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Ajusta distribuciones por máxima verosimilitud y las ordena por AIC, con KS y Anderson-Darling.")]
+    #[tool(description = t!("Ajusta distribuciones por máxima verosimilitud y las ordena por AIC, con KS y Anderson-Darling."))]
     async fn stats_fit_distribution(&self, Parameters(a): Parameters<Analysis<stats::FitParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("stats_fit_distribution", "stats.fit_distribution", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Contraste de hipótesis con tamaño del efecto y comprobación de supuestos. Con test=auto elige el contraste adecuado.")]
+    #[tool(description = t!("Contraste de hipótesis con tamaño del efecto y comprobación de supuestos. Con test=auto elige el contraste adecuado."))]
     async fn stats_hypothesis_test(&self, Parameters(a): Parameters<Analysis<stats::HypothesisParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("stats_hypothesis_test", "stats.hypothesis_test", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Matriz de correlación de Pearson, Spearman o Kendall con valores p.")]
+    #[tool(description = t!("Matriz de correlación de Pearson, Spearman o Kendall con valores p."))]
     async fn stats_correlation(&self, Parameters(a): Parameters<Analysis<stats::CorrelationParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("stats_correlation", "stats.correlation", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Regresión lineal OLS, WLS, Ridge, Lasso o ElasticNet con diagnósticos completos.")]
+    #[tool(description = t!("Regresión lineal OLS, WLS, Ridge, Lasso o ElasticNet con diagnósticos completos."))]
     async fn model_regression(&self, Parameters(a): Parameters<Analysis<models::RegressionParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("model_regression", "models.regression", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Regresión logística binaria: odds ratios, ROC/AUC y matriz de confusión.")]
+    #[tool(description = t!("Regresión logística binaria: odds ratios, ROC/AUC y matriz de confusión."))]
     async fn model_logistic(&self, Parameters(a): Parameters<Analysis<models::LogisticParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("model_logistic", "models.logistic", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Análisis de componentes principales.")]
+    #[tool(description = t!("Análisis de componentes principales."))]
     async fn model_pca(&self, Parameters(a): Parameters<Analysis<models::PcaParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("model_pca", "models.pca", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Clustering K-Means++, jerárquico o DBSCAN.")]
+    #[tool(description = t!("Clustering K-Means++, jerárquico o DBSCAN."))]
     async fn model_cluster(&self, Parameters(a): Parameters<Analysis<models::ClusterParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("model_cluster", "models.cluster", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Descompone una serie temporal en tendencia y estacionalidades, y detecta atípicos y cambios de nivel.")]
+    #[tool(description = t!("Descompone una serie temporal en tendencia y estacionalidades, y detecta atípicos y cambios de nivel."))]
     async fn ts_decompose(&self, Parameters(a): Parameters<Analysis<series::DecomposeParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("ts_decompose", "models.decompose", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Pronóstico con ARIMA/SARIMA/ARIMAX, ETS o MSTL, bandas del 80 y 95 % y validación con datos reservados.")]
+    #[tool(description = t!("Pronóstico con ARIMA/SARIMA/ARIMAX, ETS o MSTL, bandas del 80 y 95 % y validación con datos reservados."))]
     async fn ts_forecast(&self, Parameters(a): Parameters<Analysis<series::ForecastParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("ts_forecast", "models.forecast", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Volatilidad condicional GARCH(1,1) y su pronóstico.")]
+    #[tool(description = t!("Volatilidad condicional GARCH(1,1) y su pronóstico."))]
     async fn ts_garch(&self, Parameters(a): Parameters<Analysis<series::GarchParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("ts_garch", "models.garch", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Simulación de Monte Carlo: entradas con distribución, ecuaciones y resultados con percentiles, VaR/CVaR y sensibilidad. No necesita datos.")]
+    #[tool(description = t!("Simulación de Monte Carlo: entradas con distribución, ecuaciones y resultados con percentiles, VaR/CVaR y sensibilidad. No necesita datos."))]
     async fn risk_run_montecarlo(&self, Parameters(a): Parameters<Analysis<RiskParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("risk_run_montecarlo", "risk.monte_carlo", None, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Resuelve un modelo lineal o entero mixto escrito con restricciones legibles, con precios sombra y rangos de sensibilidad.")]
+    #[tool(description = t!("Resuelve un modelo lineal o entero mixto escrito con restricciones legibles, con precios sombra y rangos de sensibilidad."))]
     async fn optim_solve_lp_milp(&self, Parameters(a): Parameters<Analysis<LinearParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("optim_solve_lp_milp", "optim.linear", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Cartera de Markowitz con frontera eficiente a partir de rentabilidades o de medias y covarianzas.")]
+    #[tool(description = t!("Cartera de Markowitz con frontera eficiente a partir de rentabilidades o de medias y covarianzas."))]
     async fn optim_solve_portfolio_qp(&self, Parameters(a): Parameters<Analysis<PortfolioParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("optim_solve_portfolio_qp", "optim.portfolio", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Resuelve el mismo modelo en varios escenarios, definidos a mano o enlazados a los percentiles de una simulación.")]
+    #[tool(description = t!("Resuelve el mismo modelo en varios escenarios, definidos a mano o enlazados a los percentiles de una simulación."))]
     async fn optim_run_scenarios(&self, Parameters(a): Parameters<Analysis<ScenarioParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("optim_run_scenarios", "optim.scenarios", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = "Consulta por páginas las tablas de un resultado anterior.", annotations(read_only_hint = true))]
+    #[tool(description = t!("Consulta por páginas las tablas de un resultado anterior."), annotations(read_only_hint = true))]
     async fn result_details(&self, Parameters(a): Parameters<DetailArgs>) -> CallToolResult {
         let args = json!({ "result_id": a.result_id, "table": a.table, "offset": a.offset, "limit": a.limit });
         self.call("result_details", args, move |e| details(&*e.result(&a.result_id)?, a.table.as_deref(), a.offset, a.limit)).await
     }
 
-    #[tool(description = "Muestra un resultado en la ventana de StatAxis.")]
+    #[tool(description = t!("Muestra un resultado en la ventana de StatAxis."))]
     async fn ui_focus_result(&self, Parameters(a): Parameters<ResultArgs>) -> CallToolResult {
         self.call("ui_focus_result", json!({ "result_id": a.result_id }), move |e| {
             e.focus(&a.result_id)?;
             let open = e.events().has_listeners();
-            Ok(json!({ "result_id": a.result_id, "ui_synced": open, "message": if open { "Resultado visible en la aplicación." } else { "La aplicación no está abierta." } }))
+            Ok(json!({ "result_id": a.result_id, "ui_synced": open, "message": if open { t!("Resultado visible en la aplicación.") } else { t!("La aplicación no está abierta.") } }))
         })
         .await
     }
 
-    #[tool(description = "Exporta el informe del proyecto o los resultados indicados a HTML, Markdown, JSON o XLSX.")]
+    #[tool(description = t!("Exporta el informe del proyecto o los resultados indicados a HTML, Markdown, JSON o XLSX."))]
     async fn report_export(&self, Parameters(a): Parameters<ReportArgs>) -> CallToolResult {
         self.call("report_export", json!({ "path": a.path, "result_ids": a.result_ids }), move |e| {
             let format = match a.format {
@@ -518,10 +569,10 @@ impl StatServer {
             let path = e.access().write(&a.path)?;
             // Clients choose the content, so they must not choose the type of file.
             if path.extension().and_then(|x| x.to_str()).map(str::to_lowercase).as_deref() != Some(format.extension()) {
-                return Err(StatError::invalid(format!("El archivo debe terminar en .{}.", format.extension())));
+                return Err(StatError::invalid(tf!("El archivo debe terminar en .{}.", format.extension())));
             }
             if path.exists() && !a.overwrite {
-                return Err(StatError::invalid("El archivo ya existe. Usa overwrite=true para sustituirlo."));
+                return Err(StatError::invalid(t!("El archivo ya existe. Usa overwrite=true para sustituirlo.")));
             }
             let d = e.document(&a.result_ids, a.title.as_deref())?;
             stataxis_report::export(&d, format, &path)?;
@@ -531,59 +582,47 @@ impl StatServer {
     }
 }
 
-fn user(description: &str, text: String) -> GetPromptResult {
-    GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(description)
-}
 
 #[prompt_router]
 impl StatServer {
-    #[prompt(name = "audit_dataset", description = "Audita la calidad de un conjunto de datos antes de analizarlo.")]
+    fn user(&self, description: &str, text: String) -> GetPromptResult {
+        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, self.engine.say(text))]).with_description(self.engine.say(description))
+    }
+
+    #[prompt(name = "audit_dataset", description = t!("Audita la calidad de un conjunto de datos antes de analizarlo."))]
     async fn audit_dataset(&self, Parameters(a): Parameters<AuditArgs>) -> GetPromptResult {
-        user(
-            "Auditoría de calidad de datos",
-            format!(
-                "Audita el conjunto de datos «{}» de StatAxis.\n\n1. Llama a dataset_profile y a dataset_sample (10 filas).\n2. Señala columnas con ausentes, constantes, identificadores, tipos mal detectados, atípicos (IQR y |z| > 3) y asimetrías fuertes.\n3. Si hay columnas numéricas relevantes, ejecuta stats_correlation para detectar redundancias.\n4. Propón una receta de limpieza con dataset_transform, explica cada paso y pide confirmación antes de aplicarla.\n5. Termina con una lista de riesgos para el análisis, ordenada por gravedad. Usa solo cifras devueltas por las herramientas.",
-                a.dataset_id
-            ),
+        self.user(
+            t!("Auditoría de calidad de datos"),
+            tf!("Audita el conjunto de datos «{}» de StatAxis.\n\n1. Llama a dataset_profile y a dataset_sample (10 filas).\n2. Señala columnas con ausentes, constantes, identificadores, tipos mal detectados, atípicos (IQR y |z| > 3) y asimetrías fuertes.\n3. Si hay columnas numéricas relevantes, ejecuta stats_correlation para detectar redundancias.\n4. Propón una receta de limpieza con dataset_transform, explica cada paso y pide confirmación antes de aplicarla.\n5. Termina con una lista de riesgos para el análisis, ordenada por gravedad. Usa solo cifras devueltas por las herramientas.", a.dataset_id),
         )
     }
 
-    #[prompt(name = "compare_groups_rigorously", description = "Compara una variable entre grupos comprobando los supuestos.")]
+    #[prompt(name = "compare_groups_rigorously", description = t!("Compara una variable entre grupos comprobando los supuestos."))]
     async fn compare_groups_rigorously(&self, Parameters(a): Parameters<CompareArgs>) -> GetPromptResult {
-        user(
-            "Comparación rigurosa de grupos",
-            format!(
-                "Compara «{1}» entre los grupos de «{2}» en el conjunto «{0}».\n\n1. stats_describe con group=«{2}».\n2. stats_normality con group=«{2}».\n3. stats_hypothesis_test con test=auto. Si assumptions_warnings indica un supuesto incumplido, ejecuta la alternativa sugerida y compara ambas conclusiones.\n4. Informa del tamaño del efecto y de su intervalo, no solo del valor p, y de las comparaciones por pares si hay más de dos grupos.\n5. Explica qué se puede y qué no se puede concluir (causalidad, tamaño muestral, comparaciones múltiples).",
-                a.dataset_id, a.value, a.group
-            ),
+        self.user(
+            t!("Comparación rigurosa de grupos"),
+            tf!("Compara «{}» entre los grupos de «{}» en el conjunto «{}».\n\n1. stats_describe con group=«{}».\n2. stats_normality con group=«{}».\n3. stats_hypothesis_test con test=auto. Si assumptions_warnings indica un supuesto incumplido, ejecuta la alternativa sugerida y compara ambas conclusiones.\n4. Informa del tamaño del efecto y de su intervalo, no solo del valor p, y de las comparaciones por pares si hay más de dos grupos.\n5. Explica qué se puede y qué no se puede concluir (causalidad, tamaño muestral, comparaciones múltiples).", a.value, a.group, a.dataset_id, a.group, a.group),
         )
     }
 
-    #[prompt(name = "build_dcf_risk_model", description = "Construye un modelo de flujos descontados con riesgo.")]
+    #[prompt(name = "build_dcf_risk_model", description = t!("Construye un modelo de flujos descontados con riesgo."))]
     async fn build_dcf_risk_model(&self, Parameters(a): Parameters<DcfArgs>) -> GetPromptResult {
-        user(
-            "Modelo DCF con riesgo",
-            format!(
-                "Construye un modelo de riesgo para este proyecto: {}\n\n1. Separa entradas inciertas (inversión, precios, volúmenes, costes, tasa) de las constantes. Usa PERT o triangular si solo hay mínimo, probable y máximo.\n2. Escribe las ecuaciones de los flujos anuales. Funciones disponibles: {}.\n3. Define como resultados van (threshold 0), tir (threshold = coste de capital) y payback (goal=lower).\n4. Añade correlaciones cuando dos entradas se muevan juntas.\n5. Ejecuta risk_run_montecarlo con 10.000 iteraciones y comenta P10/P50/P90, la probabilidad de superar el umbral, CVaR 95 % y las variables que más pesan.\n6. Indica qué supuestos has fijado tú para que se puedan revisar.",
-                a.project,
-                stataxis_risk::analysis::function_signatures().join(", ")
-            ),
+        self.user(
+            t!("Modelo DCF con riesgo"),
+            tf!("Construye un modelo de riesgo para este proyecto: {}\n\n1. Separa entradas inciertas (inversión, precios, volúmenes, costes, tasa) de las constantes. Usa PERT o triangular si solo hay mínimo, probable y máximo.\n2. Escribe las ecuaciones de los flujos anuales. Funciones disponibles: {}.\n3. Define como resultados van (threshold 0), tir (threshold = coste de capital) y payback (goal=lower).\n4. Añade correlaciones cuando dos entradas se muevan juntas.\n5. Ejecuta risk_run_montecarlo con 10.000 iteraciones y comenta P10/P50/P90, la probabilidad de superar el umbral, CVaR 95 % y las variables que más pesan.\n6. Indica qué supuestos has fijado tú para que se puedan revisar.", a.project, stataxis_risk::analysis::function_signatures().join(", ")),
         )
     }
 
-    #[prompt(name = "formulate_optimization_problem", description = "Traduce un problema a un modelo de optimización y lo resuelve.")]
+    #[prompt(name = "formulate_optimization_problem", description = t!("Traduce un problema a un modelo de optimización y lo resuelve."))]
     async fn formulate_optimization_problem(&self, Parameters(a): Parameters<FormulateArgs>) -> GetPromptResult {
-        user(
-            "Formulación de un problema de optimización",
-            format!(
-                "Formula y resuelve este problema: {}\n\n1. Define las variables de decisión con su tipo (continuous, integer, binary), unidades y cotas.\n2. Escribe el objetivo y las restricciones de forma legible, por ejemplo «2*mesas + 3*sillas <= madera», y pon las cifras que puedan cambiar en parameters.\n3. Muestra la formulación y resuélvela con optim_solve_lp_milp.\n4. Si es infactible, usa la tabla conflicts con result_details para explicar qué restricciones chocan. Si no está acotado, señala la que falta.\n5. Interpreta las restricciones activas y los precios sombra con sus rangos de validez.\n6. Si hay parámetros inciertos, compáralos con optim_run_scenarios.",
-                a.problem
-            ),
+        self.user(
+            t!("Formulación de un problema de optimización"),
+            tf!("Formula y resuelve este problema: {}\n\n1. Define las variables de decisión con su tipo (continuous, integer, binary), unidades y cotas.\n2. Escribe el objetivo y las restricciones de forma legible, por ejemplo «2*mesas + 3*sillas <= madera», y pon las cifras que puedan cambiar en parameters.\n3. Muestra la formulación y resuélvela con optim_solve_lp_milp.\n4. Si es infactible, usa la tabla conflicts con result_details para explicar qué restricciones chocan. Si no está acotado, señala la que falta.\n5. Interpreta las restricciones activas y los precios sombra con sus rangos de validez.\n6. Si hay parámetros inciertos, compáralos con optim_run_scenarios.", a.problem),
         )
     }
 }
 
-const INSTRUCTIONS: &str = "Estación de trabajo estadística local. Carga datos con dataset_load, ejecuta análisis con las herramientas stats_*, model_*, ts_*, risk_* y optim_*, y consulta el detalle con result_details. Cada respuesta incluye métricas, avisos sobre supuestos e interpretación en español. Los datos no salen del equipo: solo se devuelven resúmenes y páginas de 100 filas como máximo.";
+const INSTRUCTIONS: &str = t!("Estación de trabajo estadística local. Carga datos con dataset_load, ejecuta análisis con las herramientas stats_*, model_*, ts_*, risk_* y optim_*, y consulta el detalle con result_details. Cada respuesta incluye métricas, avisos sobre supuestos e interpretación. Los datos no salen del equipo: solo se devuelven resúmenes y páginas de 100 filas como máximo.");
 
 #[tool_handler(router = self.tool_router)]
 #[prompt_handler(router = self.prompt_router)]
@@ -591,30 +630,46 @@ impl ServerHandler for StatServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().enable_prompts().build())
             .with_server_info(Implementation::new("stataxis", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+            .with_instructions(self.engine.say(INSTRUCTIONS))
+    }
+
+    async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> std::result::Result<ListToolsResult, ErrorData> {
+        let mut all = self.tool_router.list_all();
+        for t in &mut all {
+            t.description = t.description.take().map(|d| self.engine.say(d).into());
+        }
+        Ok(ListToolsResult::with_all_items(all))
+    }
+
+    async fn list_prompts(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> std::result::Result<ListPromptsResult, ErrorData> {
+        let mut all = self.prompt_router.list_all();
+        for p in &mut all {
+            p.description = p.description.take().map(|d| self.engine.say(d));
+        }
+        Ok(ListPromptsResult::with_all_items(all))
     }
 
     async fn list_resources(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> std::result::Result<ListResourcesResult, ErrorData> {
-        let item = |uri: String, name: String| Resource::new(uri, name).with_mime_type("application/json");
+        let item = |uri: String, name: String| Resource::new(uri, self.engine.say(name)).with_mime_type("application/json");
         let mut all = vec![
-            item("stataxis://datasets".into(), "Conjuntos de datos".into()),
-            item("stataxis://results".into(), "Resultados".into()),
-            item("stataxis://workspace/state".into(), "Estado del proyecto".into()),
+            item("stataxis://datasets".into(), t!("Conjuntos de datos").into()),
+            item("stataxis://results".into(), t!("Resultados").into()),
+            item("stataxis://workspace/state".into(), t!("Estado del proyecto").into()),
         ];
         for d in self.engine.datasets() {
-            all.push(item(format!("stataxis://datasets/{}/schema", d.id), format!("Esquema de {}", d.name)));
-            all.push(item(format!("stataxis://datasets/{}/profile", d.id), format!("Perfil de {}", d.name)));
+            all.push(item(format!("stataxis://datasets/{}/schema", d.id), tf!("Esquema de {}", d.name)));
+            all.push(item(format!("stataxis://datasets/{}/profile", d.id), tf!("Perfil de {}", d.name)));
         }
         all.extend(self.engine.results().into_iter().rev().take(50).map(|r| item(format!("stataxis://results/{}", r.id), r.title)));
         Ok(ListResourcesResult::with_all_items(all))
     }
 
     async fn list_resource_templates(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> std::result::Result<ListResourceTemplatesResult, ErrorData> {
-        let item = |uri: &str, name: &str| ResourceTemplate::new(uri, name).with_mime_type("application/json");
+        let item = |uri: &str, name: &str| ResourceTemplate::new(uri, self.engine.say(name)).with_mime_type("application/json");
         Ok(ListResourceTemplatesResult::with_all_items(vec![
-            item("stataxis://datasets/{id}/schema", "Esquema de un conjunto de datos"),
-            item("stataxis://datasets/{id}/profile", "Perfil de un conjunto de datos"),
-            item("stataxis://results/{id}{?table,offset,limit}", "Resultado de un análisis"),
+            item("stataxis://datasets/{id}/schema", t!("Esquema de un conjunto de datos")),
+            item("stataxis://datasets/{id}/profile", t!("Perfil de un conjunto de datos")),
+            item("stataxis://results/{id}{?table,offset,limit}", t!("Resultado de un análisis")),
         ]))
     }
 
@@ -623,7 +678,9 @@ impl ServerHandler for StatServer {
         let value = tokio::task::spawn_blocking(move || server.read(&uri))
             .await
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
-            .map_err(|e| ErrorData::resource_not_found(e.to_string(), Some(json!({ "uri": request.uri }))))?;
+            .map_err(|e| ErrorData::resource_not_found(self.engine.say(e), Some(json!({ "uri": request.uri }))))?;
+        let mut value = value;
+        render_value(&mut value, self.engine.lang());
         let contents = ResourceContents::text(value.to_string(), request.uri).with_mime_type("application/json");
         Ok(ReadResourceResult::new(vec![contents]).into())
     }

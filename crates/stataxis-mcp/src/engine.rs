@@ -1,12 +1,24 @@
 //! Workspace state: datasets, results, jobs, memory and project.
 
+mod recovery;
+mod tables;
+#[cfg(test)]
+#[path = "engine/tests.rs"]
+mod table_tests;
+
+pub use recovery::Recoverable;
+pub use tables::{FormulaPreview, Reshape};
+
+use stataxis_core::{t, tf};
 use crate::access::AccessPolicy;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use crate::run::{data_need, execute, mentioned, Data};
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stataxis_core::compute::{build_pool, default_threads};
 use stataxis_core::events::now_ms;
+use stataxis_core::i18n::{render, Lang};
 use stataxis_core::memory::{process_memory_bytes, DEFAULT_BUDGET_BYTES};
 use stataxis_core::project::{DatasetEntry, ReportBlock, SavedModel};
 use stataxis_core::recipe::JoinSpec;
@@ -22,6 +34,7 @@ use stataxis_risk::input::{Curve, InputDistribution};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -43,6 +56,13 @@ pub struct DatasetInfo {
     pub loaded: bool,
     /// Why it could not be read when the project was opened.
     pub error: Option<String>,
+    /// Columns given by a formula, which are not typed.
+    pub calculated: Vec<String>,
+    /// Changes that can be undone and done again.
+    pub undo: usize,
+    pub redo: usize,
+    /// Grows with every change of the data.
+    pub revision: u64,
 }
 
 struct Dataset {
@@ -51,6 +71,7 @@ struct Dataset {
     columns: Vec<ColumnSchema>,
     bytes: usize,
     error: Option<String>,
+    revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +83,8 @@ pub struct ResultSummary {
     pub dataset_name: Option<String>,
     pub origin: Origin,
     pub created_at: i64,
+    /// The data have changed since it was computed.
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -72,7 +95,8 @@ pub struct MemoryInfo {
     pub loaded: usize,
 }
 
-/// Editable part of the project, owned by the interface.
+/// Editable part of the project, owned by the interface. The name is empty
+/// until the project is saved for the first time or named by hand.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectState {
     pub name: String,
@@ -87,7 +111,7 @@ pub struct ProjectState {
 
 impl Default for ProjectState {
     fn default() -> Self {
-        Self { name: "Proyecto sin título".into(), seed: DEFAULT_SEED, models: vec![], report: vec![], notes: String::new() }
+        Self { name: String::new(), seed: DEFAULT_SEED, models: vec![], report: vec![], notes: String::new() }
     }
 }
 
@@ -97,6 +121,9 @@ pub struct RunRequest {
     pub params: Value,
     #[serde(default)]
     pub dataset_id: Option<String>,
+    /// Condition that the rows must meet, for example `Orden<>27&Orden<>54`.
+    #[serde(default)]
+    pub filter: Option<String>,
     #[serde(default)]
     pub seed: Option<u64>,
     /// Identifier used to report progress and to cancel.
@@ -120,6 +147,12 @@ struct Inner {
     datasets: Mutex<Vec<Dataset>>,
     /// Serialises the operations that change the list of datasets.
     editing: Mutex<()>,
+    /// Data of the tables that only exist in the project; never evicted.
+    tables: Mutex<HashMap<String, DataFrame>>,
+    histories: Mutex<HashMap<String, tables::History>>,
+    hashes: Mutex<HashMap<String, HashMap<String, u64>>>,
+    revisions: AtomicU64,
+    recovery: Mutex<Option<recovery::Session>>,
     frames: Mutex<MemoryBudget<DataFrame>>,
     profiles: Mutex<HashMap<String, Arc<Vec<ColumnProfile>>>>,
     results: Mutex<Vec<Arc<ResultRecord>>>,
@@ -127,6 +160,7 @@ struct Inner {
     jobs: Mutex<HashMap<String, CancellationToken>>,
     pool: RwLock<Arc<ThreadPool>>,
     access: RwLock<AccessPolicy>,
+    lang: RwLock<Lang>,
     events: EventBus,
 }
 
@@ -148,7 +182,7 @@ fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|p| {
         let text = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_string()));
         tracing::error!("panic in computation: {text:?}");
-        Err(StatError::Internal(text.unwrap_or_else(|| "fallo inesperado del cálculo".into())))
+        Err(StatError::Internal(text.unwrap_or_else(|| t!("fallo inesperado del cálculo").into())))
     })
 }
 
@@ -165,6 +199,11 @@ impl Engine {
         Ok(Self(Arc::new(Inner {
             datasets: Mutex::default(),
             editing: Mutex::default(),
+            tables: Mutex::default(),
+            histories: Mutex::default(),
+            hashes: Mutex::default(),
+            revisions: AtomicU64::new(1),
+            recovery: Mutex::default(),
             frames: Mutex::new(MemoryBudget::new(budget)),
             profiles: Mutex::default(),
             results: Mutex::default(),
@@ -172,6 +211,7 @@ impl Engine {
             jobs: Mutex::default(),
             pool: RwLock::new(Arc::new(build_pool(threads)?)),
             access: RwLock::default(),
+            lang: RwLock::default(),
             events: EventBus::default(),
         })))
     }
@@ -190,6 +230,20 @@ impl Engine {
 
     pub fn set_access(&self, policy: AccessPolicy) {
         *self.0.access.write().unwrap_or_else(PoisonError::into_inner) = policy;
+    }
+
+    /// Language of everything that leaves the engine.
+    pub fn lang(&self) -> Lang {
+        *self.0.lang.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_lang(&self, lang: Lang) {
+        *self.0.lang.write().unwrap_or_else(PoisonError::into_inner) = lang;
+    }
+
+    /// Final text of a message.
+    pub fn say(&self, text: impl std::fmt::Display) -> String {
+        render(&text.to_string(), self.lang()).into_owned()
     }
 
     fn pool(&self) -> Arc<ThreadPool> {
@@ -226,14 +280,31 @@ impl Engine {
 
     pub fn datasets(&self) -> Vec<DatasetInfo> {
         let frames = lock(&self.0.frames);
-        lock(&self.0.datasets).iter().map(|d| info(d, frames.contains(&d.entry.id))).collect()
+        let histories = lock(&self.0.histories);
+        lock(&self.0.datasets).iter().map(|d| info(d, frames.contains(&d.entry.id), histories.get(&d.entry.id))).collect()
+    }
+
+    fn entry(&self, id: &str) -> Result<DatasetEntry> {
+        let all = lock(&self.0.datasets);
+        all.iter().find(|d| d.entry.id == id).map(|d| d.entry.clone()).ok_or_else(|| StatError::NotFound(tf!("el conjunto de datos «{}»", id)))
+    }
+
+    fn describe(&self, entry: DatasetEntry, f: &DataFrame) -> Dataset {
+        let revision = self.0.revisions.fetch_add(1, Ordering::Relaxed);
+        Dataset { rows: f.height(), columns: stataxis_io::profile::schema(f), bytes: stataxis_io::estimated_bytes(f), error: None, revision, entry }
+    }
+
+    /// Discards what was derived from the data of a dataset.
+    fn forget(&self, id: &str) {
+        lock(&self.0.profiles).remove(id);
+        lock(&self.0.hashes).remove(id);
     }
 
     /// Accepts an identifier or a name.
     pub fn dataset(&self, key: &str) -> Result<DatasetInfo> {
         let all = self.datasets();
         let found = all.iter().find(|d| d.id == key).or_else(|| all.iter().find(|d| d.name == key));
-        found.cloned().ok_or_else(|| StatError::NotFound(format!("el conjunto de datos «{key}»")))
+        found.cloned().ok_or_else(|| StatError::NotFound(tf!("el conjunto de datos «{}»", key)))
     }
 
     /// The given dataset, or the only one there is.
@@ -244,21 +315,24 @@ impl Engine {
         let mut all = self.datasets();
         match all.len() {
             1 => Ok(all.remove(0)),
-            0 => Err(StatError::invalid("No hay ningún conjunto de datos cargado.")),
-            _ => Err(StatError::invalid("Hay varios conjuntos de datos: indica cuál quieres usar.")),
+            0 => Err(StatError::invalid(t!("No hay ningún conjunto de datos cargado."))),
+            _ => Err(StatError::invalid(t!("Hay varios conjuntos de datos: indica cuál quieres usar."))),
         }
     }
 
     pub fn load(&self, source: DataSource, name: Option<String>, recipe: Vec<TransformStep>) -> Result<DatasetInfo> {
+        let name = self.free_name(name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| self.say(default_name(&source))));
+        self.add(DatasetEntry { id: new_id("ds"), name, source, recipe, data: None })
+    }
+
+    fn add(&self, entry: DatasetEntry) -> Result<DatasetInfo> {
         let _edit = lock(&self.0.editing);
-        let name = self.free_name(name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| default_name(&source)));
-        let entry = DatasetEntry { id: new_id("ds"), name, source, recipe };
         let frame = self.compute(&entry)?;
-        let d = describe(entry, &frame);
-        let out = info(&d, true);
+        let d = self.describe(entry, &frame);
+        let out = info(&d, true, None);
         self.store(&out.id, frame);
         lock(&self.0.datasets).push(d);
-        self.log("info", format!("Cargado «{}»: {} filas y {} columnas.", out.name, out.rows, out.columns.len()));
+        self.log("info", tf!("Cargado «{}»: {} filas y {} columnas.", out.name, out.rows, out.columns.len()));
         self.0.events.publish(AppEvent::DatasetsChanged);
         Ok(out)
     }
@@ -274,10 +348,12 @@ impl Engine {
 
     /// Reads the source and applies the recipe.
     fn compute(&self, e: &DatasetEntry) -> Result<DataFrame> {
-        let base = lock(&self.0.frames).get(&base_key(&e.id));
+        let stored = matches!(e.source, DataSource::Table { .. });
+        let base = if stored { lock(&self.0.tables).get(&e.id).cloned() } else { lock(&self.0.frames).get(&base_key(&e.id)) };
         guarded(|| {
             let base = match base {
                 Some(b) => b,
+                None if stored => return Err(StatError::NotFound(t!("los datos de la tabla en el archivo del proyecto").into())),
                 None => stataxis_io::load::load(&e.source, &|id| self.frame(id))?,
             };
             if e.recipe.is_empty() {
@@ -285,7 +361,9 @@ impl Engine {
             }
             let out = stataxis_io::recipe::apply(&base, &e.recipe)?;
             // Kept so that editing the recipe does not read the file again.
-            self.store(&base_key(&e.id), base);
+            if !stored {
+                self.store(&base_key(&e.id), base);
+            }
             Ok(out)
         })
     }
@@ -300,15 +378,16 @@ impl Engine {
         if let Some(f) = lock(&self.0.frames).get(id) {
             return Ok(f);
         }
-        let entry = lock(&self.0.datasets)
-            .iter()
-            .find(|d| d.entry.id == id)
-            .map(|d| d.entry.clone())
-            .ok_or_else(|| StatError::NotFound(format!("el conjunto de datos «{id}»")))?;
-        let frame = self.compute(&entry)?;
+        let frame = self.compute(&self.entry(id)?)?;
         self.store(id, frame.clone());
         if let Some(d) = lock(&self.0.datasets).iter_mut().find(|d| d.entry.id == id) {
-            *d = describe(entry, &frame);
+            let columns = stataxis_io::profile::schema(&frame);
+            // The file may have changed on disk since it was last read.
+            if d.error.is_some() || (d.rows, &d.columns) != (frame.height(), &columns) {
+                let entry = d.entry.clone();
+                *d = self.describe(entry, &frame);
+                self.forget(id);
+            }
         }
         Ok(frame)
     }
@@ -329,20 +408,33 @@ impl Engine {
 
     /// Replaces the recipe. Nothing changes if any step or dependent join fails.
     pub fn set_recipe(&self, id: &str, recipe: Vec<TransformStep>) -> Result<DatasetInfo> {
-        self.edit(id, |e| e.recipe = recipe, false)
+        let before = self.snapshot(id)?;
+        let out = self.commit(id, |e| e.recipe = recipe, None, false)?;
+        self.remember(id, before);
+        self.dataset(&out.id)
     }
 
     /// Points a dataset to another file, keeping its recipe.
     pub fn set_source(&self, id: &str, source: DataSource) -> Result<DatasetInfo> {
-        if matches!(source, DataSource::Join { .. }) {
-            return Err(StatError::invalid("El origen debe ser un archivo o un conjunto de muestra."));
+        if matches!(source, DataSource::Join { .. } | DataSource::Table { .. }) {
+            return Err(StatError::invalid(t!("El origen debe ser un archivo o un conjunto de muestra.")));
         }
-        self.edit(id, |e| e.source = source, true)
+        self.commit(id, |e| e.source = source, Some(None), true)
     }
 
-    fn edit(&self, id: &str, change: impl FnOnce(&mut DatasetEntry), reread: bool) -> Result<DatasetInfo> {
+    /// Applies a change to a dataset and to the joins built on it, or none at
+    /// all. `table` replaces the data kept in the project.
+    fn commit(&self, id: &str, change: impl FnOnce(&mut DatasetEntry), table: Option<Option<DataFrame>>, reread: bool) -> Result<DatasetInfo> {
         let _edit = lock(&self.0.editing);
-        let old = lock(&self.0.datasets).iter().find(|d| d.entry.id == id).map(|d| d.entry.clone()).ok_or_else(|| StatError::NotFound(format!("el conjunto de datos «{id}»")))?;
+        let old = self.entry(id)?;
+        let set_table = |t: Option<DataFrame>| {
+            let mut all = lock(&self.0.tables);
+            match t {
+                Some(t) => all.insert(id.into(), t),
+                None => all.remove(id),
+            }
+        };
+        let old_table = lock(&self.0.tables).get(id).cloned();
         let mut entry = old.clone();
         change(&mut entry);
         let old_frame = lock(&self.0.frames).get(id);
@@ -353,10 +445,14 @@ impl Engine {
         if reread {
             lock(&self.0.frames).remove(&base_key(id));
         }
-        let frame = self.compute(&entry)?;
+        if let Some(t) = table {
+            set_table(t);
+        }
+        let frame = self.compute(&entry).inspect_err(|_| {
+            set_table(old_table.clone());
+        })?;
         let affected = self.dependents(id);
-        let updated = describe(entry, &frame);
-        let out = info(&updated, true);
+        let updated = self.describe(entry, &frame);
         let replace = |d: Dataset| {
             if let Some(slot) = lock(&self.0.datasets).iter_mut().find(|s| s.entry.id == d.entry.id) {
                 *slot = d;
@@ -375,34 +471,30 @@ impl Engine {
                     lock(&self.0.frames).remove(k);
                     lock(&self.0.frames).remove(&base_key(k));
                 }
+                set_table(old_table);
                 if let Some(d) = lock(&self.0.datasets).iter_mut().find(|d| d.entry.id == id) {
                     d.entry = old;
                 }
                 self.frame(id)?;
-                return Err(StatError::invalid(format!("El cambio rompe el cruce «{}»: {e}", j.name)));
+                return Err(StatError::invalid(tf!("El cambio rompe el cruce «{}»: {}", j.name, e)));
             }
         }
-        {
-            let mut profiles = lock(&self.0.profiles);
-            profiles.remove(id);
-            affected.iter().for_each(|j| {
-                profiles.remove(&j.id);
-            });
-        }
+        self.forget(id);
+        affected.iter().for_each(|j| self.forget(&j.id));
         self.0.events.publish(AppEvent::DatasetsChanged);
-        Ok(out)
+        self.dataset(id)
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(StatError::invalid("El nombre no puede estar vacío."));
+            return Err(StatError::invalid(t!("El nombre no puede estar vacío.")));
         }
         let mut all = lock(&self.0.datasets);
         if all.iter().any(|d| d.entry.name == name && d.entry.id != id) {
-            return Err(StatError::invalid(format!("Ya existe un conjunto llamado «{name}».")));
+            return Err(StatError::invalid(tf!("Ya existe un conjunto llamado «{}».", name)));
         }
-        let d = all.iter_mut().find(|d| d.entry.id == id).ok_or_else(|| StatError::NotFound(format!("el conjunto de datos «{id}»")))?;
+        let d = all.iter_mut().find(|d| d.entry.id == id).ok_or_else(|| StatError::NotFound(tf!("el conjunto de datos «{}»", id)))?;
         d.entry.name = name.into();
         drop(all);
         self.0.events.publish(AppEvent::DatasetsChanged);
@@ -413,13 +505,13 @@ impl Engine {
     pub fn unload(&self, id: &str) -> Result<()> {
         let _edit = lock(&self.0.editing);
         if let Some(d) = self.dependents(id).first() {
-            return Err(StatError::invalid(format!("«{}» se construye con este conjunto. Quítalo antes.", d.name)));
+            return Err(StatError::invalid(tf!("«{}» se construye con este conjunto. Quítalo antes.", d.name)));
         }
         let mut all = lock(&self.0.datasets);
         let before = all.len();
         all.retain(|d| d.entry.id != id);
         if all.len() == before {
-            return Err(StatError::NotFound(format!("el conjunto de datos «{id}»")));
+            return Err(StatError::NotFound(tf!("el conjunto de datos «{}»", id)));
         }
         drop(all);
         {
@@ -427,7 +519,9 @@ impl Engine {
             frames.remove(id);
             frames.remove(&base_key(id));
         }
-        lock(&self.0.profiles).remove(id);
+        lock(&self.0.tables).remove(id);
+        lock(&self.0.histories).remove(id);
+        self.forget(id);
         self.0.events.publish(AppEvent::DatasetsChanged);
         Ok(())
     }
@@ -464,7 +558,7 @@ impl Engine {
         let (a, b): (Vec<f64>, Vec<f64>) = a.into_iter().zip(b).filter(|(a, b)| a.is_finite() && b.is_finite()).unzip();
         let n = a.len() as f64;
         if a.len() < 3 {
-            return Err(StatError::insufficient("el diagrama de dispersión", 3, a.len()));
+            return Err(StatError::insufficient(t!("el diagrama de dispersión"), 3, a.len()));
         }
         let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
         let sxx: f64 = a.iter().map(|v| (v - ma).powi(2)).sum();
@@ -473,10 +567,10 @@ impl Engine {
         if sxx > 0.0 {
             let (lo, hi) = a.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(*v), h.max(*v)));
             let at = |v: f64| mb + sxy / sxx * (v - ma);
-            lines.push(LineSeries::new("Recta de mínimos cuadrados", &[lo, hi], &[at(lo), at(hi)]));
+            lines.push(LineSeries::new(t!("Recta de mínimos cuadrados"), &[lo, hi], &[at(lo), at(hi)]));
         }
-        let data = ChartData::Scatter { points: vec![PointSet::new("Observaciones", &a, &b)], lines, bands: vec![], markers: vec![], vectors: vec![] };
-        Ok(Chart::new("scatter", format!("{y} frente a {x}"), data).labels(x, y))
+        let data = ChartData::Scatter { points: vec![PointSet::new(t!("Observaciones"), &a, &b)], lines, bands: vec![], markers: vec![], vectors: vec![] };
+        Ok(Chart::new("scatter", tf!("{} frente a {}", y, x), data).labels(x, y))
     }
 
     /// Candidate input distributions for a column, best first.
@@ -496,6 +590,26 @@ impl Engine {
 
     /// Runs an analysis on the bounded pool and stores its result.
     pub fn run(&self, request: RunRequest, origin: Origin, cancel: CancellationToken) -> Result<Arc<ResultRecord>> {
+        self.launch(request, origin, cancel, false)
+    }
+
+    /// Computes a stored result again, with the same settings and the current
+    /// data. It keeps its identifier, so the report shows the new values.
+    pub fn rerun(&self, id: &str, job_id: Option<String>, cancel: CancellationToken) -> Result<Arc<ResultRecord>> {
+        let r = self.result(id)?;
+        let request = RunRequest {
+            kind: r.kind.clone(),
+            params: r.params.clone(),
+            dataset_id: r.dataset_id.clone(),
+            filter: r.filter.clone(),
+            seed: Some(r.seed),
+            job_id,
+            replace: Some(id.into()),
+        };
+        self.launch(request, r.origin, cancel, true)
+    }
+
+    fn launch(&self, request: RunRequest, origin: Origin, cancel: CancellationToken, in_place: bool) -> Result<Arc<ResultRecord>> {
         let need = data_need(&request.kind)?;
         let given = request.dataset_id.as_deref().filter(|d| !d.is_empty());
         let dataset = match need {
@@ -519,12 +633,25 @@ impl Engine {
         let ctx = RunContext::new(seed).with_cancel(cancel.clone()).with_progress(progress);
         lock(&self.0.jobs).insert(job.clone(), cancel);
         let start = Instant::now();
+        let filter = request.filter.filter(|f| !f.trim().is_empty() && dataset.is_some());
+        let mut selected = None;
+        let mut fingerprint = None;
         let outcome = (|| {
             let table = match &dataset {
                 Some(d) => {
                     let names: Vec<String> = d.columns.iter().map(|c| c.name.clone()).collect();
                     let used = mentioned(&request.params, &names);
-                    Some(if used.is_empty() { stataxis_core::Table::new(vec![]) } else { to_table(&self.frame(&d.id)?, &used)? })
+                    let mut frame = self.frame(&d.id)?;
+                    fingerprint = Some(self.fingerprint(&d.id, &request.params, filter.as_deref())?);
+                    if let Some(f) = &filter {
+                        let total = frame.height();
+                        frame = stataxis_io::formula::select(&frame, f)?;
+                        if frame.height() == 0 {
+                            return Err(StatError::invalid(t!("La selección de filas no deja ningún dato.")));
+                        }
+                        selected = Some([frame.height(), total]);
+                    }
+                    Some(if used.is_empty() { stataxis_core::Table::new(vec![]) } else { to_table(&frame, &used)? })
                 }
                 None => None,
             };
@@ -539,13 +666,16 @@ impl Engine {
                 return Err(e);
             }
         };
-        let replaced = request.replace.filter(|id| !self.is_pinned(id) && self.result(id).is_ok());
+        let replaced = request.replace.filter(|id| (in_place || !self.is_pinned(id)) && self.result(id).is_ok());
         let record = Arc::new(ResultRecord {
             id: replaced.unwrap_or_else(|| new_id("r")),
             kind: request.kind,
             params: request.params,
             dataset_id: dataset.as_ref().map(|d| d.id.clone()),
             dataset_name: dataset.map(|d| d.name),
+            filter,
+            selected,
+            fingerprint,
             seed,
             origin,
             created_at: now_ms(),
@@ -553,7 +683,7 @@ impl Engine {
             result,
         });
         self.keep(record.clone());
-        self.log("info", format!("{} terminado en {} ms (semilla {seed}).", record.result.title, record.duration_ms));
+        self.log("info", tf!("{} terminado en {} ms (semilla {}).", record.result.title, record.duration_ms, seed));
         self.0.events.publish(AppEvent::ResultAdded { result_id: record.id.clone(), kind: record.kind.clone(), title: record.result.title.clone(), origin });
         Ok(record)
     }
@@ -561,8 +691,10 @@ impl Engine {
     fn keep(&self, record: Arc<ResultRecord>) {
         let pinned = self.pinned();
         let mut all = lock(&self.0.results);
-        all.retain(|r| r.id != record.id);
-        all.push(record);
+        match all.iter_mut().find(|r| r.id == record.id) {
+            Some(slot) => *slot = record,
+            None => all.push(record),
+        }
         while all.iter().filter(|r| !pinned.contains(&r.id)).count() > MAX_RESULTS {
             match all.iter().position(|r| !pinned.contains(&r.id)) {
                 Some(i) => drop(all.remove(i)),
@@ -592,8 +724,8 @@ impl Engine {
     }
 
     pub fn results(&self) -> Vec<ResultSummary> {
-        lock(&self.0.results)
-            .iter()
+        let all = lock(&self.0.results).clone();
+        all.iter()
             .map(|r| ResultSummary {
                 id: r.id.clone(),
                 kind: r.kind.clone(),
@@ -602,17 +734,18 @@ impl Engine {
                 dataset_name: r.dataset_name.clone(),
                 origin: r.origin,
                 created_at: r.created_at,
+                stale: self.is_stale(r),
             })
             .collect()
     }
 
     pub fn result(&self, id: &str) -> Result<Arc<ResultRecord>> {
-        lock(&self.0.results).iter().find(|r| r.id == id).cloned().ok_or_else(|| StatError::NotFound(format!("el resultado «{id}»")))
+        lock(&self.0.results).iter().find(|r| r.id == id).cloned().ok_or_else(|| StatError::NotFound(tf!("el resultado «{}»", id)))
     }
 
     pub fn remove_result(&self, id: &str) -> Result<()> {
         if self.is_pinned(id) {
-            return Err(StatError::invalid("El resultado está anclado en el informe. Quítalo del informe antes."));
+            return Err(StatError::invalid(t!("El resultado está anclado en el informe. Quítalo del informe antes.")));
         }
         lock(&self.0.results).retain(|r| r.id != id);
         self.0.events.publish(AppEvent::ProjectChanged);
@@ -661,8 +794,18 @@ impl Engine {
         }
     }
 
+    /// The manifest with the tables that only exist in the project.
+    pub fn manifest_with_data(&self) -> Result<ProjectManifest> {
+        let mut m = self.manifest();
+        for e in m.datasets.iter_mut().filter(|e| matches!(e.source, DataSource::Table { .. })) {
+            let table = lock(&self.0.tables).get(&e.id).cloned();
+            e.data = table.map(|t| Ok::<_, StatError>(BASE64.encode(stataxis_io::edit::pack(&t)?))).transpose()?;
+        }
+        Ok(m)
+    }
+
     pub fn save_project(&self, path: &Path) -> Result<()> {
-        self.manifest().save(path)
+        self.manifest_with_data()?.save(path)
     }
 
     pub fn open_project(&self, path: &Path) -> Result<ProjectState> {
@@ -670,7 +813,7 @@ impl Engine {
     }
 
     pub fn new_project(&self) -> ProjectState {
-        self.open_manifest(ProjectManifest::new(ProjectState::default().name))
+        self.open_manifest(ProjectManifest::new(""))
     }
 
     /// Replaces the workspace. Files that cannot be read stay listed with the reason.
@@ -680,16 +823,28 @@ impl Engine {
         lock(&self.0.frames).clear();
         lock(&self.0.profiles).clear();
         lock(&self.0.datasets).clear();
-        for entry in m.datasets {
-            let d = match self.compute(&entry) {
+        lock(&self.0.tables).clear();
+        lock(&self.0.histories).clear();
+        lock(&self.0.hashes).clear();
+        for mut entry in m.datasets {
+            let data = entry.data.take().map(|d| {
+                let bytes = BASE64.decode(d).map_err(|e| StatError::Parse(e.to_string()))?;
+                stataxis_io::edit::unpack(bytes)
+            });
+            let data = data.transpose().map(|t| {
+                if let Some(t) = t {
+                    lock(&self.0.tables).insert(entry.id.clone(), t);
+                }
+            });
+            let d = match data.and_then(|()| self.compute(&entry)) {
                 Ok(f) => {
-                    let d = describe(entry, &f);
+                    let d = self.describe(entry, &f);
                     self.store(&d.entry.id, f);
                     d
                 }
                 Err(e) => {
-                    self.log("error", format!("No se pudo abrir «{}»: {e}", entry.name));
-                    Dataset { entry, rows: 0, columns: vec![], bytes: 0, error: Some(e.to_string()) }
+                    self.log("error", tf!("No se pudo abrir «{}»: {}", entry.name, e));
+                    Dataset { entry, rows: 0, columns: vec![], bytes: 0, error: Some(e.to_string()), revision: 0 }
                 }
             };
             lock(&self.0.datasets).push(d);
@@ -711,8 +866,10 @@ impl Engine {
                 .iter()
                 .map(|id| Ok(stataxis_report::Block::Result { record: Box::new((*self.result(id)?).clone()), comment: String::new() }))
                 .collect::<Result<_>>()?;
-            stataxis_report::Document::new(&self.project().name, blocks)
+            stataxis_report::Document::new(&Some(self.project().name).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| t!("Proyecto sin título").into()), blocks)
         };
+        d.lang = self.lang();
+        d.title = self.say(&d.title);
         if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
             d.title = t.into();
         }
@@ -722,17 +879,15 @@ impl Engine {
 
 fn default_name(s: &DataSource) -> String {
     match s {
+        DataSource::Table { .. } => t!("Tabla").into(),
         DataSource::Sample { name, .. } => name.clone(),
-        DataSource::Join { .. } => "Cruce".into(),
-        other => other.path().and_then(|p| Path::new(p).file_stem()).map_or("Datos".into(), |n| n.to_string_lossy().into_owned()),
+        DataSource::Join { .. } => t!("Cruce").into(),
+        other => other.path().and_then(|p| Path::new(p).file_stem()).map_or(t!("Datos").into(), |n| n.to_string_lossy().into_owned()),
     }
 }
 
-fn describe(entry: DatasetEntry, f: &DataFrame) -> Dataset {
-    Dataset { rows: f.height(), columns: stataxis_io::profile::schema(f), bytes: stataxis_io::estimated_bytes(f), error: None, entry }
-}
-
-fn info(d: &Dataset, loaded: bool) -> DatasetInfo {
+fn info(d: &Dataset, loaded: bool, history: Option<&tables::History>) -> DatasetInfo {
+    let (undo, redo) = history.map_or((0, 0), tables::History::counts);
     DatasetInfo {
         id: d.entry.id.clone(),
         name: d.entry.name.clone(),
@@ -744,6 +899,10 @@ fn info(d: &Dataset, loaded: bool) -> DatasetInfo {
         bytes: d.bytes,
         loaded,
         error: d.error.clone(),
+        calculated: tables::calculated(&d.entry.recipe),
+        undo,
+        redo,
+        revision: d.revision,
     }
 }
 
@@ -829,7 +988,7 @@ mod tests {
     fn missing_files_keep_the_project_usable() {
         let e = Engine::new().unwrap();
         let mut m = ProjectManifest::new("P");
-        m.datasets.push(DatasetEntry { id: "ds_x".into(), name: "x".into(), source: DataSource::Parquet { path: "/no/existe.parquet".into() }, recipe: vec![] });
+        m.datasets.push(DatasetEntry { id: "ds_x".into(), name: "x".into(), source: DataSource::Parquet { path: "/no/existe.parquet".into() }, recipe: vec![], data: None });
         e.open_manifest(m);
         assert!(e.dataset("ds_x").unwrap().error.is_some());
         let ok = e.set_source("ds_x", DataSource::Sample { name: "ventas_retail".into(), seed: None }).unwrap();

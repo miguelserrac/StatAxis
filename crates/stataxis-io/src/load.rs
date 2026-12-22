@@ -1,5 +1,6 @@
 //! Reads any supported source into a Polars frame.
 
+use stataxis_core::t;
 use crate::{datasets, excel, join, polars_err, sqlite};
 use polars::prelude::*;
 use stataxis_core::{DataSource, Result, StatError};
@@ -32,11 +33,12 @@ pub fn load(source: &DataSource, resolve: &dyn Fn(&str) -> Result<DataFrame>) ->
             check_file(path)?;
             sqlite::load(path, table.as_deref(), query.as_deref())?
         }
+        DataSource::Table { .. } => return Err(StatError::NotFound(t!("los datos de la tabla en el archivo del proyecto").into())),
         DataSource::Sample { name, seed } => datasets::generate(name, *seed)?,
         DataSource::Join { left, right, spec } => join::join(&resolve(left)?, &resolve(right)?, spec)?,
     };
     if df.width() == 0 || df.height() == 0 {
-        return Err(StatError::invalid("El origen no contiene filas de datos."));
+        return Err(StatError::invalid(t!("El origen no contiene filas de datos.")));
     }
     normalize(df)
 }
@@ -46,7 +48,7 @@ fn check_file(path: &str) -> Result<()> {
     if p.is_file() {
         Ok(())
     } else {
-        Err(StatError::io(path, "el archivo no existe o no es un archivo"))
+        Err(StatError::io(path, t!("el archivo no existe o no es un archivo")))
     }
 }
 
@@ -154,11 +156,11 @@ fn load_csv(path: &str, delimiter: Option<char>, has_header: bool) -> Result<Dat
         .and_then(|f| f.take(SNIFF_BYTES as u64).read_to_end(&mut sample))
         .map_err(|e| StatError::io(path, e))?;
     if sample.is_empty() {
-        return Err(StatError::invalid("El archivo está vacío."));
+        return Err(StatError::invalid(t!("El archivo está vacío.")));
     }
     let mut format = sniff_csv(&sample);
     if let Some(d) = delimiter {
-        format.delimiter = u8::try_from(d).map_err(|_| StatError::invalid("El delimitador debe ser un carácter ASCII."))?;
+        format.delimiter = u8::try_from(d).map_err(|_| StatError::invalid(t!("El delimitador debe ser un carácter ASCII.")))?;
     }
     let nulls = NullValues::AllColumns(["NA", "N/A", "NaN", "null", "NULL", "#N/A"].iter().map(|s| (*s).into()).collect());
     if format.encoding == "UTF-8" {

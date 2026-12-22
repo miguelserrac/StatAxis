@@ -1,4 +1,5 @@
 import type { EChartsCoreOption } from "echarts/core";
+import { locale, t } from "../lib/i18n";
 import { auto, axis, display, num } from "../lib/format";
 import type { BarSeries, Chart, ChartData, LineSeries, Marker, PointSet } from "../lib/types";
 import { alpha, FONT, MONO, seriesColor, type Palette } from "./theme";
@@ -6,7 +7,7 @@ import { alpha, FONT, MONO, seriesColor, type Palette } from "./theme";
 type Data<T extends ChartData["type"]> = Extract<ChartData, { type: T }>;
 type Any = Record<string, any>;
 
-const ROLE: Record<string, string> = { input: "Entrada", equation: "Ecuación", output: "KPI" };
+const roles = (): Record<string, string> => ({ input: t("Entrada"), equation: t("Ecuación"), output: "KPI" });
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const row = (name: string, value: string, marker = "") => `<div style="display:flex;gap:14px;justify-content:space-between"><span>${marker}${escape(name)}</span><span style="font-family:${MONO.replace(/"/g, "'")}">${value}</span></div>`;
 
@@ -112,11 +113,11 @@ function histogram(c: Chart, d: Data<"histogram">, p: Palette): Any {
   const density = d.lines.filter((l) => !l.secondary);
   const limits = { min: d.edges[0], max: d.edges[d.edges.length - 1] };
   const o = {
-    ...base(p), ...legend(p, density.length ? ["Datos", ...density.map((l) => l.name)] : []),
+    ...base(p), ...legend(p, density.length ? [t("Datos"), ...density.map((l) => l.name)] : []),
     xAxis: valueAxis(p, c.x_label, false, { ...limits, ...INNER }), yAxis: valueAxis(p, c.y_label, true, { scale: false }),
     series: [
       {
-        type: "custom", name: "Datos", data: bars, encode: { x: [0, 1], y: 2 }, itemStyle: { color: p.series[0] }, clip: true, ...markLines(p, d.markers),
+        type: "custom", name: t("Datos"), data: bars, encode: { x: [0, 1], y: 2 }, itemStyle: { color: p.series[0] }, clip: true, ...markLines(p, d.markers),
         renderItem: (_: unknown, api: Any) => {
           const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), 0]);
           return { type: "rect", shape: { x: a[0] + 0.5, y: a[1], width: Math.max(b[0] - a[0] - 1, 0.5), height: b[1] - a[1], r: [2, 2, 0, 0] }, style: { fill: p.series[0] }, emphasis: { style: { fill: alpha(p.series[0], 0.75) } } };
@@ -129,10 +130,10 @@ function histogram(c: Chart, d: Data<"histogram">, p: Palette): Any {
     const half = { left: 10, right: 18, outerBoundsMode: "same", outerBoundsContain: "all" };
     o.grid = [{ ...half, top: 14, bottom: "45%" }, { ...half, top: "60%", bottom: 8 }];
     o.xAxis = [valueAxis(p, "", false, { ...limits, axisLabel: { show: false } }), { ...o.xAxis, gridIndex: 1 }];
-    o.yAxis = [o.yAxis, valueAxis(p, "Acumulada", true, { gridIndex: 1, min: 0, max: 1, interval: 0.5, axisLabel: { formatter: (v: number) => `${num(v * 100, 0)} %` } })];
+    o.yAxis = [o.yAxis, valueAxis(p, t("Acumulada"), true, { gridIndex: 1, min: 0, max: 1, interval: 0.5, axisLabel: { formatter: (v: number) => `${num(v * 100, 0)} %` } })];
     o.series.push(...cumulative.map((l, i) => ({ ...lineOf(l, p.series[1]), xAxisIndex: 1, yAxisIndex: 1, ...(i === 0 ? markLines(p, d.markers.map((m) => ({ ...m, label: "" }))) : {}), tooltip: { show: false } })));
   }
-  o.tooltip = { ...o.tooltip, trigger: "item", formatter: (e: Any) => (e.seriesIndex === 0 ? row("Intervalo", `${auto(e.value[0])} a ${auto(e.value[1])}`) + row("Frecuencia", `${auto(e.value[2])} (${num((100 * e.value[2]) / total, 1)} %)`) : "") };
+  o.tooltip = { ...o.tooltip, trigger: "item", formatter: (e: Any) => (e.seriesIndex === 0 ? row(t("Intervalo"), t("{} a {}", auto(e.value[0]), auto(e.value[1]))) + row(t("Frecuencia"), `${auto(e.value[2])} (${num((100 * e.value[2]) / total, 1)} %)`) : "") };
   return o;
 }
 
@@ -154,7 +155,7 @@ function lines(c: Chart, d: Data<"line">, p: Palette): Any {
     formatter: (list: Any[]) => {
       if (!list.length) return "";
       const x = list[0].axisValue;
-      const head = d.x_axis === "time" ? new Date(x).toLocaleDateString("es-ES") : `${c.x_label ? `${escape(c.x_label)}: ` : ""}${auto(Number(x))}`;
+      const head = d.x_axis === "time" ? new Date(x).toLocaleDateString(locale(), { timeZone: "UTC" }) : `${c.x_label ? `${escape(c.x_label)}: ` : ""}${auto(Number(x))}`;
       return `<div style="font-weight:600;margin-bottom:2px">${head}</div>` + list.filter((e) => e.value?.[1] !== null && e.value?.[1] !== undefined).map((e) => row(e.seriesName || c.y_label, auto(e.value[1]), e.marker)).join("");
     },
   };
@@ -184,7 +185,7 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
       ...d.lines.map((l, i) => ({ ...lineOf(l, d.points.length + i < 2 ? p.series[1] : p.ink2), tooltip: { show: false } })),
       ...(d.vectors.length
         ? [{
-            type: "custom", name: "Cargas", silent: true, z: 5, data: tips,
+            type: "custom", name: t("Cargas"), silent: true, z: 5, data: tips,
             renderItem: (params: Any, api: Any) => {
               const a = api.coord([0, 0]), b = api.coord(tips[params.dataIndex]);
               // Labels of almost identical arrows are placed one above the other.
@@ -219,7 +220,7 @@ function bars(c: Chart, d: Data<"bar">, p: Palette): Any {
     series: [...d.series.map(series), ...d.lines.map((l, i) => ({ type: "line", name: l.name, data: l.values, symbolSize: 7, itemStyle: { color: seriesColor(p, d.series.length + i) }, lineStyle: { width: 2 } }))],
   } as Any;
   if (single && d.horizontal) o.grid = { ...o.grid, right: 54 };
-  o.tooltip = { ...o.tooltip, trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: alpha(p.ink3, 0.1) } }, formatter: (l: Any[]) => `<b>${escape(l[0]?.axisValueLabel ?? "")}</b>` + l.map((e) => row(e.seriesName || c.y_label || "Valor", display(e.value ?? null), e.marker)).join("") };
+  o.tooltip = { ...o.tooltip, trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: alpha(p.ink3, 0.1) } }, formatter: (l: Any[]) => `<b>${escape(l[0]?.axisValueLabel ?? "")}</b>` + l.map((e) => row(e.seriesName || c.y_label || t("Valor"), display(e.value ?? null), e.marker)).join("") };
   return o;
 }
 
@@ -228,17 +229,17 @@ function box(c: Chart, d: Data<"box">, p: Palette): Any {
   const o = {
     ...base(p), xAxis: categoryAxis(p, d.groups.map((g) => g.name), { name: c.x_label, nameLocation: "middle", nameGap: 26, nameTextStyle: { color: p.ink3, fontSize: 11 } }), yAxis: valueAxis(p, c.y_label, true),
     series: [
-      { type: "boxplot", name: "Caja", boxWidth: [12, 54], data: d.groups.map((g) => [g.low, g.q1, g.median, g.q3, g.high]), itemStyle: { color: alpha(color, 0.18), borderColor: color, borderWidth: 1.5 } },
-      { type: "scatter", name: "Atípicos", data: d.groups.flatMap((g, i) => g.outliers.map((v) => [i, v])), symbolSize: 5, itemStyle: { color: "transparent", borderColor: p.ink2, borderWidth: 1 } },
-      { type: "scatter", name: "Media", data: d.groups.map((g, i) => [i, g.mean]), symbol: "diamond", symbolSize: 8, itemStyle: { color: p.series[1], borderColor: p.surface, borderWidth: 1 } },
+      { type: "boxplot", name: t("Caja"), boxWidth: [12, 54], data: d.groups.map((g) => [g.low, g.q1, g.median, g.q3, g.high]), itemStyle: { color: alpha(color, 0.18), borderColor: color, borderWidth: 1.5 } },
+      { type: "scatter", name: t("Atípicos"), data: d.groups.flatMap((g, i) => g.outliers.map((v) => [i, v])), symbolSize: 5, itemStyle: { color: "transparent", borderColor: p.ink2, borderWidth: 1 } },
+      { type: "scatter", name: t("Media"), data: d.groups.map((g, i) => [i, g.mean]), symbol: "diamond", symbolSize: 8, itemStyle: { color: p.series[1], borderColor: p.surface, borderWidth: 1 } },
     ],
   } as Any;
   o.tooltip = {
     ...o.tooltip, trigger: "item",
     formatter: (e: Any) => {
       const g = d.groups[e.seriesType === "boxplot" ? e.dataIndex : e.value[0]];
-      if (e.seriesName === "Atípicos") return row("Atípico", auto(e.value[1]));
-      return `<b>${escape(g.name)}</b>` + ([["Media", g.mean], ["Bigote superior", g.high], ["Q3", g.q3], ["Mediana", g.median], ["Q1", g.q1], ["Bigote inferior", g.low]] as [string, number][]).map(([k, v]) => row(k, auto(v))).join("");
+      if (e.seriesName === t("Atípicos")) return row(t("Atípico"), auto(e.value[1]));
+      return `<b>${escape(g.name)}</b>` + ([[t("Media"), g.mean], [t("Bigote superior"), g.high], ["Q3", g.q3], [t("Mediana"), g.median], ["Q1", g.q1], [t("Bigote inferior"), g.low]] as [string, number][]).map(([k, v]) => row(k, auto(v))).join("");
     },
   };
   return o;
@@ -290,13 +291,13 @@ function dendrogram(c: Chart, d: Data<"dendrogram">, p: Palette): Any {
     yAxis: valueAxis(p, c.y_label, true, { ...padded([0, top]), scale: false, min: 0 }),
     series: [
       {
-        type: "custom", data: segments, encode: { x: [0, 2], y: 4 }, clip: true, tooltip: { formatter: (e: Any) => row("Distancia", auto(e.value[4])) },
+        type: "custom", data: segments, encode: { x: [0, 2], y: 4 }, clip: true, tooltip: { formatter: (e: Any) => row(t("Distancia"), auto(e.value[4])) },
         renderItem: (_: unknown, api: Any) => {
           const [a, b, t1, t2] = [api.coord([api.value(0), api.value(1)]), api.coord([api.value(2), api.value(3)]), api.coord([api.value(0), api.value(4)]), api.coord([api.value(2), api.value(4)])];
           return { type: "polyline", shape: { points: [a, t1, t2, b] }, style: { stroke: api.value(4) > d.cut ? p.ink3 : p.series[0], lineWidth: 1.25, fill: "none" } };
         },
       },
-      { type: "line", data: [], ...markLines(p, [{ axis: "y", value: d.cut, label: "Corte" }]) },
+      { type: "line", data: [], ...markLines(p, [{ axis: "y", value: d.cut, label: t("Corte") }]) },
     ],
   } as Any;
   return o;
@@ -319,7 +320,7 @@ function graph(d: Data<"graph">, p: Palette): Any {
       links: d.edges.map(([source, target]) => ({ source, target })),
     }],
   } as Any;
-  o.tooltip = { ...o.tooltip, formatter: (e: Any) => (e.dataType === "node" ? `${ROLE[e.data.role] ?? "Nodo"}: <b>${escape(e.data.name)}</b>` : "") };
+  o.tooltip = { ...o.tooltip, formatter: (e: Any) => (e.dataType === "node" ? `${roles()[e.data.role] ?? t("Nodo")}: <b>${escape(e.data.name)}</b>` : "") };
   return o;
 }
 

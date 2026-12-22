@@ -1,5 +1,6 @@
 //! Uniform designs and Iman-Conover rank correlation.
 
+use stataxis_core::t;
 use faer::Mat;
 use rayon::prelude::*;
 use schemars::JsonSchema;
@@ -42,15 +43,15 @@ pub fn uniforms(n: usize, k: usize, method: SamplingMethod, seed: u64) -> Vec<Ve
 pub fn repair_correlation(c: &[Vec<f64>]) -> Result<(Mat<f64>, bool)> {
     let k = c.len();
     if c.iter().any(|r| r.len() != k) {
-        return Err(StatError::invalid("La matriz de correlaciones debe ser cuadrada."));
+        return Err(StatError::invalid(t!("La matriz de correlaciones debe ser cuadrada.")));
     }
     for i in 0..k {
         if (c[i][i] - 1.0).abs() > 1e-9 {
-            return Err(StatError::invalid("La diagonal de la matriz de correlaciones debe valer 1."));
+            return Err(StatError::invalid(t!("La diagonal de la matriz de correlaciones debe valer 1.")));
         }
         for j in 0..i {
             if !(c[i][j].abs() <= 1.0) || (c[i][j] - c[j][i]).abs() > 1e-9 {
-                return Err(StatError::invalid("Las correlaciones deben ser simétricas y estar entre -1 y 1."));
+                return Err(StatError::invalid(t!("Las correlaciones deben ser simétricas y estar entre -1 y 1.")));
             }
         }
     }
@@ -90,8 +91,8 @@ pub fn iman_conover(columns: &mut [Vec<f64>], target: &Mat<f64>, seed: u64) -> R
         })
         .collect();
     let e = Mat::from_fn(k, k, |i, j| if i == j { 1.0 } else { m[i].iter().zip(&m[j]).map(|(a, b)| a * b).sum::<f64>() / n as f64 });
-    let f = cholesky(e.as_ref(), "la correlación de la muestra")?;
-    let p = cholesky(target.as_ref(), "la matriz de correlaciones")?;
+    let f = cholesky(e.as_ref(), t!("la correlación de la muestra"))?;
+    let p = cholesky(target.as_ref(), t!("la matriz de correlaciones"))?;
     // T = P F⁻¹, by forward substitution on the transposed system.
     let mut t = vec![vec![0.0; k]; k];
     for (i, row) in t.iter_mut().enumerate() {

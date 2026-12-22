@@ -1,5 +1,6 @@
 //! Ridge, Lasso and Elastic Net by coordinate descent on standardised data.
 
+use stataxis_core::{t, tf};
 use rayon::prelude::*;
 use stataxis_core::rng::{seeded_rng, shuffle};
 use stataxis_core::{Result, RunContext, StatError};
@@ -99,13 +100,13 @@ fn unscale(s: &Standardized, b: &[f64]) -> (Vec<f64>, f64) {
 pub fn fit(x: &[Vec<f64>], y: &[f64], l1_ratio: f64, folds: usize, n_lambdas: usize, ctx: &RunContext) -> Result<RegularizedFit> {
     let n = y.len();
     if x.is_empty() {
-        return Err(StatError::invalid("La regularización necesita al menos un predictor."));
+        return Err(StatError::invalid(t!("La regularización necesita al menos un predictor.")));
     }
     if !(2..=20).contains(&folds) || n < folds * 3 {
-        return Err(StatError::insufficient(format!("la validación cruzada con {folds} particiones"), folds.max(2) * 3, n));
+        return Err(StatError::insufficient(tf!("la validación cruzada con {} particiones", folds), folds.max(2) * 3, n));
     }
     if !(0.0..=1.0).contains(&l1_ratio) {
-        return Err(StatError::invalid("La proporción L1 debe estar entre 0 y 1."));
+        return Err(StatError::invalid(t!("La proporción L1 debe estar entre 0 y 1.")));
     }
     let all: Vec<usize> = (0..n).collect();
     let full = standardize(x, y, &all);
@@ -115,7 +116,7 @@ pub fn fit(x: &[Vec<f64>], y: &[f64], l1_ratio: f64, folds: usize, n_lambdas: us
         .map(|c| (c.iter().zip(&full.y).map(|(a, b)| a * b).sum::<f64>() / n as f64).abs())
         .fold(0.0, f64::max);
     if max_corr <= 0.0 {
-        return Err(StatError::invalid("La respuesta es constante o no guarda relación con ningún predictor."));
+        return Err(StatError::invalid(t!("La respuesta es constante o no guarda relación con ningún predictor.")));
     }
     // Ridge never reaches exactly zero, so its path starts from a larger penalty.
     let top = max_corr / l1_ratio.max(1e-3);

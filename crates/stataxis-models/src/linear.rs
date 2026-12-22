@@ -1,5 +1,6 @@
 //! Ordinary and weighted least squares with full diagnostics.
 
+use stataxis_core::t;
 use crate::formula::Design;
 use faer::Mat;
 use stataxis_core::{Result, StatError};
@@ -57,7 +58,7 @@ fn wald_f(beta: &[f64], covariance: &Mat<f64>, first: usize, context: &str) -> R
 /// inference (coefficients, F and fitted mean) to a heteroscedasticity-consistent
 /// covariance.
 pub fn fit(d: &Design, weights: Option<&[f64]>, hc3: bool, alpha: f64) -> Result<LinearFit> {
-    const CONTEXT: &str = "la regresión lineal";
+    const CONTEXT: &str = t!("la regresión lineal");
     let (n, p) = (d.n(), d.p());
     if n <= p {
         return Err(StatError::insufficient(CONTEXT, p + 1, n));
@@ -65,7 +66,7 @@ pub fn fit(d: &Design, weights: Option<&[f64]>, hc3: bool, alpha: f64) -> Result
     let w: Vec<f64> = match weights {
         Some(w) => {
             if w.len() != n || w.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
-                return Err(StatError::invalid("Los pesos deben ser positivos en todas las filas usadas por el modelo."));
+                return Err(StatError::invalid(t!("Los pesos deben ser positivos en todas las filas usadas por el modelo.")));
             }
             w.to_vec()
         }
@@ -89,7 +90,7 @@ pub fn fit(d: &Design, weights: Option<&[f64]>, hc3: bool, alpha: f64) -> Result
         d.y.iter().zip(&w).map(|(y, w)| w * y * y).sum()
     };
     if sst <= 0.0 {
-        return Err(StatError::invalid("La variable respuesta es constante."));
+        return Err(StatError::invalid(t!("La variable respuesta es constante.")));
     }
     // h_ii / w_i, the variance factor of the fitted mean.
     let quad: Vec<f64> = (0..n)

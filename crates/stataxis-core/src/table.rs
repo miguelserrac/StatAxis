@@ -136,7 +136,7 @@ impl Table {
                 })
             }
             ColumnData::Numeric(v) => Ok(factor_from_keys(
-                v.iter().map(|x| x.is_finite().then(|| OrdF64(*x))),
+                v.iter().map(|x| x.is_finite().then_some(OrdF64(*x))),
                 |k| {
                     if k.0.fract() == 0.0 && k.0.abs() < 1e15 {
                         format!("{}", k.0 as i64)

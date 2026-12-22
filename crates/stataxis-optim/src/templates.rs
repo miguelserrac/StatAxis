@@ -1,5 +1,6 @@
 //! Ready-to-run optimisation models.
 
+use stataxis_core::{t, tf};
 use crate::problem::{ConstraintSpec, LinearParams, Relation, Sense, VariableKind, VariableSpec};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -31,10 +32,10 @@ fn product_mix() -> LinearParams {
         objective: "margen_mesa*mesas + margen_silla*sillas + margen_estanteria*estanterias".into(),
         variables: vec![v("mesas", 60.0), v("sillas", 200.0), v("estanterias", 45.0)],
         constraints: vec![
-            row("Madera (m²)", "4*mesas + 1.2*sillas + 6*estanterias <= madera"),
-            row("Montaje (h)", "2*mesas + 1*sillas + 1.5*estanterias <= horas_montaje"),
-            row("Acabado (h)", "1.5*mesas + 0.5*sillas + 2*estanterias <= horas_acabado"),
-            row("Pedido mínimo de sillas", "sillas >= 40"),
+            row(t!("Madera (m²)"), "4*mesas + 1.2*sillas + 6*estanterias <= madera"),
+            row(t!("Montaje (h)"), "2*mesas + 1*sillas + 1.5*estanterias <= horas_montaje"),
+            row(t!("Acabado (h)"), "1.5*mesas + 0.5*sillas + 2*estanterias <= horas_acabado"),
+            row(t!("Pedido mínimo de sillas"), "sillas >= 40"),
         ],
         parameters: parameters(&[("margen_mesa", 95.0), ("margen_silla", 32.0), ("margen_estanteria", 110.0), ("madera", 420.0), ("horas_montaje", 210.0), ("horas_acabado", 150.0)]),
         ..Default::default()
@@ -50,7 +51,7 @@ fn shifts() -> LinearParams {
         constraints: (0..7)
             .map(|d| {
                 let working: Vec<String> = (0..5).map(|k| format!("inicio_{}", DAYS[(d + 7 - k) % 7].0)).collect();
-                row(format!("Personal {}", DAYS[d].0), format!("{} >= necesidad_{}", working.join(" + "), DAYS[d].0))
+                row(tf!("Personal {}", DAYS[d].0), format!("{} >= necesidad_{}", working.join(" + "), DAYS[d].0))
             })
             .collect(),
         parameters: DAYS.iter().map(|(d, n)| (format!("necesidad_{d}"), *n)).collect(),
@@ -64,8 +65,8 @@ fn assignment() -> LinearParams {
     const HOURS: [[f64; 4]; 4] = [[90.0, 75.0, 75.0, 80.0], [35.0, 85.0, 55.0, 65.0], [125.0, 95.0, 90.0, 105.0], [45.0, 110.0, 95.0, 115.0]];
     let name = |t: usize, p: usize| format!("{}_{}", TEAMS[t], PROJECTS[p]);
     let sum = |v: Vec<String>| v.join(" + ");
-    let mut constraints: Vec<ConstraintSpec> = (0..4).map(|t| row(format!("Un proyecto para {}", TEAMS[t]), format!("{} <= 1", sum((0..4).map(|p| name(t, p)).collect())))).collect();
-    constraints.extend((0..4).map(|p| row(format!("Cubrir {}", PROJECTS[p]), format!("{} = 1", sum((0..4).map(|t| name(t, p)).collect())))));
+    let mut constraints: Vec<ConstraintSpec> = (0..4).map(|t| row(tf!("Un proyecto para {}", TEAMS[t]), format!("{} <= 1", sum((0..4).map(|p| name(t, p)).collect())))).collect();
+    constraints.extend((0..4).map(|p| row(tf!("Cubrir {}", PROJECTS[p]), format!("{} = 1", sum((0..4).map(|t| name(t, p)).collect())))));
     LinearParams {
         sense: Sense::Minimize,
         variables: (0..16).map(|k| variable(name(k / 4, k % 4), VariableKind::Binary, HOURS[k / 4][k % 4])).collect(),
@@ -80,9 +81,9 @@ fn transport() -> LinearParams {
     const COST: [[f64; 4]; 3] = [[4.0, 6.1, 6.3, 8.6], [3.2, 3.0, 3.1, 8.0], [4.0, 5.9, 2.3, 5.3]];
     let name = |p: usize, c: usize| format!("{}_{}", PLANTS[p].0, CITIES[c].0);
     let mut constraints: Vec<ConstraintSpec> = (0..3)
-        .map(|p| row(format!("Oferta {}", PLANTS[p].0), format!("{} <= oferta_{}", (0..4).map(|c| name(p, c)).collect::<Vec<_>>().join(" + "), PLANTS[p].0)))
+        .map(|p| row(tf!("Oferta {}", PLANTS[p].0), format!("{} <= oferta_{}", (0..4).map(|c| name(p, c)).collect::<Vec<_>>().join(" + "), PLANTS[p].0)))
         .collect();
-    constraints.extend((0..4).map(|c| row(format!("Demanda {}", CITIES[c].0), format!("{} >= demanda_{}", (0..3).map(|p| name(p, c)).collect::<Vec<_>>().join(" + "), CITIES[c].0))));
+    constraints.extend((0..4).map(|c| row(tf!("Demanda {}", CITIES[c].0), format!("{} >= demanda_{}", (0..3).map(|p| name(p, c)).collect::<Vec<_>>().join(" + "), CITIES[c].0))));
     LinearParams {
         sense: Sense::Minimize,
         variables: (0..12).map(|k| variable(name(k / 4, k % 4), VariableKind::Continuous, COST[k / 4][k % 4])).collect(),
@@ -103,18 +104,18 @@ fn budget() -> LinearParams {
     LinearParams {
         sense: Sense::Maximize,
         variables: ITEMS.iter().map(|i| variable(i.0, VariableKind::Binary, i.1)).collect(),
-        constraints: vec![table("Presupuesto (miles €)", 0, 800.0), table("Personas disponibles", 1, 20.0), row("La expansión requiere CRM", "Expansion_Portugal <= CRM")],
+        constraints: vec![table(t!("Presupuesto (miles €)"), 0, 800.0), table(t!("Personas disponibles"), 1, 20.0), row(t!("La expansión requiere CRM"), "Expansion_Portugal <= CRM")],
         ..Default::default()
     }
 }
 
 pub fn all() -> Vec<Template> {
     vec![
-        Template { id: "mezcla_produccion", title: "Mezcla de producción", description: "Cuánto fabricar de cada producto para maximizar el margen con recursos limitados.", params: product_mix() },
-        Template { id: "planificacion_turnos", title: "Planificación de turnos", description: "Mínimo personal con turnos de cinco días seguidos que cubre la necesidad diaria.", params: shifts() },
-        Template { id: "asignacion_recursos", title: "Asignación de recursos", description: "Un equipo por proyecto con el menor número total de horas.", params: assignment() },
-        Template { id: "transporte", title: "Transporte de coste mínimo", description: "Envíos de plantas a ciudades que cubren la demanda al menor coste.", params: transport() },
-        Template { id: "seleccion_proyectos", title: "Selección de proyectos", description: "Cartera de inversiones con presupuesto, personal y dependencias.", params: budget() },
+        Template { id: "mezcla_produccion", title: t!("Mezcla de producción"), description: t!("Cuánto fabricar de cada producto para maximizar el margen con recursos limitados."), params: product_mix() },
+        Template { id: "planificacion_turnos", title: t!("Planificación de turnos"), description: t!("Mínimo personal con turnos de cinco días seguidos que cubre la necesidad diaria."), params: shifts() },
+        Template { id: "asignacion_recursos", title: t!("Asignación de recursos"), description: t!("Un equipo por proyecto con el menor número total de horas."), params: assignment() },
+        Template { id: "transporte", title: t!("Transporte de coste mínimo"), description: t!("Envíos de plantas a ciudades que cubren la demanda al menor coste."), params: transport() },
+        Template { id: "seleccion_proyectos", title: t!("Selección de proyectos"), description: t!("Cartera de inversiones con presupuesto, personal y dependencias."), params: budget() },
     ]
 }
 
@@ -136,7 +137,7 @@ mod tests {
         assert!((get("asignacion_recursos").metric("objective").unwrap() - 275.0).abs() < 1e-6);
         for t in all() {
             let r = linear(&t.params, None, &RunContext::default()).unwrap();
-            assert_eq!(r.metrics.iter().find(|m| m.key == "status").unwrap().value, "Óptimo".into(), "{}", t.id);
+            assert_eq!(r.metrics.iter().find(|m| m.key == "status").unwrap().value, t!("Óptimo").into(), "{}", t.id);
             assert!(r.assumptions.iter().all(|a| a.key != "feasibility" || a.status == stataxis_core::Status::Ok));
         }
         // Transport is degenerate or not, but the basis must be recovered.

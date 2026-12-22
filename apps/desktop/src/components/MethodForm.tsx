@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../lib/i18n";
 import { call } from "../lib/api";
 import { num, parseNumber, quoted } from "../lib/format";
 import { columnsOf, METHODS, type Field } from "../lib/methods";
@@ -24,17 +25,16 @@ function FormulaField({ value, dataset, onChange }: { value: string; dataset: Da
   };
   return (
     <>
-      <textarea ref={ref} aria-label="Fórmula" rows={3} spellCheck={false} className="field num text-[12px]" placeholder="y ~ x1 + x2 + x1:x2 + C(grupo)" value={value} onChange={(e) => onChange(e.target.value)} />
+      <textarea ref={ref} aria-label={t("Fórmula")} rows={3} spellCheck={false} className="field num text-[12px]" placeholder={t("y ~ x1 + x2 + x1:x2 + C(grupo)")} value={value} onChange={(e) => onChange(e.target.value)} />
       <div className="mt-1.5 flex max-h-28 flex-wrap gap-1 overflow-y-auto">
         {dataset?.columns.map((c) => (
-          <button key={c.name} type="button" className="max-w-full truncate rounded-sm border border-line bg-subtle px-1.5 py-px text-[11.5px] hover:border-line-strong hover:bg-hover" title="Insertar en la fórmula" onClick={() => insert(c.name, c.kind === "number" || c.kind === "integer")}>
+          <button key={c.name} type="button" className="max-w-full truncate rounded-sm border border-line bg-subtle px-1.5 py-px text-[11.5px] hover:border-line-strong hover:bg-hover" title={t("Insertar en la fórmula")} onClick={() => insert(c.name, c.kind === "number" || c.kind === "integer")}>
             {c.name}
           </button>
         ))}
       </div>
       <p className="mt-1.5 text-[11px] leading-snug text-ink-3">
-        <span className="num">a:b</span> interacción, <span className="num">C(x)</span> categórica, <span className="num">I(x^2)</span> y <span className="num">log(x)</span> transformaciones, <span className="num">- 1</span> sin constante.
-      </p>
+        {t("a:b interacción, C(x) categórica, I(x^2) y log(x) transformaciones, - 1 sin constante.")}</p>
     </>
   );
 }
@@ -50,7 +50,7 @@ function Levels({ params, dataset, value, onChange }: { params: Json; dataset: D
       live = false;
     };
   }, [dataset?.id, params.group]);
-  if (levels.length < 3) return <p className="text-[11.5px] text-ink-3">El factor no tiene más de dos niveles.</p>;
+  if (levels.length < 3) return <p className="text-[11.5px] text-ink-3">{t("El factor no tiene más de dos niveles.")}</p>;
   return <MultiPick options={levels} value={value} onChange={(v) => onChange(v.slice(-2))} max={120} />;
 }
 
@@ -64,9 +64,7 @@ function OrderField({ value, onChange }: { value: Json | null; onChange: (v: Jso
   );
   return (
     <>
-      <Check checked={!value} onChange={(on) => onChange(on ? null : o)}>
-        Buscar los mejores órdenes
-      </Check>
+      <Check checked={!value} onChange={(on) => onChange(on ? null : o)}>{t("Buscar los mejores órdenes")}</Check>
       {value && (
         <>
           <div className="mt-2 grid grid-cols-3 gap-1.5">
@@ -77,7 +75,7 @@ function OrderField({ value, onChange }: { value: Json | null; onChange: (v: Jso
             {cell("sd", "D", 1)}
             {cell("sq", "Q", 2)}
           </div>
-          <div className="mt-1.5">{cell("period", "Periodo estacional", 366)}</div>
+          <div className="mt-1.5">{cell("period", t("Periodo estacional"), 366)}</div>
         </>
       )}
     </>
@@ -111,7 +109,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
     switch (f.type) {
       case "column": {
         const names = columnsOf(dataset, f.accept ?? "any").map((c): [string, string] => [c, c]);
-        return <Select label={f.label} value={value ?? ""} options={f.optional ? [["", "Ninguna"], ...names] : names} onChange={(v) => set(v || null)} />;
+        return <Select label={f.label} value={value ?? ""} options={f.optional ? [["", t("Ninguna")], ...names] : names} onChange={(v) => set(v || null)} />;
       }
       case "columns":
         return <MultiPick options={columnsOf(dataset, f.accept ?? "any")} value={value ?? []} onChange={set} />;

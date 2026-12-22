@@ -1,5 +1,6 @@
 //! Ready-to-run models.
 
+use stataxis_core::t;
 use crate::analysis::{Goal, RiskOutput, RiskParams};
 use crate::input::InputDistribution as D;
 use crate::model::{Correlations, Equation, RiskInput};
@@ -50,12 +51,12 @@ pub fn industrial_dcf() -> RiskParams {
         ],
         equations,
         outputs: vec![
-            output("van", "VAN", Some(0.0), Goal::Higher),
-            output("tir", "TIR", Some(0.09), Goal::Higher),
-            output("tirm", "TIR modificada", Some(0.09), Goal::Higher),
-            output("payback", "Payback (años)", Some(6.0), Goal::Lower),
-            output("beneficio_neto", "Beneficio neto acumulado", Some(0.0), Goal::Higher),
-            output("flujo_caja_total", "Flujo de caja acumulado", Some(0.0), Goal::Higher),
+            output("van", t!("VAN"), Some(0.0), Goal::Higher),
+            output("tir", t!("TIR"), Some(0.09), Goal::Higher),
+            output("tirm", t!("TIR modificada"), Some(0.09), Goal::Higher),
+            output("payback", t!("Payback (años)"), Some(6.0), Goal::Lower),
+            output("beneficio_neto", t!("Beneficio neto acumulado"), Some(0.0), Goal::Higher),
+            output("flujo_caja_total", t!("Flujo de caja acumulado"), Some(0.0), Goal::Higher),
         ],
         correlations: Some(Correlations {
             names: vec!["precio_venta".into(), "volumen".into(), "coste_variable_unitario".into()],

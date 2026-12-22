@@ -1,11 +1,12 @@
 //! Commands of the desktop interface, independent of any window toolkit.
 
+use stataxis_core::{t, tf};
 use crate::engine::{Engine, ProjectState, RunRequest};
 use crate::run::parse;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use stataxis_core::recipe::JoinSpec;
-use stataxis_core::{DataSource, Origin, Result, StatError, TransformStep};
+use stataxis_core::{i18n, DataSource, Origin, Result, StatError, TransformStep};
 use stataxis_risk::input::InputDistribution;
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
@@ -49,12 +50,21 @@ fn inspect(path: &str) -> Result<Value> {
             v["type"] = "sqlite".into();
             v["tables"] = json!(stataxis_io::sqlite::tables(path)?);
         }
-        _ => return Err(StatError::invalid("Formato no admitido. Usa CSV, TSV, Parquet, Excel o SQLite.")),
+        _ => return Err(StatError::invalid(t!("Formato no admitido. Usa CSV, TSV, Parquet, Excel o SQLite."))),
     }
     Ok(v)
 }
 
-/// Runs a command; it blocks, so call it from a worker thread.
+/// Runs a command and writes the answer, or the error, in the language of the
+/// engine. It blocks, so call it from a worker thread.
+pub fn handle(engine: &Engine, command: &str, args: &Value) -> std::result::Result<Value, Value> {
+    let mut answer = dispatch(engine, command, args).map_err(|e| json!(e));
+    let (Ok(v) | Err(v)) = &mut answer;
+    i18n::render_value(v, engine.lang());
+    answer
+}
+
+/// Like [`handle`], with the messages still to be translated.
 pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
     match command {
         "catalog" => out(json!({
@@ -63,6 +73,7 @@ pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
             "optimization_templates": stataxis_optim::templates::all(),
             "risk_template": stataxis_risk::template::industrial_dcf(),
             "functions": stataxis_risk::analysis::function_signatures(),
+            "formulas": stataxis_io::formula::catalog(engine.lang()),
         })),
         "workspace" => out(json!({ "datasets": engine.datasets(), "results": engine.results(), "project": engine.project(), "memory": engine.memory() })),
         "datasets" => out(engine.datasets()),
@@ -96,6 +107,160 @@ pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
             let a: A = parse(args)?;
             out(engine.set_recipe(&a.id, a.recipe)?)
         }
+        "table_create" => {
+            #[derive(Deserialize)]
+            struct A {
+                #[serde(default)]
+                name: Option<String>,
+                #[serde(default)]
+                columns: Option<usize>,
+                /// Text copied from a spreadsheet.
+                #[serde(default)]
+                text: Option<String>,
+            }
+            let a: A = parse(args)?;
+            let cells = a.text.map(|t| stataxis_io::edit::parse_clipboard(&t)).unwrap_or_default();
+            out(engine.create_table(a.name, a.columns, cells, false)?)
+        }
+        "table_edit" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                edits: Vec<stataxis_io::edit::TableEdit>,
+            }
+            let a: A = parse(args)?;
+            out(engine.edit_table(&a.id, &a.edits)?)
+        }
+        "table_paste" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                row: usize,
+                column: usize,
+                text: String,
+            }
+            let a: A = parse(args)?;
+            let cells = stataxis_io::edit::parse_clipboard(&a.text);
+            let size = [cells.len(), cells.iter().map(Vec::len).max().unwrap_or(0)];
+            let dataset = engine.edit_table(&a.id, &[stataxis_io::edit::TableEdit::Write { row: a.row, column: a.column, cells, header: false }])?;
+            out(json!({ "dataset": dataset, "size": size }))
+        }
+        "table_copy" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                row: usize,
+                column: usize,
+                rows: usize,
+                columns: usize,
+                #[serde(default)]
+                header: bool,
+            }
+            let a: A = parse(args)?;
+            out(engine.copy_cells(&a.id, a.row, a.column, a.rows, a.columns, a.header)?)
+        }
+        "table_freeze" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                column: String,
+            }
+            let a: A = parse(args)?;
+            out(engine.freeze_column(&a.id, &a.column)?)
+        }
+        "table_derive" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                name: String,
+                expression: String,
+            }
+            let a: A = parse(args)?;
+            out(engine.derive_column(&a.id, &a.name, &a.expression)?)
+        }
+        "formula_check" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                #[serde(default)]
+                name: Option<String>,
+                expression: String,
+            }
+            let a: A = parse(args)?;
+            out(engine.check_formula(&a.id, a.name.as_deref(), &a.expression)?)
+        }
+        "filter_check" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                condition: String,
+            }
+            let a: A = parse(args)?;
+            out(engine.check_filter(&a.id, &a.condition)?)
+        }
+        "table_levels" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                columns: Vec<String>,
+            }
+            let a: A = parse(args)?;
+            out(engine.levels(&a.id, &a.columns)?)
+        }
+        "table_box_cox" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                column: String,
+            }
+            let a: A = parse(args)?;
+            out(engine.box_cox(&a.id, &a.column)?)
+        }
+        "table_find" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                search: stataxis_io::reshape::Search,
+            }
+            let a: A = parse(args)?;
+            let (cells, total) = engine.find(&a.id, &a.search)?;
+            out(json!({ "cells": cells, "total": total }))
+        }
+        "table_reshape" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                how: crate::engine::Reshape,
+                #[serde(default)]
+                name: Option<String>,
+            }
+            let a: A = parse(args)?;
+            out(engine.reshape(&a.id, &a.how, a.name)?)
+        }
+        "table_export" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                path: String,
+                #[serde(default)]
+                xlsx: bool,
+            }
+            let a: A = parse(args)?;
+            engine.export_table(&a.id, Path::new(&a.path), a.xlsx)?;
+            Ok(Value::Null)
+        }
+        "result_savable" => out(engine.savable(&parse::<Id>(args)?.id)?),
+        "result_save_columns" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                columns: Vec<String>,
+            }
+            let a: A = parse(args)?;
+            out(engine.save_columns(&a.id, &a.columns)?)
+        }
+        "table_undo" => out(engine.undo(&parse::<Id>(args)?.id)?),
+        "table_redo" => out(engine.redo(&parse::<Id>(args)?.id)?),
         "dataset_source" => {
             #[derive(Deserialize)]
             struct A {
@@ -163,6 +328,16 @@ pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
         }
         "model_import" => out(stataxis_optim::formats::import(&parse::<PathArg>(args)?.path)?),
         "run" => out(engine.run(parse::<RunRequest>(args)?, Origin::Gui, CancellationToken::new())?.as_ref()),
+        "rerun" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                #[serde(default)]
+                job_id: Option<String>,
+            }
+            let a: A = parse(args)?;
+            out(engine.rerun(&a.id, a.job_id, CancellationToken::new())?.as_ref())
+        }
         "cancel" => out(engine.cancel(&parse::<Id>(args)?.id)),
         "result" => out(engine.result(&parse::<Id>(args)?.id)?.as_ref()),
         "result_remove" => {
@@ -179,6 +354,26 @@ pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
         "project_open" => out(engine.open_project(Path::new(&parse::<PathArg>(args)?.path))?),
         "project_save" => {
             engine.save_project(Path::new(&parse::<PathArg>(args)?.path))?;
+            engine.forget_autosave();
+            Ok(Value::Null)
+        }
+        "autosave" => {
+            #[derive(Deserialize)]
+            struct A {
+                #[serde(default)]
+                path: Option<String>,
+            }
+            engine.autosave(parse::<A>(args)?.path)?;
+            Ok(Value::Null)
+        }
+        "autosave_forget" => {
+            engine.forget_autosave();
+            Ok(Value::Null)
+        }
+        "recovery_list" => out(engine.recoverable()),
+        "recovery_open" => out(engine.recover(&parse::<Id>(args)?.id)?.1),
+        "recovery_discard" => {
+            engine.discard_recovery(&parse::<Id>(args)?.id)?;
             Ok(Value::Null)
         }
         "report_html" => {
@@ -197,7 +392,7 @@ pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
             stataxis_report::export(&engine.document(&a.results, None)?, a.format, Path::new(&a.path))?;
             Ok(Value::Null)
         }
-        _ => Err(StatError::Internal(format!("orden desconocida: {command}"))),
+        _ => Err(StatError::Internal(tf!("orden desconocida: {}", command))),
     }
 }
 

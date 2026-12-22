@@ -35,7 +35,7 @@ fn sample() -> Document {
         ChartData::Dendrogram { labels: vec![], merges: vec![], cut: 0.0 },
     ];
     a.charts = data.into_iter().enumerate().map(|(i, d)| Chart::new(&format!("c{i}"), "Gráfico", d).labels("x", "y")).collect();
-    let r = ResultRecord { id: "r1".into(), kind: "stats.x".into(), params: serde_json::json!({}), dataset_id: None, dataset_name: Some("datos".into()), seed: 7, origin: Origin::Gui, created_at: 0, duration_ms: 1, result: a };
+    let r = ResultRecord { id: "r1".into(), kind: "stats.x".into(), params: serde_json::json!({}), dataset_id: None, dataset_name: Some("datos".into()), filter: None, selected: None, fingerprint: None, seed: 7, origin: Origin::Gui, created_at: 0, duration_ms: 1, result: a };
     let block = Block::Result { record: Box::new(r), comment: "Comentario".into() };
     Document::new("Informe", vec![Block::Heading { text: "Sección".into() }, block.clone(), Block::Note { text: "Nota".into() }, block])
 }

@@ -1,6 +1,7 @@
 //! Stdio bridge. Forwards every call to the open application so that results
 //! appear live, and falls back to an engine of its own when it is closed.
 
+use stataxis_core::t;
 use crate::http::{HEALTH_PATH, MCP_PATH};
 use crate::{server::StatServer, Engine};
 use rmcp::model::{
@@ -72,7 +73,7 @@ impl Bridge {
         let client = reqwest::Client::builder().no_proxy().pool_max_idle_per_host(0).build().map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         let service = ().serve(StreamableHttpClientTransport::with_client(client, config)).await.map_err(|e| {
             tracing::warn!("cannot connect to the application: {e}");
-            ErrorData::internal_error("StatAxis está abierto pero ha rechazado la conexión. Comprueba el token de acceso (--token o STATAXIS_MCP_TOKEN).", None)
+            ErrorData::internal_error(self.engine.say(t!("StatAxis está abierto pero ha rechazado la conexión. Comprueba el token de acceso (--token o STATAXIS_MCP_TOKEN).")), None)
         })?;
         let peer = service.peer().clone();
         *slot = Some(service);
@@ -88,7 +89,7 @@ impl Bridge {
         if let Some(r) = self.remote.lock().await.take() {
             let _ = r.cancel().await;
         }
-        ErrorData::internal_error("Se perdió la conexión con StatAxis. La próxima llamada volverá a conectar o usará el motor sin interfaz.", None)
+        ErrorData::internal_error(self.engine.say(t!("Se perdió la conexión con StatAxis. La próxima llamada volverá a conectar o usará el motor sin interfaz.")), None)
     }
 }
 
@@ -127,7 +128,7 @@ impl ServerHandler for Bridge {
                     Ok(CallToolResult::structured_error(json!({ "error": { "code": "connection", "message": e.message } })).into())
                 }
             },
-            () = c.ct.cancelled() => Err(ErrorData::internal_error("Llamada cancelada.", None)),
+            () = c.ct.cancelled() => Err(ErrorData::internal_error(self.engine.say(t!("Llamada cancelada.")), None)),
         }
     }
 

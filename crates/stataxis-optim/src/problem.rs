@@ -1,5 +1,6 @@
 //! Declarative linear model and its compiled form.
 
+use stataxis_core::{t, tf};
 use crate::linear::{parse_constraint, parse_expression};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -226,16 +227,16 @@ pub fn compile(p: &LinearParams, table: Option<&Table>) -> Result<Problem> {
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut add = |v: Variable| -> Result<()> {
         if v.name.trim().is_empty() {
-            return Err(StatError::invalid("Todas las variables necesitan un nombre."));
+            return Err(StatError::invalid(t!("Todas las variables necesitan un nombre.")));
         }
         if v.lower.is_nan() || v.upper.is_nan() || v.lower > v.upper {
-            return Err(StatError::invalid(format!("La variable «{}» tiene una cota inferior mayor que la superior.", v.name)));
+            return Err(StatError::invalid(tf!("La variable «{}» tiene una cota inferior mayor que la superior.", v.name)));
         }
         if !v.cost.is_finite() {
-            return Err(StatError::invalid(format!("El coeficiente de «{}» en el objetivo no es un número.", v.name)));
+            return Err(StatError::invalid(tf!("El coeficiente de «{}» en el objetivo no es un número.", v.name)));
         }
         if index.insert(v.name.clone(), variables.len()).is_some() {
-            return Err(StatError::invalid(format!("La variable «{}» está repetida.", v.name)));
+            return Err(StatError::invalid(tf!("La variable «{}» está repetida.", v.name)));
         }
         variables.push(v);
         Ok(())
@@ -254,7 +255,7 @@ pub fn compile(p: &LinearParams, table: Option<&Table>) -> Result<Problem> {
     }
     let mut rows = Vec::new();
     if let Some(b) = &p.table {
-        let t = table.ok_or_else(|| StatError::invalid("El modelo enlaza variables con una tabla, pero no hay ningún conjunto de datos seleccionado."))?;
+        let t = table.ok_or_else(|| StatError::invalid(t!("El modelo enlaza variables con una tabla, pero no hay ningún conjunto de datos seleccionado.")))?;
         let names = t.factor(&b.name)?;
         let cost = t.numeric(&b.objective)?;
         let bound = |c: &Option<String>| c.as_ref().filter(|c| !c.is_empty()).map(|c| t.numeric(c)).transpose();
@@ -262,7 +263,7 @@ pub fn compile(p: &LinearParams, table: Option<&Table>) -> Result<Problem> {
         let first = p.variables.len();
         let binary = b.kind == VariableKind::Binary;
         for i in 0..t.n_rows() {
-            let name = names.codes[i].map(|c| names.levels[c].clone()).ok_or_else(|| StatError::invalid(format!("La fila {} de la tabla no tiene nombre de variable.", i + 1)))?;
+            let name = names.codes[i].map(|c| names.levels[c].clone()).ok_or_else(|| StatError::invalid(tf!("La fila {} de la tabla no tiene nombre de variable.", i + 1)))?;
             let or = |v: Option<&[f64]>, d: f64| v.map(|v| v[i]).filter(|v| v.is_finite()).unwrap_or(d);
             add(Variable {
                 name,
@@ -275,7 +276,7 @@ pub fn compile(p: &LinearParams, table: Option<&Table>) -> Result<Problem> {
         for c in &b.constraints {
             let a = t.numeric(&c.column)?;
             if a.iter().any(|v| !v.is_finite()) {
-                return Err(StatError::invalid(format!("La columna «{}» tiene valores ausentes y no puede usarse como coeficientes.", c.column)));
+                return Err(StatError::invalid(tf!("La columna «{}» tiene valores ausentes y no puede usarse como coeficientes.", c.column)));
             }
             rows.push(Row {
                 name: c.column.clone(),
@@ -286,32 +287,32 @@ pub fn compile(p: &LinearParams, table: Option<&Table>) -> Result<Problem> {
         }
     }
     if variables.is_empty() {
-        return Err(StatError::invalid("El modelo no tiene variables de decisión."));
+        return Err(StatError::invalid(t!("El modelo no tiene variables de decisión.")));
     }
     if variables.len() > MAX_VARIABLES {
-        return Err(StatError::invalid("El modelo supera las 20.000 variables admitidas."));
+        return Err(StatError::invalid(t!("El modelo supera las 20.000 variables admitidas.")));
     }
     if let Some(n) = p.parameters.keys().find(|n| index.contains_key(*n)) {
-        return Err(StatError::invalid(format!("«{n}» es a la vez variable y parámetro.")));
+        return Err(StatError::invalid(tf!("«{}» es a la vez variable y parámetro.", n)));
     }
     let find = |n: &str, place: &str| {
-        index.get(n).copied().ok_or_else(|| StatError::invalid(format!("{place} usa «{n}», que no es una variable ni un parámetro del modelo.")))
+        index.get(n).copied().ok_or_else(|| StatError::invalid(tf!("{} usa «{}», que no es una variable ni un parámetro del modelo.", place, n)))
     };
     let mut offset = 0.0;
     if !p.objective.trim().is_empty() {
         let e = parse_expression(&p.objective, &p.parameters)?;
         for (n, c) in e.terms {
-            variables[find(&n, "El objetivo")?].cost += c;
+            variables[find(&n, t!("El objetivo"))?].cost += c;
         }
         offset = e.constant;
     }
     for (i, c) in p.constraints.iter().enumerate() {
         let name = if c.name.trim().is_empty() { format!("R{}", i + 1) } else { c.name.trim().to_string() };
-        let place = format!("La restricción «{name}»");
+        let place = tf!("La restricción «{}»", name);
         if c.expression.trim().is_empty() {
             let terms = c.terms.iter().filter(|(_, a)| **a != 0.0).map(|(n, a)| Ok((find(n, &place)?, *a))).collect::<Result<Vec<_>>>()?;
             if terms.is_empty() {
-                return Err(StatError::invalid(format!("{place} está vacía.")));
+                return Err(StatError::invalid(tf!("{} está vacía.", place)));
             }
             rows.push(Row { name, terms, relation: c.relation, rhs: c.rhs });
         } else {
@@ -319,7 +320,7 @@ pub fn compile(p: &LinearParams, table: Option<&Table>) -> Result<Problem> {
             let double = parsed.len() > 1;
             for (k, (e, relation, rhs)) in parsed.into_iter().enumerate() {
                 rows.push(Row {
-                    name: if double { format!("{name} ({})", ["mín.", "máx."][k.min(1)]) } else { name.clone() },
+                    name: if double { format!("{name} ({})", [t!("mín."), t!("máx.")][k.min(1)]) } else { name.clone() },
                     terms: e.terms.iter().map(|(n, a)| Ok((find(n, &place)?, *a))).collect::<Result<_>>()?,
                     relation,
                     rhs,
@@ -328,7 +329,7 @@ pub fn compile(p: &LinearParams, table: Option<&Table>) -> Result<Problem> {
         }
     }
     if rows.iter().any(|r| !r.rhs.is_finite() || r.terms.iter().any(|t| !t.1.is_finite())) {
-        return Err(StatError::invalid("Hay coeficientes o límites que no son números finitos."));
+        return Err(StatError::invalid(t!("Hay coeficientes o límites que no son números finitos.")));
     }
     Ok(Problem { sense: p.sense, variables, rows, offset })
 }
@@ -356,11 +357,11 @@ mod tests {
         };
         let m = compile(&p, None).unwrap();
         assert_eq!((m.variables[0].cost, m.variables[1].cost, m.variables[1].upper, m.offset), (3.0, 3.0, 1.0, 5.0));
-        assert_eq!(m.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["R1 (mín.)", "R1 (máx.)", "r"]);
+        assert_eq!(m.rows.iter().map(|r| stataxis_core::i18n::local(&r.name)).collect::<Vec<_>>(), ["R1 (mín.)", "R1 (máx.)", "r"]);
         assert!(m.is_integer() && !compile(&LinearParams { relax: true, ..p.clone() }, None).unwrap().is_integer());
         assert!(m.violation(&[1.0, 1.0]) == 0.0 && m.violation(&[20.0, 1.0]) > 0.5);
         let bad = LinearParams { objective: "z".into(), ..p.clone() };
-        assert!(compile(&bad, None).unwrap_err().to_string().contains("«z»"));
+        assert!(stataxis_core::i18n::local(&compile(&bad, None).unwrap_err().to_string()).contains("«z»"));
         let twice = LinearParams { variables: vec![var("x"), var("x")], ..p };
         assert!(compile(&twice, None).is_err());
     }

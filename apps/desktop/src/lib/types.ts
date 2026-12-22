@@ -21,8 +21,37 @@ export interface DatasetInfo {
   bytes: number;
   loaded: boolean;
   error: string | null;
+  /** Columns given by a formula. */
+  calculated: string[];
+  undo: number;
+  redo: number;
+  /** Grows with every change of the data. */
+  revision: number;
 }
-export type DataSource = { type: "csv" | "parquet" | "excel" | "sqlite" | "sample" | "join" } & Json;
+export type DataSource = { type: "csv" | "parquet" | "excel" | "sqlite" | "sample" | "join" | "table" } & Json;
+/** Change of a table; rows and columns are counted from zero. */
+export type TableEdit =
+  | { op: "write"; row: number; column: number; cells: (string | number | null)[][]; header?: boolean }
+  | { op: "clear"; row: number; column: number; rows: number; columns: number }
+  | { op: "fill"; row: number; column: number; rows: number; columns: number; pattern: number; right?: boolean }
+  | { op: "insert_rows"; at: number; count: number }
+  | { op: "delete_rows"; rows: number[] }
+  | { op: "move_rows"; rows: number[]; to: number }
+  | { op: "add_column"; name?: string; at?: number; kind?: string }
+  | { op: "rename_column"; from: string; to: string }
+  | { op: "delete_columns"; columns: string[] }
+  | { op: "move_column"; column: string; to: number }
+  | { op: "set_kind"; column: string; kind: string }
+  | { op: "sort"; keys: { column: string; descending: boolean }[] }
+  | { op: "keep"; condition: string }
+  | { op: "dedupe"; columns: string[] }
+  | { op: "replace"; search: { text: string; columns: string[]; whole: boolean; match_case: boolean }; with: string };
+export interface Recoverable {
+  id: string;
+  name: string;
+  path: string | null;
+  saved_at: number;
+}
 export type TransformStep = { op: string } & Json;
 
 export interface NumericProfile {
@@ -130,6 +159,9 @@ export interface ResultRecord {
   params: Json;
   dataset_id: string | null;
   dataset_name: string | null;
+  /** Condition that the rows had to meet, with the rows left and the total. */
+  filter?: string;
+  selected?: [number, number];
   seed: number;
   origin: "gui" | "mcp";
   created_at: number;
@@ -151,6 +183,8 @@ export interface ResultSummary {
   dataset_name: string | null;
   origin: "gui" | "mcp";
   created_at: number;
+  /** The data have changed since it was computed. */
+  stale: boolean;
 }
 
 export interface SavedModel {
@@ -158,6 +192,7 @@ export interface SavedModel {
   name: string;
   kind: string;
   params: Json;
+  filter?: string;
 }
 export type ReportBlock =
   | { type: "heading"; id: string; text: string }
@@ -178,6 +213,7 @@ export interface Memory {
 }
 export interface Settings {
   theme: "light" | "dark";
+  lang: "es" | "en";
   threads: number;
   memory_mb: number;
   mcp_enabled: boolean;
@@ -199,6 +235,7 @@ export interface Catalog {
   optimization_templates: { id: string; title: string; description: string; params: Json }[];
   risk_template: RiskModel;
   functions: string[];
+  formulas: { name: string; signature: string; group: string; help: string }[];
 }
 
 export type Distribution = { family: string } & Json;

@@ -1,5 +1,6 @@
 //! Parametric comparison of means and homogeneity of variances.
 
+use stataxis_core::{t, tf};
 use crate::descriptive::{mean, median, variance};
 use crate::dist::{f_sf, t_quantile, t_two_sided};
 use crate::studentized::{studentized_range_critical, studentized_range_sf};
@@ -26,7 +27,7 @@ fn need(context: &str, group: &[f64]) -> Result<()> {
 
 fn t_result(diff: f64, se: f64, df: f64, d: f64, alpha: f64) -> Result<TTest> {
     if se <= 0.0 || !se.is_finite() {
-        return Err(StatError::invalid("Los datos no tienen variabilidad: el estadístico t no está definido."));
+        return Err(StatError::invalid(t!("Los datos no tienen variabilidad: el estadístico t no está definido.")));
     }
     let t = diff / se;
     let crit = t_quantile(1.0 - alpha / 2.0, df);
@@ -44,8 +45,8 @@ fn t_result(diff: f64, se: f64, df: f64, d: f64, alpha: f64) -> Result<TTest> {
 
 /// Two-sample t test; Welch's version when `welch` is true.
 pub fn t_test(a: &[f64], b: &[f64], welch: bool, alpha: f64) -> Result<TTest> {
-    need("el test t", a)?;
-    need("el test t", b)?;
+    need(t!("el test t"), a)?;
+    need(t!("el test t"), b)?;
     let (na, nb) = (a.len() as f64, b.len() as f64);
     let (va, vb) = (variance(a), variance(b));
     let diff = mean(a) - mean(b);
@@ -64,7 +65,7 @@ pub fn t_test(a: &[f64], b: &[f64], welch: bool, alpha: f64) -> Result<TTest> {
 
 pub fn paired_t_test(a: &[f64], b: &[f64], alpha: f64) -> Result<TTest> {
     let d: Vec<f64> = a.iter().zip(b).map(|(x, y)| x - y).collect();
-    need("el test t pareado", &d)?;
+    need(t!("el test t pareado"), &d)?;
     let (m, s) = (mean(&d), variance(&d).sqrt());
     let n = d.len() as f64;
     t_result(m, s / n.sqrt(), n - 1.0, m / s, alpha)
@@ -85,11 +86,11 @@ pub struct Anova {
 
 fn check_groups(context: &str, groups: &[(String, Vec<f64>)]) -> Result<()> {
     if groups.len() < 2 {
-        return Err(StatError::invalid(format!("{context} necesita al menos dos grupos con datos.")));
+        return Err(StatError::invalid(tf!("{} necesita al menos dos grupos con datos.", context)));
     }
     for (name, g) in groups {
         if g.len() < 2 {
-            return Err(StatError::insufficient(format!("{context} en el grupo «{name}»"), 2, g.len()));
+            return Err(StatError::insufficient(tf!("{} en el grupo «{}»", context, name), 2, g.len()));
         }
     }
     Ok(())
@@ -108,7 +109,7 @@ pub fn anova(groups: &[(String, Vec<f64>)]) -> Result<Anova> {
     let (dfb, dfw) = ((groups.len() - 1) as f64, (n - groups.len()) as f64);
     let msw = ssw / dfw;
     if msw <= 0.0 {
-        return Err(StatError::invalid("No hay variabilidad dentro de los grupos: ANOVA no está definido."));
+        return Err(StatError::invalid(t!("No hay variabilidad dentro de los grupos: ANOVA no está definido.")));
     }
     let f = ssb / dfb / msw;
     Ok(Anova {
@@ -126,11 +127,11 @@ pub fn anova(groups: &[(String, Vec<f64>)]) -> Result<Anova> {
 
 /// Welch's heteroscedastic one-way ANOVA: `(F, df1, df2, p)`.
 pub fn welch_anova(groups: &[(String, Vec<f64>)]) -> Result<(f64, f64, f64, f64)> {
-    check_groups("ANOVA de Welch", groups)?;
+    check_groups(t!("ANOVA de Welch"), groups)?;
     let k = groups.len() as f64;
     let w: Vec<f64> = groups.iter().map(|g| g.1.len() as f64 / variance(&g.1)).collect();
     if w.iter().any(|v| !v.is_finite()) {
-        return Err(StatError::invalid("Algún grupo no tiene variabilidad: ANOVA de Welch no está definido."));
+        return Err(StatError::invalid(t!("Algún grupo no tiene variabilidad: ANOVA de Welch no está definido.")));
     }
     let sw: f64 = w.iter().sum();
     let means: Vec<f64> = groups.iter().map(|g| mean(&g.1)).collect();

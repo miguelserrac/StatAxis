@@ -1,11 +1,12 @@
 import {
-  BookmarkPlus, ChevronDown, ChevronUp, Combine, FileDown, FileInput, FilePlus, FileSpreadsheet, FileText, FlaskConical, FolderOpen, Heading, ListPlus, Pin, PinOff, Play, Printer,
-  RefreshCw, RotateCcw, Save, StickyNote, Table2, type LucideIcon,
+  ArrowDownAZ, BookmarkPlus, Columns2, CopyMinus, Filter, Replace, Rows3, Search, Sigma, SquareFunction, TableProperties, ChevronDown, ChevronUp, Combine, FileDown, FileInput, FilePlus, FileSpreadsheet, FileText, FlaskConical, FolderOpen, Heading, ListPlus, Pin, PinOff, Play, Printer,
+  Redo2, RefreshCw, RotateCcw, Save, StickyNote, Table2, Undo2, type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { t } from "../lib/i18n";
 import { FAMILIES, KIND_LABEL, METHODS } from "../lib/methods";
 import {
-  activeDataset, attempt, choose, currentRecord, emptyLinear, emptyRisk, exportReport, kindOf, loadDataset, newProject, openProject, patch, pin, printReport, replaceDraft, run, saveProject, selectDataset, useStore, type ReportFormat,
+  activeDataset, attempt, choose, currentRecord, emptyLinear, emptyRisk, exportReport, kindOf, loadDataset, newProject, newTable, openProject, patch, pin, printReport, redoEdit, replaceDraft, run, saveProject, selectDataset, undoEdit, useStore, editColumn, exportTable, type Dialog, type ReportFormat,
 } from "../lib/store";
 import { addHeading, addNote } from "../modules/Informes";
 import { importModel, openTemplate } from "../modules/Solver";
@@ -23,7 +24,7 @@ function Item({ icon: Icon, label, onClick, active, disabled, compact }: { icon:
       onClick={onClick}
     >
       <Icon size={17} strokeWidth={1.5} className={active ? "text-accent" : "text-ink-2"} aria-hidden />
-      <span className={cx("whitespace-nowrap", compact && "max-[1200px]:sr-only")}>{label}</span>
+      <span className={cx("whitespace-nowrap", compact && "max-[1440px]:sr-only")}>{label}</span>
     </button>
   );
 }
@@ -46,10 +47,10 @@ function Templates() {
   };
   return (
     <div className="relative">
-      <Item icon={ListPlus} label="Plantillas" active={open} onClick={() => setOpen(!open)} />
+      <Item icon={ListPlus} label={t("Plantillas")} active={open} onClick={() => setOpen(!open)} />
       <Popover open={open} onClose={() => setOpen(false)} width={340}>
         <ul className="max-h-[60vh] divide-y divide-line overflow-y-auto">
-          {[...catalog.optimization_templates.map((t) => ({ ...t, run: () => openTemplate(t.id) })), { id: "markowitz", title: "Cartera de Markowitz", description: "Pesos óptimos y frontera eficiente a partir de rentabilidades.", run: () => void attempt(markowitz) }].map((t) => (
+          {[...catalog.optimization_templates.map((t) => ({ ...t, run: () => openTemplate(t.id) })), { id: "markowitz", title: t("Cartera de Markowitz"), description: t("Pesos óptimos y frontera eficiente a partir de rentabilidades."), run: () => void attempt(markowitz) }].map((t) => (
             <li key={t.id}>
               <button type="button" className="w-full px-3 py-2 text-left hover:bg-hover" onClick={() => { setOpen(false); t.run(); }}>
                 <b className="block font-semibold">{t.title}</b>
@@ -65,10 +66,10 @@ function Templates() {
 
 function ExportMenu({ record }: { record: ReturnType<typeof currentRecord> }) {
   const [open, setOpen] = useState(false);
-  const items: [ReportFormat, string][] = [["html", "HTML imprimible"], ["markdown", "Markdown"], ["json", "JSON reproducible"], ["xlsx", "Excel (XLSX)"]];
+  const items: [ReportFormat, string][] = [["html", t("HTML imprimible")], ["markdown", "Markdown"], ["json", t("JSON reproducible")], ["xlsx", "Excel (XLSX)"]];
   return (
     <div className="relative">
-      <Item compact icon={FileDown} label="Exportar" disabled={!record} active={open} onClick={() => setOpen(!open)} />
+      <Item compact icon={FileDown} label={t("Exportar")} disabled={!record} active={open} onClick={() => setOpen(!open)} />
       <Popover open={open} onClose={() => setOpen(false)} width={180}>
         {items.map(([f, l]) => (
           <button key={f} type="button" className="block w-full px-3 py-1.5 text-left hover:bg-hover" onClick={() => { setOpen(false); void attempt(() => exportReport(f, record!)); }}>
@@ -98,9 +99,7 @@ function Analysis() {
   return (
     <>
       <Group label={KIND_LABEL[kind]}>
-        <Button variant="primary" icon={Play} className="!h-9 !px-3.5" disabled={Boolean(s.job)} title="Ejecutar (Ctrl+Enter)" onClick={() => void run()}>
-          Ejecutar
-          <span className="num text-[10.5px] font-normal opacity-80 max-[1400px]:hidden">Ctrl+Enter</span>
+        <Button variant="primary" icon={Play} className="!h-9 !px-3.5" disabled={Boolean(s.job)} title={t("Ejecutar (Ctrl+Enter)")} onClick={() => void run()}>{t("Ejecutar")}<span className="num text-[10.5px] font-normal opacity-80 max-[1400px]:hidden">Ctrl+Enter</span>
         </Button>
       </Group>
       {FAMILIES[s.module]?.map((f) => (
@@ -111,21 +110,21 @@ function Analysis() {
         </Group>
       ))}
       {s.module === "riesgo" && (
-        <Group label="Modelo">
-          <Item icon={FlaskConical} label="Proyecto industrial" onClick={() => { replaceDraft(kind, structuredClone(s.catalog.risk_template)); useStore.setState({ tab: "modelo", input: null }); }} />
-          <Item icon={RotateCcw} label="Vaciar" onClick={() => { replaceDraft(kind, emptyRisk()); useStore.setState({ tab: "modelo", input: null }); }} />
+        <Group label={t("Modelo")}>
+          <Item icon={FlaskConical} label={t("Proyecto industrial")} onClick={() => { replaceDraft(kind, structuredClone(s.catalog.risk_template)); useStore.setState({ tab: "modelo", input: null }); }} />
+          <Item icon={RotateCcw} label={t("Vaciar")} onClick={() => { replaceDraft(kind, emptyRisk()); useStore.setState({ tab: "modelo", input: null }); }} />
         </Group>
       )}
       {s.module === "solver" && (
-        <Group label="Modelo">
+        <Group label={t("Modelo")}>
           <Templates />
-          <Item icon={FileInput} label="Importar" onClick={() => void attempt(importModel)} />
-          <Item icon={RotateCcw} label="Vaciar" onClick={() => { replaceDraft("optim.linear", emptyLinear()); choose("optim.linear"); useStore.setState({ tab: "modelo" }); }} />
+          <Item icon={FileInput} label={t("Importar")} onClick={() => void attempt(importModel)} />
+          <Item icon={RotateCcw} label={t("Vaciar")} onClick={() => { replaceDraft("optim.linear", emptyLinear()); choose("optim.linear"); useStore.setState({ tab: "modelo" }); }} />
         </Group>
       )}
       {toggles.length > 0 && (
         // The inspector shows the same options.
-        <Group label="Opciones" className="max-[1200px]:hidden">
+        <Group label={t("Opciones")} className="max-[1200px]:hidden">
           <span className="space-y-1 px-1">
             {toggles.map((f) => (
               <Check key={f.key} checked={Boolean(params[f.key])} onChange={(v) => patch(kind, { [f.key]: v })}>
@@ -135,10 +134,11 @@ function Analysis() {
           </span>
         </Group>
       )}
-      <Group label="Resultado">
-        <Item compact icon={pinned ? PinOff : Pin} label={pinned ? "Desfijar" : "Fijar en informe"} active={pinned} disabled={!record} onClick={() => pin(record!.id)} />
+      <Group label={t("Resultado")}>
+        <Item compact icon={pinned ? PinOff : Pin} label={pinned ? t("Desfijar") : t("Fijar en informe")} active={pinned} disabled={!record} onClick={() => pin(record!.id)} />
         <ExportMenu record={record} />
-        <Item compact icon={BookmarkPlus} label="Guardar análisis" onClick={() => useStore.setState({ dialog: "save_model" })} />
+        {["models.regression", "models.logistic"].includes(kind) && <Item compact icon={TableProperties} label={t("Guardar en la tabla")} disabled={!record} onClick={() => useStore.setState({ dialog: "save_columns" })} />}
+        <Item compact icon={BookmarkPlus} label={t("Guardar análisis")} onClick={() => useStore.setState({ dialog: "save_model" })} />
       </Group>
     </>
   );
@@ -148,49 +148,76 @@ export function Ribbon() {
   const module = useStore((s) => s.module);
   const open = useStore((s) => s.ribbon);
   const datasets = useStore((s) => s.datasets.length);
+  const dataset = useStore(activeDataset);
   const blocks = useStore((s) => s.project.report.length);
   const busy = useStore((s) => Boolean(s.job));
-  const dialog = (d: "import" | "samples" | "join") => () => useStore.setState({ dialog: d });
+  const dialog = (d: Dialog) => () => useStore.setState({ dialog: d });
   const analysis = ["estadistica", "modelos", "riesgo", "solver"].includes(module);
-  const toggle = <IconButton icon={open ? ChevronUp : ChevronDown} label={open ? "Contraer cinta" : "Mostrar cinta"} className="ml-auto mr-2 self-end" onClick={() => useStore.setState({ ribbon: !open })} />;
+  const toggle = <IconButton icon={open ? ChevronUp : ChevronDown} label={open ? t("Contraer cinta") : t("Mostrar cinta")} className="ml-auto mr-2 self-end" onClick={() => useStore.setState({ ribbon: !open })} />;
   if (!open)
     return (
       <div className="mica relative z-10 flex h-8 shrink-0 items-center gap-2 border-b border-line pl-3">
         {analysis && (
-          <Button variant="primary" icon={Play} disabled={busy} className="!h-6" onClick={() => void run()}>
-            Ejecutar
-          </Button>
+          <Button variant="primary" icon={Play} disabled={busy} className="!h-6" onClick={() => void run()}>{t("Ejecutar")}</Button>
         )}
         {toggle}
       </div>
     );
   return (
-    <div role="toolbar" aria-label="Cinta de opciones" className="mica relative z-10 flex h-[74px] shrink-0 items-stretch border-b border-line py-1 pl-1">
+    <div role="toolbar" aria-label={t("Cinta de opciones")} className="mica relative z-10 flex h-[74px] shrink-0 items-stretch border-b border-line py-1 pl-1">
       {module === "inicio" && (
-        <Group label="Proyecto">
-          <Item icon={FilePlus} label="Nuevo" onClick={() => void attempt(newProject)} />
-          <Item icon={FolderOpen} label="Abrir" onClick={() => void attempt(() => openProject())} />
-          <Item icon={Save} label="Guardar" onClick={() => void attempt(() => saveProject())} />
-          <Item icon={FileDown} label="Guardar como" onClick={() => void attempt(() => saveProject(true))} />
+        <Group label={t("Proyecto")}>
+          <Item icon={FilePlus} label={t("Nuevo")} onClick={() => void attempt(newProject)} />
+          <Item icon={FolderOpen} label={t("Abrir")} onClick={() => void attempt(() => openProject())} />
+          <Item icon={Save} label={t("Guardar")} onClick={() => void attempt(() => saveProject())} />
+          <Item icon={FileDown} label={t("Guardar como")} onClick={() => void attempt(() => saveProject(true))} />
         </Group>
       )}
       {(module === "inicio" || module === "datos") && (
-        <Group label="Datos">
-          <Item icon={FileSpreadsheet} label="Importar" onClick={dialog("import")} />
-          <Item icon={Table2} label="Muestras" onClick={dialog("samples")} />
-          {module === "datos" && <Item icon={Combine} label="Unir tablas" disabled={datasets < 2} onClick={dialog("join")} />}
-          {module === "datos" && <Item icon={RefreshCw} label="Transformar" disabled={!datasets} onClick={() => useStore.setState({ drawer: true, drawerTab: "receta" })} />}
+        <Group label={t("Datos")}>
+          <Item icon={FileSpreadsheet} label={t("Importar")} onClick={dialog("import")} />
+          <Item icon={Table2} label={t("Nueva tabla")} onClick={() => void attempt(newTable)} />
+          {module === "datos" && <Item icon={Combine} label={t("Unir tablas")} disabled={datasets < 2} onClick={dialog("join")} />}
+          {module === "datos" && <Item icon={RefreshCw} label={t("Receta")} disabled={!datasets} onClick={() => useStore.setState({ drawer: true, drawerTab: "receta" })} />}
+        </Group>
+      )}
+      {module === "datos" && dataset && (
+        <Group label={t("Edición")}>
+          <Item icon={Undo2} label={t("Deshacer")} disabled={!dataset.undo} onClick={() => void attempt(() => undoEdit(dataset.id))} />
+          <Item icon={Redo2} label={t("Rehacer")} disabled={!dataset.redo} onClick={() => void attempt(() => redoEdit(dataset.id))} />
+          <Item icon={Search} label={t("Buscar")} onClick={dialog("find")} />
+        </Group>
+      )}
+      {module === "datos" && dataset && (
+        <Group label={t("Columnas")}>
+          <Item icon={SquareFunction} label={t("Calculada")} onClick={() => editColumn("formula")} />
+          <Item icon={Sigma} label={t("Transformar")} onClick={() => editColumn("transform")} />
+          <Item icon={Replace} label={t("Recodificar")} onClick={() => editColumn("recode")} />
+          <Item icon={Columns2} label={t("Dividir")} onClick={() => editColumn("split")} />
+        </Group>
+      )}
+      {module === "datos" && dataset && (
+        <Group label={t("Filas")}>
+          <Item icon={ArrowDownAZ} label={t("Ordenar")} onClick={dialog("sort")} />
+          <Item icon={Filter} label={t("Filtrar")} onClick={dialog("filter")} />
+          <Item icon={CopyMinus} label={t("Duplicados")} onClick={dialog("dedupe")} />
+          <Item icon={Rows3} label={t("Apilar")} onClick={dialog("reshape")} />
+        </Group>
+      )}
+      {module === "datos" && dataset && (
+        <Group label={t("Salida")}>
+          <Item icon={FileDown} label={t("Exportar")} onClick={() => void attempt(() => exportTable(dataset))} />
         </Group>
       )}
       {analysis && <Analysis />}
       {module === "informes" && (
         <>
-          <Group label="Añadir">
-            <Item icon={Heading} label="Apartado" onClick={addHeading} />
-            <Item icon={StickyNote} label="Nota" onClick={addNote} />
+          <Group label={t("Añadir")}>
+            <Item icon={Heading} label={t("Apartado")} onClick={addHeading} />
+            <Item icon={StickyNote} label={t("Nota")} onClick={addNote} />
           </Group>
-          <Group label="Exportar">
-            <Item icon={Printer} label="Imprimir o PDF" disabled={!blocks} onClick={() => void attempt(printReport)} />
+          <Group label={t("Exportar")}>
+            <Item icon={Printer} label={t("Imprimir o PDF")} disabled={!blocks} onClick={() => void attempt(printReport)} />
             <Item icon={FileText} label="HTML" disabled={!blocks} onClick={() => void attempt(() => exportReport("html"))} />
             <Item icon={FileText} label="Markdown" disabled={!blocks} onClick={() => void attempt(() => exportReport("markdown"))} />
             <Item icon={FileText} label="JSON" disabled={!blocks} onClick={() => void attempt(() => exportReport("json"))} />

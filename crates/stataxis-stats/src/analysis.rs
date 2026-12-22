@@ -1,5 +1,6 @@
 //! Declarative analyses: parameters in, displayable result out.
 
+use stataxis_core::{t, tf};
 use crate::contingency::{chi_square, crosstab, fisher_exact, CrossTab};
 use crate::correlation::{correlate, pearson, CorrelationMethod};
 use crate::descriptive::{box_group, histogram, iqr_outliers, mean, summarize};
@@ -27,7 +28,7 @@ fn check_alpha(alpha: f64) -> Result<()> {
     if alpha > 0.0 && alpha < 0.5 {
         Ok(())
     } else {
-        Err(StatError::invalid("El nivel de significación debe estar entre 0 y 0,5."))
+        Err(StatError::invalid(t!("El nivel de significación debe estar entre 0 y 0,5.")))
     }
 }
 
@@ -36,10 +37,7 @@ fn labelled_groups(t: &Table, column: &str, group: Option<&String>) -> Result<Gr
         Some(g) => {
             let groups = t.grouped(column, g)?;
             if groups.len() > 50 {
-                return Err(StatError::invalid(format!(
-                    "«{g}» tiene {} grupos; el máximo es 50. Elige una variable categórica.",
-                    groups.len()
-                )));
+                return Err(StatError::invalid(tf!("«{}» tiene {} grupos; el máximo es 50. Elige una variable categórica.", g, groups.len())));
             }
             Ok(groups)
         }
@@ -60,34 +58,34 @@ pub struct DescribeParams {
 
 pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
     if p.columns.is_empty() {
-        return Err(StatError::invalid("Selecciona al menos una columna numérica."));
+        return Err(StatError::invalid(t!("Selecciona al menos una columna numérica.")));
     }
-    let mut out = AnalysisResult::new(Module::Stats, "Estadística descriptiva");
+    let mut out = AnalysisResult::new(Module::Stats, t!("Estadística descriptiva"));
     out.subtitle = match &p.group {
-        Some(g) => format!("{} por {g}", p.columns.join(", ")),
+        Some(g) => tf!("{} por {}", p.columns.join(", "), g),
         None => p.columns.join(", "),
     };
     let mut table = ResultTable::new(
         "summary",
-        "Resumen descriptivo",
+        t!("Resumen descriptivo"),
         &[
-            ("Variable", Nf::Auto),
-            ("Grupo", Nf::Auto),
+            (t!("Variable"), Nf::Auto),
+            (t!("Grupo"), Nf::Auto),
             ("n", Nf::Integer),
-            ("Media", Nf::Auto),
-            ("Desv. típica", Nf::Auto),
-            ("Error est.", Nf::Auto),
-            ("IC 95% inf.", Nf::Auto),
-            ("IC 95% sup.", Nf::Auto),
-            ("Mín.", Nf::Auto),
+            (t!("Media"), Nf::Auto),
+            (t!("Desv. típica"), Nf::Auto),
+            (t!("Error est."), Nf::Auto),
+            (t!("IC 95% inf."), Nf::Auto),
+            (t!("IC 95% sup."), Nf::Auto),
+            (t!("Mín."), Nf::Auto),
             ("Q1", Nf::Auto),
-            ("Mediana", Nf::Auto),
+            (t!("Mediana"), Nf::Auto),
             ("Q3", Nf::Auto),
-            ("Máx.", Nf::Auto),
-            ("Asimetría", Nf::Auto),
-            ("Curtosis", Nf::Auto),
+            (t!("Máx."), Nf::Auto),
+            (t!("Asimetría"), Nf::Auto),
+            (t!("Curtosis"), Nf::Auto),
             ("CV", Nf::Percent),
-            ("Atípicos", Nf::Integer),
+            (t!("Atípicos"), Nf::Integer),
         ],
     );
     for (ci, column) in p.columns.iter().enumerate() {
@@ -95,12 +93,12 @@ pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
         let mut boxes = Vec::new();
         for (name, values) in &groups {
             if values.is_empty() {
-                return Err(StatError::insufficient(format!("describir «{column}»"), 1, 0));
+                return Err(StatError::insufficient(tf!("describir «{}»", column), 1, 0));
             }
             let s = summarize(values);
             table.push(vec![
                 column.as_str().into(),
-                if p.group.is_some() { name.as_str().into() } else { "Total".into() },
+                if p.group.is_some() { name.as_str().into() } else { t!("Total").into() },
                 s.n.into(),
                 s.mean.into(),
                 s.std.into(),
@@ -124,25 +122,19 @@ pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
         if ci == 0 {
             let missing = t.n_rows() - all.len();
             out.metrics = vec![
-                Metric::new("n", "Observaciones", s.n).format(Nf::Integer),
-                Metric::new("mean", "Media", s.mean),
-                Metric::new("median", "Mediana", s.median),
-                Metric::new("std", "Desv. típica", s.std),
-                Metric::new("skewness", "Asimetría", s.skewness),
-                Metric::new("missing", "Ausentes", missing).format(Nf::Integer),
+                Metric::new("n", t!("Observaciones"), s.n).format(Nf::Integer),
+                Metric::new("mean", t!("Media"), s.mean),
+                Metric::new("median", t!("Mediana"), s.median),
+                Metric::new("std", t!("Desv. típica"), s.std),
+                Metric::new("skewness", t!("Asimetría"), s.skewness),
+                Metric::new("missing", t!("Ausentes"), missing).format(Nf::Integer),
             ];
         }
         out.interpretation.push(describe_text(column, &s, &all));
         if p.group.is_some() && groups.len() > 1 {
             let by_mean = |a: &&(String, Vec<f64>), b: &&(String, Vec<f64>)| mean(&a.1).total_cmp(&mean(&b.1));
             if let (Some(lo), Some(hi)) = (groups.iter().min_by(by_mean), groups.iter().max_by(by_mean)) {
-                out.interpretation.push(format!(
-                    "La media de {column} va de {} en «{}» a {} en «{}».",
-                    auto(mean(&lo.1)),
-                    lo.0,
-                    auto(mean(&hi.1)),
-                    hi.0
-                ));
+                out.interpretation.push(tf!("La media de {} va de {} en «{}» a {} en «{}».", column, auto(mean(&lo.1)), lo.0, auto(mean(&hi.1)), hi.0));
             }
         }
         if ci < 6 {
@@ -150,18 +142,18 @@ pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
             out.charts.push(
                 Chart::new(
                     &format!("hist_{ci}"),
-                    format!("Distribución de {column}"),
+                    tf!("Distribución de {}", column),
                     ChartData::Histogram {
                         edges,
                         counts,
                         lines: vec![],
-                        markers: vec![Marker::x(s.mean, "Media"), Marker::x(s.median, "Mediana")],
+                        markers: vec![Marker::x(s.mean, t!("Media")), Marker::x(s.median, t!("Mediana"))],
                     },
                 )
-                .labels(column, "Frecuencia"),
+                .labels(column, t!("Frecuencia")),
             );
             out.charts.push(
-                Chart::new(&format!("box_{ci}"), format!("Diagrama de caja de {column}"), ChartData::Box { groups: boxes })
+                Chart::new(&format!("box_{ci}"), tf!("Diagrama de caja de {}", column), ChartData::Box { groups: boxes })
                     .labels(p.group.as_deref().unwrap_or(""), column),
             );
         }
@@ -172,25 +164,18 @@ pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
 
 fn describe_text(column: &str, s: &crate::descriptive::Summary, values: &[f64]) -> String {
     let form = if !s.skewness.is_finite() {
-        "sin variabilidad suficiente para valorar su forma"
+        t!("sin variabilidad suficiente para valorar su forma")
     } else if s.skewness.abs() < 0.5 {
-        "aproximadamente simétrica"
+        t!("aproximadamente simétrica")
     } else if s.skewness > 0.0 {
-        "asimétrica hacia la derecha (cola de valores altos)"
+        t!("asimétrica hacia la derecha (cola de valores altos)")
     } else {
-        "asimétrica hacia la izquierda (cola de valores bajos)"
+        t!("asimétrica hacia la izquierda (cola de valores bajos)")
     };
     let outliers = iqr_outliers(values);
-    let mut text = format!(
-        "{column}: media {} y mediana {}; distribución {form}.",
-        auto(s.mean),
-        auto(s.median)
-    );
+    let mut text = tf!("{}: media {} y mediana {}; distribución {}.", column, auto(s.mean), auto(s.median), form);
     if outliers > 0 {
-        text.push_str(&format!(
-            " Hay {outliers} valores atípicos según la regla 1,5·IQR ({}).",
-            pct(outliers as f64 / s.n as f64, 1)
-        ));
+        text.push_str(&tf!(" Hay {} valores atípicos según la regla 1,5·IQR ({}).", outliers, pct(outliers as f64 / s.n as f64, 1)));
     }
     text
 }
@@ -211,11 +196,11 @@ pub struct NormalityParams {
 pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
     check_alpha(p.alpha)?;
     let groups = labelled_groups(t, &p.column, p.group.as_ref())?;
-    let mut out = AnalysisResult::new(Module::Stats, format!("Normalidad de {}", p.column));
+    let mut out = AnalysisResult::new(Module::Stats, tf!("Normalidad de {}", p.column));
     let mut table = ResultTable::new(
         "normality",
-        "Contrastes de normalidad",
-        &[("Grupo", Nf::Auto), ("Contraste", Nf::Auto), ("n", Nf::Integer), ("Estadístico", Nf::Auto), ("Valor p", Nf::PValue), ("Conclusión", Nf::Auto)],
+        t!("Contrastes de normalidad"),
+        &[(t!("Grupo"), Nf::Auto), (t!("Contraste"), Nf::Auto), ("n", Nf::Integer), (t!("Estadístico"), Nf::Auto), (t!("Valor p"), Nf::PValue), (t!("Conclusión"), Nf::Auto)],
     );
     let mut first_error = None;
     for (gi, (name, v)) in groups.iter().enumerate() {
@@ -246,7 +231,7 @@ pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
                         v.len().into(),
                         r.statistic.into(),
                         r.p_value.into(),
-                        if r.p_value < p.alpha { "Se rechaza la normalidad" } else { "Compatible con la normalidad" }.into(),
+                        if r.p_value < p.alpha { t!("Se rechaza la normalidad") } else { t!("Compatible con la normalidad") }.into(),
                     ]);
                 }
                 Err(e) => {
@@ -256,33 +241,33 @@ pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
         }
         if any && gi < 6 {
             let q = qq_plot(v);
-            let mut line = LineSeries::new("Referencia", &q.theoretical, &q.line);
+            let mut line = LineSeries::new(t!("Referencia"), &q.theoretical, &q.line);
             line.style = stataxis_core::LineStyle::Dashed;
             out.charts.push(
                 Chart::new(
                     &format!("qq_{gi}"),
-                    format!("QQ-plot · {name}"),
+                    tf!("QQ-plot · {}", name),
                     ChartData::Scatter {
                         points: vec![PointSet::new(name, &q.theoretical, &q.sample)],
                         lines: vec![line],
-                        bands: vec![Band::new("Banda 95%", &q.theoretical, &q.lower, &q.upper)],
+                        bands: vec![Band::new(t!("Banda 95%"), &q.theoretical, &q.lower, &q.upper)],
                         markers: vec![],
                         vectors: vec![],
                     },
                 )
-                .labels("Cuantiles normales teóricos", "Cuantiles observados"),
+                .labels(t!("Cuantiles normales teóricos"), t!("Cuantiles observados")),
             );
             out.charts.push(fitted_histogram(
                 &format!("hist_{gi}"),
-                &format!("Histograma y curva normal · {name}"),
+                &tf!("Histograma y curva normal · {}", name),
                 v,
-                &[("Normal ajustada", crate::fit::fit_family(v, Family::Normal).ok())],
+                &[(t!("Normal ajustada"), crate::fit::fit_family(v, Family::Normal).ok())],
                 &p.column,
             ));
         }
     }
     if table.rows.is_empty() {
-        return Err(first_error.unwrap_or_else(|| StatError::insufficient("los contrastes de normalidad", 3, 0)));
+        return Err(first_error.unwrap_or_else(|| StatError::insufficient(t!("los contrastes de normalidad"), 3, 0)));
     }
     out.tables.push(table);
     let check = assumptions::normality(&groups, p.alpha, None);
@@ -304,7 +289,7 @@ fn fitted_histogram(id: &str, title: &str, v: &[f64], fits: &[(&str, Option<Dist
             Some(LineSeries::new(name, &x, &y))
         })
         .collect();
-    Chart::new(id, title, ChartData::Histogram { edges, counts, lines, markers: vec![] }).labels(x_label, "Frecuencia")
+    Chart::new(id, title, ChartData::Histogram { edges, counts, lines, markers: vec![] }).labels(x_label, t!("Frecuencia"))
 }
 
 // ---------------------------------------------------------------- fit
@@ -323,10 +308,10 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
     let families = if p.families.is_empty() { &Family::ALL[..] } else { &p.families[..] };
     let fits = fit_all(&v, families)?;
     let best = &fits[0];
-    let mut out = AnalysisResult::new(Module::Stats, format!("Ajuste de distribuciones · {}", p.column));
+    let mut out = AnalysisResult::new(Module::Stats, tf!("Ajuste de distribuciones · {}", p.column));
     let name = best.distribution.family().label();
     out.metrics = vec![
-        Metric::new("best_family", "Mejor ajuste (AIC)", name),
+        Metric::new("best_family", t!("Mejor ajuste (AIC)"), name),
         Metric::new("aic", "AIC", best.aic),
         Metric::new("bic", "BIC", best.bic),
         Metric::new("ks", "KS", best.ks),
@@ -337,11 +322,11 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
     ];
     let mut table = ResultTable::new(
         "fits",
-        "Clasificación de ajustes",
+        t!("Clasificación de ajustes"),
         &[
-            ("Distribución", Nf::Auto),
-            ("Parámetros", Nf::Auto),
-            ("Log-verosimilitud", Nf::Auto),
+            (t!("Distribución"), Nf::Auto),
+            (t!("Parámetros"), Nf::Auto),
+            (t!("Log-verosimilitud"), Nf::Auto),
             ("AIC", Nf::Auto),
             ("ΔAIC", Nf::Auto),
             ("BIC", Nf::Auto),
@@ -369,7 +354,7 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
         .take(3)
         .map(|f| (f.distribution.family().label(), Some(f.distribution)))
         .collect();
-    out.charts.push(fitted_histogram("fit", "Datos y densidades ajustadas", &v, &top, &p.column));
+    out.charts.push(fitted_histogram("fit", t!("Datos y densidades ajustadas"), &v, &top, &p.column));
     let n = v.len();
     let s = crate::descriptive::sorted(&v);
     let q: Vec<f64> = (0..n).map(|i| best.distribution.quantile((i as f64 + 0.5) / n as f64)).collect();
@@ -377,39 +362,28 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
     out.charts.push(
         Chart::new(
             "qq",
-            format!("QQ-plot frente a {name}"),
+            tf!("QQ-plot frente a {}", name),
             ChartData::Scatter {
                 points: vec![PointSet::new(&p.column, &q, &s)],
-                lines: vec![LineSeries::new("Identidad", &ends, &ends).dashed()],
+                lines: vec![LineSeries::new(t!("Identidad"), &ends, &ends).dashed()],
                 bands: vec![],
                 markers: vec![],
                 vectors: vec![],
             },
         )
-        .labels("Cuantiles teóricos", "Cuantiles observados")
+        .labels(t!("Cuantiles teóricos"), t!("Cuantiles observados"))
         .section(Section::Diagnostics),
     );
-    out.interpretation.push(format!(
-        "La distribución {name} ({}) ofrece el menor AIC entre las {} candidatas compatibles.",
-        best.distribution.describe(),
-        fits.len()
-    ));
+    out.interpretation.push(tf!("La distribución {} ({}) ofrece el menor AIC entre las {} candidatas compatibles.", name, best.distribution.describe(), fits.len()));
     if let Some(second) = fits.get(1) {
         let d = second.aic - best.aic;
         out.interpretation.push(if d < 2.0 {
-            format!(
-                "{} es prácticamente equivalente (ΔAIC = {}): elige según el significado de la variable.",
-                second.distribution.family().label(),
-                num(d, 2)
-            )
+            tf!("{} es prácticamente equivalente (ΔAIC = {}): elige según el significado de la variable.", second.distribution.family().label(), num(d, 2))
         } else {
-            format!("La segunda opción, {}, queda a ΔAIC = {}.", second.distribution.family().label(), num(d, 1))
+            tf!("La segunda opción, {}, queda a ΔAIC = {}.", second.distribution.family().label(), num(d, 1))
         });
     }
-    out.interpretation.push(format!(
-        "Kolmogorov-Smirnov: {}. El valor p es orientativo porque los parámetros se estimaron con los mismos datos.",
-        p_value(best.ks_p_value)
-    ));
+    out.interpretation.push(tf!("Kolmogorov-Smirnov: {}. El valor p es orientativo porque los parámetros se estimaron con los mismos datos.", p_value(best.ks_p_value)));
     out.payload = json!({ "fits": fits });
     Ok(out)
 }
@@ -436,17 +410,17 @@ pub enum TestKind {
 impl TestKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Automático",
-            Self::TStudent => "t de Student",
-            Self::TWelch => "t de Welch",
-            Self::TPaired => "t pareado",
-            Self::Anova => "ANOVA de una vía",
-            Self::AnovaWelch => "ANOVA de Welch",
+            Self::Auto => t!("Automático"),
+            Self::TStudent => t!("t de Student"),
+            Self::TWelch => t!("t de Welch"),
+            Self::TPaired => t!("t pareado"),
+            Self::Anova => t!("ANOVA de una vía"),
+            Self::AnovaWelch => t!("ANOVA de Welch"),
             Self::MannWhitney => "Mann-Whitney U",
-            Self::Wilcoxon => "Wilcoxon de rangos con signo",
+            Self::Wilcoxon => t!("Wilcoxon de rangos con signo"),
             Self::KruskalWallis => "Kruskal-Wallis",
-            Self::ChiSquare => "Chi-cuadrado de independencia",
-            Self::FisherExact => "Test exacto de Fisher",
+            Self::ChiSquare => t!("Chi-cuadrado de independencia"),
+            Self::FisherExact => t!("Test exacto de Fisher"),
         }
     }
 }
@@ -492,18 +466,18 @@ pub fn hypothesis_test(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult
     let group = p
         .group
         .as_ref()
-        .ok_or_else(|| StatError::invalid("Indica la columna que define los grupos."))?;
+        .ok_or_else(|| StatError::invalid(t!("Indica la columna que define los grupos.")))?;
     let mut groups = labelled_groups(t, &p.value, Some(group))?;
     if !p.levels.is_empty() {
         for l in &p.levels {
             if !groups.iter().any(|g| g.0 == *l) {
-                return Err(StatError::invalid(format!("«{l}» no es un nivel de «{group}» con datos.")));
+                return Err(StatError::invalid(tf!("«{}» no es un nivel de «{}» con datos.", l, group)));
             }
         }
         groups.retain(|g| p.levels.contains(&g.0));
     }
     if groups.len() < 2 {
-        return Err(StatError::invalid(format!("«{group}» debe tener al menos dos grupos con datos.")));
+        return Err(StatError::invalid(tf!("«{}» debe tener al menos dos grupos con datos.", group)));
     }
     let two = groups.len() == 2;
     let mut p = p.clone();
@@ -520,14 +494,10 @@ pub fn hypothesis_test(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult
         };
     }
     if !two && matches!(p.test, TestKind::TStudent | TestKind::TWelch | TestKind::MannWhitney) {
-        return Err(StatError::invalid(format!(
-            "{} compara dos grupos y «{group}» tiene {}. Elige dos niveles o usa ANOVA / Kruskal-Wallis.",
-            p.test.label(),
-            groups.len()
-        )));
+        return Err(StatError::invalid(tf!("{} compara dos grupos y «{}» tiene {}. Elige dos niveles o usa ANOVA / Kruskal-Wallis.", p.test.label(), group, groups.len())));
     }
     let mut out = AnalysisResult::new(Module::Stats, p.test.label());
-    out.subtitle = format!("{} según {group}", p.value);
+    out.subtitle = tf!("{} según {}", p.value, group);
     out.assumptions = group_assumptions(t, &p, group, &groups, two)?;
     group_summary(&mut out, &groups, group, &p.value);
     match p.test {
@@ -542,7 +512,7 @@ pub fn hypothesis_test(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult
 
 fn switch(test: TestKind) -> Option<QuickAction> {
     Some(QuickAction {
-        label: format!("Ejecutar {}", test.label()),
+        label: tf!("Ejecutar {}", test.label()),
         kind: "stats.hypothesis_test".into(),
         params: json!({ "test": test }),
     })
@@ -578,8 +548,8 @@ fn group_assumptions(t: &Table, p: &HypothesisParams, group: &str, groups: &Grou
             let mut c = assumptions::homoscedasticity(groups, p.alpha, None);
             if c.status == Status::Violated {
                 c.status = Status::Warn;
-                c.name = "Forma similar".into();
-                c.explanation = "Los grupos tienen dispersiones distintas: el contraste por rangos sigue siendo válido, pero compara distribuciones completas y no solo medianas.".into();
+                c.name = t!("Forma similar").into();
+                c.explanation = t!("Los grupos tienen dispersiones distintas: el contraste por rangos sigue siendo válido, pero compara distribuciones completas y no solo medianas.").into();
             }
             checks.push(c);
         }
@@ -592,8 +562,8 @@ fn group_assumptions(t: &Table, p: &HypothesisParams, group: &str, groups: &Grou
 fn group_summary(out: &mut AnalysisResult, groups: &Groups, group: &str, value: &str) {
     let mut table = ResultTable::new(
         "groups",
-        "Resumen por grupo",
-        &[("Grupo", Nf::Auto), ("n", Nf::Integer), ("Media", Nf::Auto), ("Desv. típica", Nf::Auto), ("Mediana", Nf::Auto), ("IQR", Nf::Auto), ("IC 95% inf.", Nf::Auto), ("IC 95% sup.", Nf::Auto)],
+        t!("Resumen por grupo"),
+        &[(t!("Grupo"), Nf::Auto), ("n", Nf::Integer), (t!("Media"), Nf::Auto), (t!("Desv. típica"), Nf::Auto), (t!("Mediana"), Nf::Auto), ("IQR", Nf::Auto), (t!("IC 95% inf."), Nf::Auto), (t!("IC 95% sup."), Nf::Auto)],
     );
     let mut boxes = Vec::new();
     for (name, v) in groups {
@@ -603,68 +573,64 @@ fn group_summary(out: &mut AnalysisResult, groups: &Groups, group: &str, value: 
     }
     out.tables.push(table);
     out.charts
-        .push(Chart::new("boxes", format!("{value} por grupo"), ChartData::Box { groups: boxes }).labels(group, value));
+        .push(Chart::new("boxes", tf!("{} por grupo", value), ChartData::Box { groups: boxes }).labels(group, value));
     for (i, (name, v)) in groups.iter().enumerate().filter(|(_, g)| g.1.len() > 2).take(4) {
         let q = qq_plot(v);
         out.charts.push(
             Chart::new(
                 &format!("qq_{i}"),
-                format!("QQ-plot · {name}"),
+                tf!("QQ-plot · {}", name),
                 ChartData::Scatter {
                     points: vec![PointSet::new(name, &q.theoretical, &q.sample)],
-                    lines: vec![LineSeries::new("Referencia", &q.theoretical, &q.line).dashed()],
-                    bands: vec![Band::new("Banda 95%", &q.theoretical, &q.lower, &q.upper)],
+                    lines: vec![LineSeries::new(t!("Referencia"), &q.theoretical, &q.line).dashed()],
+                    bands: vec![Band::new(t!("Banda 95%"), &q.theoretical, &q.lower, &q.upper)],
                     markers: vec![],
                     vectors: vec![],
                 },
             )
-            .labels("Cuantiles teóricos", "Cuantiles observados")
+            .labels(t!("Cuantiles teóricos"), t!("Cuantiles observados"))
             .section(Section::Diagnostics),
         );
     }
 }
 
 fn p_metric(p: f64, alpha: f64) -> Metric {
-    Metric::new("p_value", "Valor p", p)
+    Metric::new("p_value", t!("Valor p"), p)
         .format(Nf::PValue)
         .tone(if p < alpha { Status::Ok } else { Status::Warn })
 }
 
 fn verdict(p: f64, alpha: f64, yes: &str, no: &str) -> String {
     if p < alpha {
-        format!("{yes} ({}, por debajo de α = {}).", p_value(p), num(alpha, 2))
+        tf!("{} ({}, por debajo de α = {}).", yes, p_value(p), num(alpha, 2))
     } else {
-        format!(
-            "{no} ({}, no inferior a α = {}). La falta de significación no demuestra que sean iguales.",
-            p_value(p),
-            num(alpha, 2)
-        )
+        tf!("{} ({}, no inferior a α = {}). La falta de significación no demuestra que sean iguales.", no, p_value(p), num(alpha, 2))
     }
 }
 
 fn size_word(v: f64, cuts: [f64; 3]) -> &'static str {
     let a = v.abs();
     if a < cuts[0] {
-        "despreciable"
+        t!("despreciable")
     } else if a < cuts[1] {
-        "pequeño"
+        t!("pequeño")
     } else if a < cuts[2] {
-        "mediano"
+        t!("mediano")
     } else {
-        "grande"
+        t!("grande")
     }
 }
 
 fn t_metrics(out: &mut AnalysisResult, r: &means::TTest, alpha: f64) {
     out.metrics = vec![
-        Metric::new("t", "Estadístico t", r.t),
-        Metric::new("df", "Grados de libertad", r.df),
+        Metric::new("t", t!("Estadístico t"), r.t),
+        Metric::new("df", t!("Grados de libertad"), r.df),
         p_metric(r.p_value, alpha),
-        Metric::new("difference", "Diferencia de medias", r.difference),
-        Metric::new("ci_low", &format!("IC {} inf.", pct(1.0 - alpha, 0)), r.ci_low),
-        Metric::new("ci_high", &format!("IC {} sup.", pct(1.0 - alpha, 0)), r.ci_high),
-        Metric::new("cohens_d", "d de Cohen", r.cohens_d),
-        Metric::new("hedges_g", "g de Hedges", r.hedges_g),
+        Metric::new("difference", t!("Diferencia de medias"), r.difference),
+        Metric::new("ci_low", &tf!("IC {} inf.", pct(1.0 - alpha, 0)), r.ci_low),
+        Metric::new("ci_high", &tf!("IC {} sup.", pct(1.0 - alpha, 0)), r.ci_high),
+        Metric::new("cohens_d", t!("d de Cohen"), r.cohens_d),
+        Metric::new("hedges_g", t!("g de Hedges"), r.hedges_g),
     ];
 }
 
@@ -675,18 +641,10 @@ fn independent_t(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> 
         verdict(
             r.p_value,
             p.alpha,
-            &format!("La media de {} difiere entre «{}» y «{}»", p.value, g[0].0, g[1].0),
-            &format!("No hay evidencia de diferencia de medias entre «{}» y «{}»", g[0].0, g[1].0),
+            &tf!("La media de {} difiere entre «{}» y «{}»", p.value, g[0].0, g[1].0),
+            &tf!("No hay evidencia de diferencia de medias entre «{}» y «{}»", g[0].0, g[1].0),
         ),
-        format!(
-            "Diferencia estimada: {} (IC {}: {} a {}). Tamaño del efecto {} (g = {}).",
-            auto(r.difference),
-            pct(1.0 - p.alpha, 0),
-            auto(r.ci_low),
-            auto(r.ci_high),
-            size_word(r.hedges_g, [0.2, 0.5, 0.8]),
-            num(r.hedges_g, 2)
-        ),
+        tf!("Diferencia estimada: {} (IC {}: {} a {}). Tamaño del efecto {} (g = {}).", auto(r.difference), pct(1.0 - p.alpha, 0), auto(r.ci_low), auto(r.ci_high), size_word(r.hedges_g, [0.2, 0.5, 0.8]), num(r.hedges_g, 2)),
     ];
     Ok(())
 }
@@ -696,9 +654,9 @@ fn rank_metrics(out: &mut AnalysisResult, r: &RankTest, name: &str, alpha: f64) 
         Metric::new("statistic", name, r.statistic),
         Metric::new("z", "z", r.z),
         p_metric(r.p_value, alpha),
-        Metric::new("rank_biserial", "r rango-biserial", r.effect),
-        Metric::new("median_difference", "Diferencia de medianas", r.median_difference),
-        Metric::new("method", "Cálculo de p", if r.exact { "Exacto" } else { "Asintótico" }),
+        Metric::new("rank_biserial", t!("r rango-biserial"), r.effect),
+        Metric::new("median_difference", t!("Diferencia de medianas"), r.median_difference),
+        Metric::new("method", t!("Cálculo de p"), if r.exact { t!("Exacto") } else { t!("Asintótico") }),
     ];
 }
 
@@ -709,16 +667,10 @@ fn rank_two(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Resul
         verdict(
             r.p_value,
             p.alpha,
-            &format!("Los valores de {} tienden a ser {} en «{}» que en «{}»", p.value, if r.effect > 0.0 { "mayores" } else { "menores" }, g[0].0, g[1].0),
-            &format!("No hay evidencia de que «{}» y «{}» sigan distribuciones distintas", g[0].0, g[1].0),
+            &tf!("Los valores de {} tienden a ser {} en «{}» que en «{}»", p.value, if r.effect > 0.0 { t!("mayores") } else { t!("menores") }, g[0].0, g[1].0),
+            &tf!("No hay evidencia de que «{}» y «{}» sigan distribuciones distintas", g[0].0, g[1].0),
         ),
-        format!(
-            "Al tomar un valor al azar de cada grupo, el de «{}» es mayor en el {} de los casos (los empates cuentan la mitad). Tamaño del efecto {} (r = {}).",
-            g[0].0,
-            pct((r.effect + 1.0) / 2.0, 1),
-            size_word(r.effect, [0.1, 0.3, 0.5]),
-            num(r.effect, 2)
-        ),
+        tf!("Al tomar un valor al azar de cada grupo, el de «{}» es mayor en el {} de los casos (los empates cuentan la mitad). Tamaño del efecto {} (r = {}).", g[0].0, pct((r.effect + 1.0) / 2.0, 1), size_word(r.effect, [0.1, 0.3, 0.5]), num(r.effect, 2)),
     ];
     Ok(())
 }
@@ -732,9 +684,9 @@ fn anova(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<(
         (a.f, a.df_between, a.df_within, a.p_value)
     };
     out.metrics = vec![
-        Metric::new("f", "Estadístico F", f),
-        Metric::new("df1", "gl entre", df1),
-        Metric::new("df2", "gl dentro", df2),
+        Metric::new("f", t!("Estadístico F"), f),
+        Metric::new("df1", t!("gl entre"), df1),
+        Metric::new("df2", t!("gl dentro"), df2),
         p_metric(pv, p.alpha),
         Metric::new("eta_squared", "η²", a.eta_squared),
         Metric::new("omega_squared", "ω²", a.omega_squared),
@@ -742,20 +694,20 @@ fn anova(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<(
     if !welch {
         let mut table = ResultTable::new(
             "anova",
-            "Tabla ANOVA",
-            &[("Fuente", Nf::Auto), ("Suma de cuadrados", Nf::Auto), ("gl", Nf::Integer), ("Media cuadrática", Nf::Auto), ("F", Nf::Auto), ("Valor p", Nf::PValue)],
+            t!("Tabla ANOVA"),
+            &[(t!("Fuente"), Nf::Auto), (t!("Suma de cuadrados"), Nf::Auto), ("gl", Nf::Integer), (t!("Media cuadrática"), Nf::Auto), ("F", Nf::Auto), (t!("Valor p"), Nf::PValue)],
         );
-        table.push(vec!["Entre grupos".into(), a.ss_between.into(), a.df_between.into(), (a.ss_between / a.df_between).into(), a.f.into(), a.p_value.into()]);
-        table.push(vec!["Dentro de los grupos".into(), a.ss_within.into(), a.df_within.into(), a.ms_within.into(), Cell::Null, Cell::Null]);
-        table.push(vec!["Total".into(), (a.ss_between + a.ss_within).into(), (a.df_between + a.df_within).into(), Cell::Null, Cell::Null, Cell::Null]);
+        table.push(vec![t!("Entre grupos").into(), a.ss_between.into(), a.df_between.into(), (a.ss_between / a.df_between).into(), a.f.into(), a.p_value.into()]);
+        table.push(vec![t!("Dentro de los grupos").into(), a.ss_within.into(), a.df_within.into(), a.ms_within.into(), Cell::Null, Cell::Null]);
+        table.push(vec![t!("Total").into(), (a.ss_between + a.ss_within).into(), (a.df_between + a.df_within).into(), Cell::Null, Cell::Null, Cell::Null]);
         out.tables.push(table);
     }
     let post = means::tukey_hsd(g, welch, p.alpha)?;
     let name = if welch { "Games-Howell" } else { "Tukey HSD" };
     let mut table = ResultTable::new(
         "post_hoc",
-        &format!("Comparaciones múltiples · {name}"),
-        &[("Grupo A", Nf::Auto), ("Grupo B", Nf::Auto), ("Diferencia", Nf::Auto), ("IC inf.", Nf::Auto), ("IC sup.", Nf::Auto), ("q", Nf::Auto), ("p ajustado", Nf::PValue), ("Significativa", Nf::Auto)],
+        &tf!("Comparaciones múltiples · {}", name),
+        &[(t!("Grupo A"), Nf::Auto), (t!("Grupo B"), Nf::Auto), (t!("Diferencia"), Nf::Auto), (t!("IC inf."), Nf::Auto), (t!("IC sup."), Nf::Auto), ("q", Nf::Auto), (t!("p ajustado"), Nf::PValue), (t!("Significativa"), Nf::Auto)],
     );
     for c in &post {
         table.push(vec![c.a.as_str().into(), c.b.as_str().into(), c.difference.into(), c.ci_low.into(), c.ci_high.into(), c.statistic.into(), c.p_adjusted.into(), (c.p_adjusted < p.alpha).into()]);
@@ -770,14 +722,10 @@ fn anova(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<(
         verdict(
             pv,
             p.alpha,
-            &format!("Al menos un grupo tiene una media de {} distinta", p.value),
-            &format!("No hay evidencia de que las medias de {} difieran entre grupos", p.value),
+            &tf!("Al menos un grupo tiene una media de {} distinta", p.value),
+            &tf!("No hay evidencia de que las medias de {} difieran entre grupos", p.value),
         ),
-        format!(
-            "El factor explica el {} de la variabilidad (η²); el efecto es {}.",
-            pct(a.eta_squared, 1),
-            size_word(a.eta_squared, [0.01, 0.06, 0.14])
-        ),
+        tf!("El factor explica el {} de la variabilidad (η²); el efecto es {}.", pct(a.eta_squared, 1), size_word(a.eta_squared, [0.01, 0.06, 0.14])),
         post_text(name, &pairs, post.len()),
     ];
     Ok(())
@@ -785,19 +733,19 @@ fn anova(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<(
 
 fn post_text(name: &str, pairs: &[String], total: usize) -> String {
     if pairs.is_empty() {
-        format!("{name} no encuentra ningún par de grupos significativamente distinto.")
+        tf!("{} no encuentra ningún par de grupos significativamente distinto.", name)
     } else {
         let shown = pairs.iter().take(8).cloned().collect::<Vec<_>>().join("; ");
-        let more = if pairs.len() > 8 { "; y otros" } else { "" };
-        format!("{name}: {} de {total} pares difieren ({shown}{more}).", pairs.len())
+        let more = if pairs.len() > 8 { t!("; y otros") } else { "" };
+        tf!("{}: {} de {} pares difieren ({}{}).", name, pairs.len(), total, shown, more)
     }
 }
 
 fn kruskal(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<()> {
     let k = kruskal_wallis(g)?;
     out.metrics = vec![
-        Metric::new("h", "Estadístico H", k.h),
-        Metric::new("df", "Grados de libertad", k.df).format(Nf::Integer),
+        Metric::new("h", t!("Estadístico H"), k.h),
+        Metric::new("df", t!("Grados de libertad"), k.df).format(Nf::Integer),
         p_metric(k.p_value, p.alpha),
         Metric::new("epsilon_squared", "ε²", k.epsilon_squared),
     ];
@@ -808,8 +756,8 @@ fn kruskal(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result
     };
     let mut table = ResultTable::new(
         "post_hoc",
-        &format!("Comparaciones múltiples · {name}"),
-        &[("Grupo A", Nf::Auto), ("Grupo B", Nf::Auto), ("Dif. de rangos medios", Nf::Auto), ("z", Nf::Auto), ("Valor p", Nf::PValue), ("p ajustado", Nf::PValue), ("Significativa", Nf::Auto)],
+        &tf!("Comparaciones múltiples · {}", name),
+        &[(t!("Grupo A"), Nf::Auto), (t!("Grupo B"), Nf::Auto), (t!("Dif. de rangos medios"), Nf::Auto), ("z", Nf::Auto), (t!("Valor p"), Nf::PValue), (t!("p ajustado"), Nf::PValue), (t!("Significativa"), Nf::Auto)],
     );
     for c in &post {
         table.push(vec![c.a.as_str().into(), c.b.as_str().into(), c.rank_difference.into(), c.z.into(), c.p_value.into(), c.p_adjusted.into(), (c.p_adjusted < p.alpha).into()]);
@@ -820,10 +768,10 @@ fn kruskal(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result
         verdict(
             k.p_value,
             p.alpha,
-            &format!("La distribución de {} difiere en al menos un grupo", p.value),
-            &format!("No hay evidencia de que {} se distribuya de forma distinta entre grupos", p.value),
+            &tf!("La distribución de {} difiere en al menos un grupo", p.value),
+            &tf!("No hay evidencia de que {} se distribuya de forma distinta entre grupos", p.value),
         ),
-        format!("Tamaño del efecto {} (ε² = {}).", size_word(k.epsilon_squared, [0.01, 0.08, 0.26]), num(k.epsilon_squared, 3)),
+        tf!("Tamaño del efecto {} (ε² = {}).", size_word(k.epsilon_squared, [0.01, 0.08, 0.26]), num(k.epsilon_squared, 3)),
         post_text(name, &pairs, post.len()),
     ];
     Ok(())
@@ -833,7 +781,7 @@ fn paired_values(t: &Table, p: &HypothesisParams) -> Result<(Vec<f64>, Vec<f64>)
     let second = p
         .second
         .as_ref()
-        .ok_or_else(|| StatError::invalid("Los contrastes pareados necesitan una segunda columna numérica."))?;
+        .ok_or_else(|| StatError::invalid(t!("Los contrastes pareados necesitan una segunda columna numérica.")))?;
     let mut c = t.complete_numeric(&[p.value.clone(), second.clone()])?;
     let b = c.pop().unwrap_or_default();
     Ok((c.pop().unwrap_or_default(), b))
@@ -844,10 +792,10 @@ fn paired(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
     let second = p.second.clone().unwrap_or_default();
     let d: Vec<f64> = a.iter().zip(&b).map(|(x, y)| x - y).collect();
     let mut out = AnalysisResult::new(Module::Stats, p.test.label());
-    out.subtitle = format!("{} frente a {second}", p.value);
+    out.subtitle = tf!("{} frente a {}", p.value, second);
     let groups = vec![(p.value.clone(), a.clone()), (second.clone(), b.clone())];
-    let diffs = vec![("Diferencias".to_string(), d.clone())];
-    group_summary(&mut out, &groups, "Medida", "Valor");
+    let diffs = vec![(t!("Diferencias").to_string(), d.clone())];
+    group_summary(&mut out, &groups, t!("Medida"), t!("Valor"));
     out.charts.retain(|c| !c.id.starts_with("qq"));
     if p.test == TestKind::TPaired {
         let r = means::paired_t_test(&a, &b, p.alpha)?;
@@ -856,18 +804,10 @@ fn paired(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
             verdict(
                 r.p_value,
                 p.alpha,
-                &format!("{} y {second} difieren en promedio dentro de cada par", p.value),
-                &format!("No hay evidencia de un cambio medio entre {} y {second}", p.value),
+                &tf!("{} y {} difieren en promedio dentro de cada par", p.value, second),
+                &tf!("No hay evidencia de un cambio medio entre {} y {}", p.value, second),
             ),
-            format!(
-                "Cambio medio: {} (IC {}: {} a {}); efecto {} (d = {}).",
-                auto(r.difference),
-                pct(1.0 - p.alpha, 0),
-                auto(r.ci_low),
-                auto(r.ci_high),
-                size_word(r.cohens_d, [0.2, 0.5, 0.8]),
-                num(r.cohens_d, 2)
-            ),
+            tf!("Cambio medio: {} (IC {}: {} a {}); efecto {} (d = {}).", auto(r.difference), pct(1.0 - p.alpha, 0), auto(r.ci_low), auto(r.ci_high), size_word(r.cohens_d, [0.2, 0.5, 0.8]), num(r.cohens_d, 2)),
         ];
         out.assumptions.push(assumptions::normality(&diffs, p.alpha, switch(TestKind::Wilcoxon)));
     } else {
@@ -877,15 +817,15 @@ fn paired(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
             verdict(
                 r.p_value,
                 p.alpha,
-                &format!("{} tiende a ser {} que {second} dentro de cada par", p.value, if r.effect > 0.0 { "mayor" } else { "menor" }),
-                &format!("No hay evidencia de un desplazamiento entre {} y {second}", p.value),
+                &tf!("{} tiende a ser {} que {} dentro de cada par", p.value, if r.effect > 0.0 { t!("mayor") } else { t!("menor") }, second),
+                &tf!("No hay evidencia de un desplazamiento entre {} y {}", p.value, second),
             ),
-            format!("Tamaño del efecto {} (r = {}).", size_word(r.effect, [0.1, 0.3, 0.5]), num(r.effect, 2)),
+            tf!("Tamaño del efecto {} (r = {}).", size_word(r.effect, [0.1, 0.3, 0.5]), num(r.effect, 2)),
         ];
     }
     out.assumptions.push(assumptions::independence(&d));
     out.assumptions.push(assumptions::sample_size(&diffs));
-    out.charts.push(fitted_histogram("differences", "Distribución de las diferencias", &d, &[], "Diferencia"));
+    out.charts.push(fitted_histogram("differences", t!("Distribución de las diferencias"), &d, &[], t!("Diferencia")));
     out.payload = json!({ "resolved_test": p.test });
     Ok(out)
 }
@@ -895,7 +835,7 @@ fn contingency(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
         .group
         .as_ref()
         .or(p.second.as_ref())
-        .ok_or_else(|| StatError::invalid("Indica la segunda variable categórica."))?;
+        .ok_or_else(|| StatError::invalid(t!("Indica la segunda variable categórica.")))?;
     let tab = crosstab(&t.factor(&p.value)?, &t.factor(col)?)?;
     let c = chi_square(&tab.counts)?;
     let mut out = AnalysisResult::new(Module::Stats, p.test.label());
@@ -906,17 +846,17 @@ fn contingency(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
         out.metrics = vec![
             p_metric(f.p_value, p.alpha),
             Metric::new("odds_ratio", "Odds ratio", f.odds_ratio),
-            Metric::new("ci_low", "IC 95% inf.", f.ci_low),
-            Metric::new("ci_high", "IC 95% sup.", f.ci_high),
+            Metric::new("ci_low", t!("IC 95% inf."), f.ci_low),
+            Metric::new("ci_high", t!("IC 95% sup."), f.ci_high),
             Metric::new("phi", "φ", c.phi),
         ];
         f.p_value
     } else {
         out.metrics = vec![
             Metric::new("chi2", "χ²", c.statistic),
-            Metric::new("df", "Grados de libertad", c.df).format(Nf::Integer),
+            Metric::new("df", t!("Grados de libertad"), c.df).format(Nf::Integer),
             p_metric(c.p_value, p.alpha),
-            Metric::new("cramers_v", "V de Cramér", c.cramers_v),
+            Metric::new("cramers_v", t!("V de Cramér"), c.cramers_v),
         ];
         if square {
             out.metrics.push(Metric::new("phi", "φ", c.phi));
@@ -933,24 +873,14 @@ fn contingency(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
     let fisher = p.test == TestKind::FisherExact;
     out.assumptions.push(AssumptionCheck {
         key: "expected_counts".into(),
-        name: "Frecuencias esperadas".into(),
+        name: t!("Frecuencias esperadas").into(),
         status: if fisher { Status::Ok } else { status },
         statistic: Some(c.min_expected),
         p_value: None,
         explanation: if fisher {
-            "El test exacto de Fisher no exige frecuencias esperadas mínimas.".into()
+            t!("El test exacto de Fisher no exige frecuencias esperadas mínimas.").into()
         } else {
-            format!(
-                "Frecuencia esperada mínima {}; el {} de las celdas queda por debajo de 5.{}",
-                num(c.min_expected, 1),
-                pct(c.low_expected_share, 0),
-                match status {
-                    Status::Ok => "",
-                    Status::Warn => " La aproximación es aceptable.",
-                    Status::Violated if square => " La aproximación χ² no es fiable.",
-                    Status::Violated => " La aproximación χ² no es fiable: agrupa las categorías poco frecuentes.",
-                }
-            )
+            tf!("Frecuencia esperada mínima {}; el {} de las celdas queda por debajo de 5.{}", num(c.min_expected, 1), pct(c.low_expected_share, 0), match status { Status::Ok => "", Status::Warn => t!(" La aproximación es aceptable."), Status::Violated if square => t!(" La aproximación χ² no es fiable."), Status::Violated => t!(" La aproximación χ² no es fiable: agrupa las categorías poco frecuentes."), })
         },
         action: (!fisher && square && status == Status::Violated).then(|| switch(TestKind::FisherExact)).flatten(),
     });
@@ -959,18 +889,13 @@ fn contingency(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
         verdict(
             pv,
             p.alpha,
-            &format!("{} y {col} están asociadas", p.value),
-            &format!("No hay evidencia de asociación entre {} y {col}", p.value),
+            &tf!("{} y {} están asociadas", p.value, col),
+            &tf!("No hay evidencia de asociación entre {} y {}", p.value, col),
         ),
-        format!("La intensidad de la asociación es {} (V de Cramér = {}).", size_word(v, [0.1, 0.3, 0.5]), num(v, 2)),
+        tf!("La intensidad de la asociación es {} (V de Cramér = {}).", size_word(v, [0.1, 0.3, 0.5]), num(v, 2)),
     ];
     if let Some((i, j)) = strongest(&c.residuals) {
-        out.interpretation.push(format!(
-            "La celda que más se aparta de la independencia es «{}» × «{}» (residuo ajustado {}).",
-            tab.rows[i],
-            tab.cols[j],
-            num(c.residuals[i][j], 1)
-        ));
+        out.interpretation.push(tf!("La celda que más se aparta de la independencia es «{}» × «{}» (residuo ajustado {}).", tab.rows[i], tab.cols[j], num(c.residuals[i][j], 1)));
     }
     contingency_visuals(&mut out, &tab, &c, &p.value, col);
     out.payload = json!({ "resolved_test": p.test });
@@ -996,13 +921,13 @@ fn contingency_visuals(out: &mut AnalysisResult, tab: &CrossTab, c: &crate::cont
         }
         t
     };
-    out.tables.push(grid("observed", "Frecuencias observadas", &tab.counts, Nf::Integer, Section::Summary));
-    out.tables.push(grid("expected", "Frecuencias esperadas", &c.expected, Nf::Money, Section::Summary));
-    out.tables.push(grid("residuals", "Residuos estandarizados ajustados", &c.residuals, Nf::Money, Section::Diagnostics));
+    out.tables.push(grid("observed", t!("Frecuencias observadas"), &tab.counts, Nf::Integer, Section::Summary));
+    out.tables.push(grid("expected", t!("Frecuencias esperadas"), &c.expected, Nf::Money, Section::Summary));
+    out.tables.push(grid("residuals", t!("Residuos estandarizados ajustados"), &c.residuals, Nf::Money, Section::Diagnostics));
     out.charts.push(
         Chart::new(
             "bars",
-            "Composición por categoría",
+            t!("Composición por categoría"),
             ChartData::Bar {
                 categories: tab.rows.clone(),
                 series: tab
@@ -1020,13 +945,13 @@ fn contingency_visuals(out: &mut AnalysisResult, tab: &CrossTab, c: &crate::cont
                 lines: vec![],
             },
         )
-        .labels(row, "% de la fila"),
+        .labels(row, t!("% de la fila")),
     );
     let m = c.residuals.iter().flatten().fold(2.0f64, |m, v| m.max(v.abs()));
     out.charts.push(
         Chart::new(
             "residual_map",
-            "Mapa de residuos ajustados",
+            t!("Mapa de residuos ajustados"),
             ChartData::Heatmap { x: tab.cols.clone(), y: tab.rows.clone(), values: c.residuals.clone(), min: -m, max: m },
         )
         .labels(col, row),
@@ -1046,7 +971,7 @@ pub struct CorrelationParams {
 pub fn correlation(t: &Table, p: &CorrelationParams) -> Result<AnalysisResult> {
     let k = p.columns.len();
     if !(2..=40).contains(&k) {
-        return Err(StatError::invalid("Selecciona entre 2 y 40 columnas numéricas."));
+        return Err(StatError::invalid(t!("Selecciona entre 2 y 40 columnas numéricas.")));
     }
     let cols: Vec<&[f64]> = p.columns.iter().map(|c| t.numeric(c)).collect::<Result<_>>()?;
     let mut r = vec![vec![1.0; k]; k];
@@ -1068,13 +993,13 @@ pub fn correlation(t: &Table, p: &CorrelationParams) -> Result<AnalysisResult> {
             pairs.push((i, j, c, prob, x.len()));
         }
     }
-    let mut out = AnalysisResult::new(Module::Stats, format!("Correlación de {}", p.method.label()));
+    let mut out = AnalysisResult::new(Module::Stats, tf!("Correlación de {}", p.method.label()));
     out.subtitle = p.columns.join(", ");
     pairs.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
     let mut table = ResultTable::new(
         "pairs",
-        "Pares ordenados por intensidad",
-        &[("Variable A", Nf::Auto), ("Variable B", Nf::Auto), ("Coeficiente", Nf::Auto), ("Valor p", Nf::PValue), ("n", Nf::Integer)],
+        t!("Pares ordenados por intensidad"),
+        &[(t!("Variable A"), Nf::Auto), (t!("Variable B"), Nf::Auto), (t!("Coeficiente"), Nf::Auto), (t!("Valor p"), Nf::PValue), ("n", Nf::Integer)],
     );
     for (i, j, c, prob, n) in &pairs {
         table.push(vec![p.columns[*i].as_str().into(), p.columns[*j].as_str().into(), (*c).into(), (*prob).into(), (*n).into()]);
@@ -1090,39 +1015,27 @@ pub fn correlation(t: &Table, p: &CorrelationParams) -> Result<AnalysisResult> {
         }
         t
     };
-    out.tables = vec![table, matrix("matrix", "Matriz de coeficientes", &r, Nf::Auto), matrix("p_matrix", "Matriz de valores p", &pv, Nf::PValue)];
+    out.tables = vec![table, matrix("matrix", t!("Matriz de coeficientes"), &r, Nf::Auto), matrix("p_matrix", t!("Matriz de valores p"), &pv, Nf::PValue)];
     let significant = pairs.iter().filter(|x| x.3 < 0.05).count();
     if let Some((i, j, c, prob, n)) = pairs.first().copied() {
         out.metrics = vec![
-            Metric::new("strongest", "Correlación más intensa", c),
-            Metric::new("strongest_pair", "Par", format!("{} – {}", p.columns[i], p.columns[j])),
-            Metric::new("p_value", "Valor p", prob).format(Nf::PValue),
-            Metric::new("significant", "Pares con p < 0,05", significant).format(Nf::Integer),
-            Metric::new("n", "Observaciones del par", n).format(Nf::Integer),
+            Metric::new("strongest", t!("Correlación más intensa"), c),
+            Metric::new("strongest_pair", t!("Par"), format!("{} – {}", p.columns[i], p.columns[j])),
+            Metric::new("p_value", t!("Valor p"), prob).format(Nf::PValue),
+            Metric::new("significant", t!("Pares con p < 0,05"), significant).format(Nf::Integer),
+            Metric::new("n", t!("Observaciones del par"), n).format(Nf::Integer),
         ];
         if c.is_finite() {
-            out.interpretation.push(format!(
-                "La relación más intensa es {} – {}: {} y {} ({} = {}, {}).",
-                p.columns[i],
-                p.columns[j],
-                if c > 0.0 { "positiva" } else { "negativa" },
-                if c.abs() > 0.7 { "fuerte" } else if c.abs() > 0.4 { "moderada" } else { "débil" },
-                p.method.label(),
-                num(c, 3),
-                p_value(prob)
-            ));
+            out.interpretation.push(tf!("La relación más intensa es {} – {}: {} y {} ({} = {}, {}).", p.columns[i], p.columns[j], if c > 0.0 { t!("positiva") } else { t!("negativa") }, if c.abs() > 0.7 { t!("fuerte") } else if c.abs() > 0.4 { t!("moderada") } else { t!("débil") }, p.method.label(), num(c, 3), p_value(prob)));
         }
         if pairs.len() > 1 {
-            out.interpretation.push(format!(
-                "{significant} de {} pares tienen p < 0,05. Con varios contrastes simultáneos cabe esperar algún falso positivo.",
-                pairs.len()
-            ));
+            out.interpretation.push(tf!("{} de {} pares tienen p < 0,05. Con varios contrastes simultáneos cabe esperar algún falso positivo.", significant, pairs.len()));
         }
-        out.interpretation.push("La correlación no implica causalidad.".into());
+        out.interpretation.push(t!("La correlación no implica causalidad.").into());
     }
     out.charts.push(Chart::new(
         "heatmap",
-        "Matriz de correlaciones",
+        t!("Matriz de correlaciones"),
         ChartData::Heatmap { x: p.columns.clone(), y: p.columns.clone(), values: r, min: -1.0, max: 1.0 },
     ));
     if let Some((i, j, ..)) = pairs.first() {
@@ -1137,7 +1050,7 @@ pub fn scatter_chart(t: &Table, x_name: &str, y_name: &str) -> Result<Chart> {
     let (x, y) = (&c[0], &c[1]);
     let n = x.len();
     if n < 3 {
-        return Err(StatError::insufficient("la dispersión", 3, n));
+        return Err(StatError::insufficient(t!("la dispersión"), 3, n));
     }
     let r = pearson(x, y);
     let mut lines = vec![];
@@ -1155,7 +1068,7 @@ pub fn scatter_chart(t: &Table, x_name: &str, y_name: &str) -> Result<Chart> {
         let half: Vec<f64> = gx.iter().map(|v| tq * s * (1.0 / n as f64 + (v - mx).powi(2) / sxx).sqrt()).collect();
         lines.push(LineSeries::new(&format!("OLS: y = {} + {}·x", auto(my - slope * mx), auto(slope)), &gx, &fit));
         bands.push(Band::new(
-            "IC 95%",
+            t!("IC 95%"),
             &gx,
             &fit.iter().zip(&half).map(|(f, h)| f - h).collect::<Vec<_>>(),
             &fit.iter().zip(&half).map(|(f, h)| f + h).collect::<Vec<_>>(),
@@ -1163,8 +1076,8 @@ pub fn scatter_chart(t: &Table, x_name: &str, y_name: &str) -> Result<Chart> {
     }
     Ok(Chart::new(
         "scatter",
-        format!("{y_name} frente a {x_name}"),
-        ChartData::Scatter { points: vec![PointSet::new("Observaciones", x, y)], lines, bands, markers: vec![], vectors: vec![] },
+        tf!("{} frente a {}", y_name, x_name),
+        ChartData::Scatter { points: vec![PointSet::new(t!("Observaciones"), x, y)], lines, bands, markers: vec![], vectors: vec![] },
     )
     .labels(x_name, y_name))
 }
@@ -1209,11 +1122,11 @@ mod tests {
     #[test]
     fn auto_selects_by_assumptions() {
         let t = table();
-        assert_eq!(hypothesis_test(&t, &params(TestKind::Auto, "y")).unwrap().title, "t de Student");
+        assert_eq!(hypothesis_test(&t, &params(TestKind::Auto, "y")).unwrap().title, t!("t de Student"));
         assert_eq!(hypothesis_test(&t, &params(TestKind::Auto, "skew")).unwrap().title, "Mann-Whitney U");
         let mut p = params(TestKind::Auto, "y");
         p.second = Some("antes".into());
-        assert_eq!(hypothesis_test(&t, &p).unwrap().title, "t pareado");
+        assert_eq!(hypothesis_test(&t, &p).unwrap().title, t!("t pareado"));
     }
 
     #[test]

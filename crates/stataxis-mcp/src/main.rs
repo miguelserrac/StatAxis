@@ -2,10 +2,11 @@
 
 use rmcp::{transport::stdio, ServiceExt};
 use stataxis_mcp::{access::AccessPolicy, bridge::Bridge, http::HttpServer, limit_data_threads, Engine, DEFAULT_PORT};
+use stataxis_core::{i18n::render, t, tf, Lang};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "stataxis-mcp: puente MCP de StatAxis
+const HELP: &str = t!("stataxis-mcp: puente MCP de StatAxis
 
 Uso: stataxis-mcp [opciones]
 
@@ -17,8 +18,9 @@ abierto reenvía las llamadas a la aplicación; si no, usa un motor propio.
   --allow <ruta>   Carpeta permitida para leer y escribir; se puede repetir
   --headless       No busca la aplicación abierta
   --http           Sirve MCP por HTTP en 127.0.0.1 sin abrir la interfaz
+  --lang es|en     Idioma de los textos (es)
   --version        Muestra la versión
-  --help           Muestra esta ayuda";
+  --help           Muestra esta ayuda");
 
 #[derive(Debug, PartialEq)]
 struct Options {
@@ -27,33 +29,42 @@ struct Options {
     folders: Vec<PathBuf>,
     headless: bool,
     http: bool,
+    lang: Lang,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
-    let mut o = Options { port: DEFAULT_PORT, token: None, folders: vec![], headless: false, http: false };
+    let mut o = Options { port: DEFAULT_PORT, token: None, folders: vec![], headless: false, http: false, lang: Lang::Es };
     while let Some(a) = args.next() {
-        let mut value = || args.next().ok_or_else(|| format!("Falta el valor de {a}."));
+        let mut value = || args.next().ok_or_else(|| tf!("Falta el valor de {}.", a));
         match a.as_str() {
-            "--port" => o.port = value()?.parse().map_err(|_| "El puerto debe ser un número entre 1 y 65535.".to_string())?,
+            "--port" => o.port = value()?.parse().map_err(|_| t!("El puerto debe ser un número entre 1 y 65535.").to_string())?,
             "--token" => o.token = Some(value()?),
             "--allow" => o.folders.push(PathBuf::from(value()?)),
             "--headless" => o.headless = true,
             "--http" => o.http = true,
-            other => return Err(format!("Opción desconocida: {other}. Usa --help para ver las disponibles.")),
+            "--lang" => {
+                o.lang = match value()?.as_str() {
+                    "es" => Lang::Es,
+                    "en" => Lang::En,
+                    other => return Err(tf!("Idioma desconocido: {}. Usa es o en.", other)),
+                }
+            }
+            other => return Err(tf!("Opción desconocida: {}. Usa --help para ver las disponibles.", other)),
         }
     }
     if let Some(f) = o.folders.iter().find(|f| !f.is_dir()) {
-        return Err(format!("La carpeta permitida «{}» no existe.", f.display()));
+        return Err(tf!("La carpeta permitida «{}» no existe.", f.display()));
     }
     Ok(o)
 }
 
 async fn serve(o: Options) -> Result<(), String> {
     let engine = Engine::new().map_err(|e| e.to_string())?;
+    engine.set_lang(o.lang);
     engine.set_access(AccessPolicy { folders: o.folders });
     if o.http {
         let server = HttpServer::start(engine, o.port, o.token).await.map_err(|e| e.to_string())?;
-        eprintln!("MCP disponible en http://127.0.0.1:{}/mcp", server.port());
+        eprintln!("{}", render(&tf!("MCP disponible en http://127.0.0.1:{}/mcp", server.port()), o.lang));
         tokio::signal::ctrl_c().await.map_err(|e| e.to_string())?;
         server.stop().await;
         return Ok(());
@@ -66,8 +77,10 @@ async fn serve(o: Options) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Read apart so that the help and the errors are in the right language too.
+    let lang = if args.windows(2).any(|w| w[0] == "--lang" && w[1] == "en") { Lang::En } else { Lang::Es };
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{HELP}");
+        println!("{}", render(HELP, lang));
         return ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--version") {
@@ -88,7 +101,7 @@ fn main() -> ExitCode {
     match run {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("{}", render(&e, lang));
             ExitCode::FAILURE
         }
     }

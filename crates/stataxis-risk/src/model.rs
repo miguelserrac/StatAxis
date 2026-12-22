@@ -1,5 +1,6 @@
 //! Equation graph: compilation, evaluation order and simulation.
 
+use stataxis_core::{t, tf};
 use crate::finance::FINANCE_FUNCTIONS;
 use crate::input::InputDistribution;
 use crate::sampling::{iman_conover, repair_correlation, uniforms, SamplingMethod};
@@ -52,35 +53,35 @@ pub struct Simulation {
 /// Parses the equations, checks every reference and sorts them topologically.
 pub fn compile(inputs: &[RiskInput], equations: &[Equation], outputs: &[String]) -> Result<CompiledModel> {
     if inputs.is_empty() {
-        return Err(StatError::invalid("El modelo necesita al menos una entrada incierta."));
+        return Err(StatError::invalid(t!("El modelo necesita al menos una entrada incierta.")));
     }
     if equations.is_empty() {
-        return Err(StatError::invalid("El modelo necesita al menos una ecuación."));
+        return Err(StatError::invalid(t!("El modelo necesita al menos una ecuación.")));
     }
     let names: Vec<String> = inputs.iter().map(|i| &i.name).chain(equations.iter().map(|e| &e.name)).map(|n| n.trim().to_string()).collect();
     let mut slot = HashMap::new();
     for (i, n) in names.iter().enumerate() {
         if n.is_empty() || n.contains('`') {
-            return Err(StatError::invalid("Todas las entradas y ecuaciones necesitan un nombre."));
+            return Err(StatError::invalid(t!("Todas las entradas y ecuaciones necesitan un nombre.")));
         }
         if slot.insert(n.as_str(), i).is_some() {
-            return Err(StatError::invalid(format!("El nombre «{n}» está repetido en el modelo.")));
+            return Err(StatError::invalid(tf!("El nombre «{}» está repetido en el modelo.", n)));
         }
     }
     for i in inputs {
-        i.distribution.validate().map_err(|e| StatError::invalid(format!("Entrada «{}»: {e}", i.name)))?;
+        i.distribution.validate().map_err(|e| StatError::invalid(tf!("Entrada «{}»: {}", i.name, e)))?;
     }
     let k = inputs.len();
     let mut parsed = Vec::with_capacity(equations.len());
     let mut deps: Vec<Vec<usize>> = Vec::with_capacity(equations.len());
     let mut edges = Vec::new();
     for e in equations {
-        let x = Expression::parse_with(&e.expression, FINANCE_FUNCTIONS).map_err(|err| StatError::invalid(format!("Ecuación «{}»: {err}", e.name)))?;
+        let x = Expression::parse_with(&e.expression, FINANCE_FUNCTIONS).map_err(|err| StatError::invalid(tf!("Ecuación «{}»: {}", e.name, err)))?;
         let mut d = Vec::new();
         for v in x.variables() {
             let s = *slot
                 .get(v.as_str())
-                .ok_or_else(|| StatError::invalid(format!("La ecuación «{}» usa «{v}», que no es una entrada ni otra ecuación.", e.name)))?;
+                .ok_or_else(|| StatError::invalid(tf!("La ecuación «{}» usa «{}», que no es una entrada ni otra ecuación.", e.name, v)))?;
             d.push(s);
             edges.push((v.clone(), e.name.trim().to_string()));
         }
@@ -100,7 +101,7 @@ pub fn compile(inputs: &[RiskInput], equations: &[Equation], outputs: &[String])
     let targets: HashSet<&str> = outputs.iter().map(String::as_str).collect();
     for o in outputs {
         if !slot.contains_key(o.as_str()) {
-            return Err(StatError::invalid(format!("La salida «{o}» no corresponde a ninguna ecuación.")));
+            return Err(StatError::invalid(tf!("La salida «{}» no corresponde a ninguna ecuación.", o)));
         }
     }
     let nodes = names
@@ -164,7 +165,7 @@ impl CompiledModel {
         ctx: &RunContext,
     ) -> Result<Simulation> {
         const BLOCK: usize = 4_096;
-        ctx.progress(0.0, "Generando muestras");
+        ctx.progress(0.0, t!("Generando muestras"));
         let u = uniforms(iterations, inputs.len(), method, ctx.seed);
         let mut x = Vec::with_capacity(inputs.len());
         for (i, u) in inputs.iter().zip(&u) {
@@ -175,15 +176,15 @@ impl CompiledModel {
         let mut repaired = false;
         if let Some(c) = correlations.filter(|c| c.names.len() > 1) {
             if c.names.len() != c.matrix.len() {
-                return Err(StatError::invalid("La matriz de correlaciones no coincide con la lista de entradas."));
+                return Err(StatError::invalid(t!("La matriz de correlaciones no coincide con la lista de entradas.")));
             }
             let idx: Vec<usize> = c
                 .names
                 .iter()
-                .map(|n| inputs.iter().position(|i| i.name == *n).ok_or_else(|| StatError::invalid(format!("«{n}» no es una entrada del modelo."))))
+                .map(|n| inputs.iter().position(|i| i.name == *n).ok_or_else(|| StatError::invalid(tf!("«{}» no es una entrada del modelo.", n))))
                 .collect::<Result<_>>()?;
             if idx.iter().collect::<HashSet<_>>().len() != idx.len() {
-                return Err(StatError::invalid("La matriz de correlaciones repite alguna entrada."));
+                return Err(StatError::invalid(t!("La matriz de correlaciones repite alguna entrada.")));
             }
             let (m, r) = repair_correlation(&c.matrix)?;
             repaired = r;
@@ -196,7 +197,7 @@ impl CompiledModel {
         ctx.check()?;
         let slots: Vec<usize> = outputs
             .iter()
-            .map(|o| self.names.iter().position(|n| n == o).ok_or_else(|| StatError::NotFound(format!("la salida «{o}»"))))
+            .map(|o| self.names.iter().position(|n| n == o).ok_or_else(|| StatError::NotFound(tf!("la salida «{}»", o))))
             .collect::<Result<_>>()?;
         let done = std::sync::atomic::AtomicUsize::new(0);
         let blocks: Vec<Vec<Vec<f64>>> = (0..iterations.div_ceil(BLOCK))
@@ -218,7 +219,7 @@ impl CompiledModel {
                     }
                 }
                 let n = done.fetch_add(to - from, std::sync::atomic::Ordering::Relaxed) + to - from;
-                ctx.progress(0.1 + 0.8 * n as f64 / iterations as f64, "Simulando escenarios");
+                ctx.progress(0.1 + 0.8 * n as f64 / iterations as f64, t!("Simulando escenarios"));
                 Ok(out)
             })
             .collect::<Result<_>>()?;
@@ -257,8 +258,9 @@ mod tests {
 
     #[test]
     fn explains_broken_models() {
+        use stataxis_core::i18n::local;
         let i = [input("a", normal(0.0, 1.0))];
-        let msg = |e: &[Equation], o: &[String]| compile(&i, e, o).err().unwrap().to_string();
+        let msg = |e: &[Equation], o: &[String]| local(&compile(&i, e, o).err().unwrap().to_string()).into_owned();
         assert!(msg(&[eq("x", "y"), eq("y", "z + a"), eq("z", "x")], &[]).contains("x → y → z → x"));
         assert!(msg(&[eq("x", "x + 1")], &[]).contains("x → x"));
         assert!(msg(&[eq("x", "q")], &[]).contains("«q»"));

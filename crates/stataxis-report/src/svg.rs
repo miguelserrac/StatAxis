@@ -1,7 +1,9 @@
 //! Static vector rendering of charts for documents. The number of nodes is
 //! bounded, so reports stay light whatever the size of the data.
 
-use stataxis_core::format::{auto, num, pct};
+use stataxis_core::format::{self, pct};
+use stataxis_core::i18n::local;
+use stataxis_core::t;
 use stataxis_core::table::iso_date;
 use stataxis_core::{AxisKind, Band, BarSeries, Chart, ChartData, LineSeries, LineStyle, Marker, MarkerAxis, PointSet};
 use std::fmt::Write;
@@ -12,7 +14,7 @@ const COLORS: usize = 6;
 
 pub fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
+    for c in local(s).chars() {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -27,6 +29,7 @@ pub fn escape(s: &str) -> String {
 }
 
 fn short(s: &str, max: usize) -> String {
+    let s = local(s);
     if s.chars().count() <= max {
         s.to_string()
     } else {
@@ -57,21 +60,11 @@ fn ticks(lo: f64, hi: f64, target: usize) -> Vec<f64> {
 }
 
 fn tick_label(v: f64) -> String {
-    let a = v.abs();
-    if a >= 1e9 {
-        format!("{} mil M", trim(v / 1e9))
-    } else if a >= 1e6 {
-        format!("{} M", trim(v / 1e6))
-    } else if a >= 1e4 {
-        format!("{} mil", trim(v / 1e3))
-    } else {
-        trim(v)
-    }
+    local(&format::axis(v)).into_owned()
 }
 
 fn trim(v: f64) -> String {
-    let s = if v != 0.0 && v.abs() < 1e-3 { return auto(v) } else { num(v, 3) };
-    if s.contains(',') { s.trim_end_matches('0').trim_end_matches(',').to_string() } else { s }
+    local(&format::trimmed(v)).into_owned()
 }
 
 #[derive(Default)]
@@ -319,7 +312,7 @@ fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Mar
     }
     p.markers(markers);
     p.x_axis(AxisKind::Value);
-    let mut legend = vec![("Frecuencia".to_string(), color(0))];
+    let mut legend = vec![(t!("Frecuencia").to_string(), color(0))];
     legend.extend(lines.iter().enumerate().map(|(i, l)| (l.name.clone(), color(i + 1))));
     (p.out, 300.0, legend)
 }
@@ -480,7 +473,7 @@ fn boxes(groups: &[stataxis_core::BoxGroup]) -> Drawn {
         p.points(&PointSet { name: String::new(), x: vec![x], y: vec![g.mean] }, 2, 3.0);
         p.text(c, p.bottom + 15.0, "middle", &short(&g.name, (110 / groups.len().max(1)).max(4)));
     }
-    (p.out, 300.0, vec![("Mediana y cuartiles".into(), color(0)), ("Atípicos".into(), color(1)), ("Media".into(), color(2))])
+    (p.out, 300.0, vec![(t!("Mediana y cuartiles").into(), color(0)), (t!("Atípicos").into(), color(1)), (t!("Media").into(), color(2))])
 }
 
 fn heatmap(x: &[String], y: &[String], values: &[Vec<f64>], min: f64, max: f64) -> Drawn {
@@ -546,7 +539,7 @@ fn dendrogram(labels: &[String], merges: &[stataxis_core::Merge], cut: f64) -> D
             p.text(p.px(i as f64 + 0.5), p.bottom + 14.0, "middle", &short(&labels[*k], (100 / n.max(1)).max(3)));
         }
     }
-    p.markers(&[Marker::y(cut, "Corte")]);
+    p.markers(&[Marker::y(cut, t!("Corte"))]);
     (p.out, 320.0, vec![])
 }
 
@@ -585,7 +578,7 @@ fn graph(nodes: &[stataxis_core::GraphNode], edges: &[(String, String)]) -> Draw
         );
     }
     let height = 20.0 + column.iter().max().copied().unwrap_or(1) as f64 * 34.0;
-    (out, height, vec![("Entradas".into(), color(0)), ("Resultados".into(), color(1)), ("Ecuaciones".into(), color(2))])
+    (out, height, vec![(t!("Entradas").into(), color(0)), (t!("Resultados").into(), color(1)), (t!("Ecuaciones").into(), color(2))])
 }
 
 #[cfg(test)]

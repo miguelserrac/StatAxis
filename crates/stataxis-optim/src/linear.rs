@@ -1,5 +1,6 @@
 //! Parser of readable linear expressions: `2*mesas + 3 sillas <= madera`.
 
+use stataxis_core::{t, tf};
 use crate::problem::Relation;
 use stataxis_core::{Result, StatError};
 use std::collections::BTreeMap;
@@ -47,7 +48,7 @@ enum Tok {
 }
 
 fn bad(source: &str, message: impl std::fmt::Display) -> StatError {
-    StatError::invalid(format!("Expresión lineal «{}»: {message}", source.trim()))
+    StatError::invalid(tf!("Expresión lineal «{}»: {}", source.trim(), message))
 }
 
 fn tokenize(s: &str) -> Result<Vec<Tok>> {
@@ -73,7 +74,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
                 }
             }
             let text: String = c[start..i].iter().collect();
-            out.push(Tok::Num(text.parse().map_err(|_| bad(s, format!("número «{text}» no válido.")))?));
+            out.push(Tok::Num(text.parse().map_err(|_| bad(s, tf!("número «{}» no válido.", text)))?));
         } else if ch.is_alphabetic() || ch == '_' {
             let start = i;
             while i < c.len() && (c[i].is_alphanumeric() || matches!(c[i], '_' | '.')) {
@@ -87,7 +88,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
                 i += 1;
             }
             if i >= c.len() {
-                return Err(bad(s, "falta cerrar la comilla invertida."));
+                return Err(bad(s, t!("falta cerrar la comilla invertida.")));
             }
             out.push(Tok::Name(c[start..i].iter().collect()));
             i += 1;
@@ -103,7 +104,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
                 ('−', _) => (Tok::Sym('-'), 1),
                 ('×' | '·', _) => (Tok::Sym('*'), 1),
                 ('+' | '-' | '*' | '/' | '(' | ')', _) => (Tok::Sym(ch), 1),
-                _ => return Err(bad(s, format!("símbolo «{ch}» no reconocido."))),
+                _ => return Err(bad(s, tf!("símbolo «{}» no reconocido.", ch))),
             };
             out.push(tok);
             i += len;
@@ -130,7 +131,7 @@ impl Parser<'_> {
     fn sum(&mut self) -> Result<LinearExpr> {
         self.depth += 1;
         if self.depth > 100 {
-            return Err(bad(self.source, "demasiados paréntesis."));
+            return Err(bad(self.source, t!("demasiados paréntesis.")));
         }
         let mut acc = self.product()?;
         loop {
@@ -161,12 +162,12 @@ impl Parser<'_> {
                 } else if right.terms.is_empty() {
                     acc.scaled(right.constant)
                 } else {
-                    return Err(bad(self.source, "no es lineal: multiplica dos variables."));
+                    return Err(bad(self.source, t!("no es lineal: multiplica dos variables.")));
                 };
             } else if self.eat('/') {
                 let right = self.unary()?;
                 if !right.terms.is_empty() || right.constant == 0.0 {
-                    return Err(bad(self.source, "solo se puede dividir por un número distinto de cero."));
+                    return Err(bad(self.source, t!("solo se puede dividir por un número distinto de cero.")));
                 }
                 acc = acc.scaled(1.0 / right.constant);
             } else {
@@ -195,11 +196,11 @@ impl Parser<'_> {
             Some(Tok::Sym('(')) => {
                 let e = self.sum()?;
                 if !self.eat(')') {
-                    return Err(bad(self.source, "falta cerrar un paréntesis."));
+                    return Err(bad(self.source, t!("falta cerrar un paréntesis.")));
                 }
                 e
             }
-            _ => return Err(bad(self.source, "está incompleta.")),
+            _ => return Err(bad(self.source, t!("está incompleta."))),
         };
         Ok(e.scaled(sign))
     }
@@ -209,7 +210,7 @@ pub fn parse_expression(source: &str, parameters: &BTreeMap<String, f64>) -> Res
     let mut p = Parser { source, tokens: tokenize(source)?, pos: 0, parameters, depth: 0 };
     let e = p.sum()?;
     if p.pos < p.tokens.len() {
-        return Err(bad(source, "sobra texto al final."));
+        return Err(bad(source, t!("sobra texto al final.")));
     }
     Ok(e.normalized())
 }
@@ -226,10 +227,10 @@ pub fn parse_constraint(source: &str, parameters: &BTreeMap<String, f64>) -> Res
         sides.push(p.sum()?);
     }
     if p.pos < p.tokens.len() {
-        return Err(bad(source, "sobra texto al final."));
+        return Err(bad(source, t!("sobra texto al final.")));
     }
     if relations.is_empty() || relations.len() > 2 {
-        return Err(bad(source, "debe tener una comparación (≤, ≥ o =)."));
+        return Err(bad(source, t!("debe tener una comparación (≤, ≥ o =).")));
     }
     let mut out = Vec::new();
     for (i, r) in relations.into_iter().enumerate() {
@@ -241,7 +242,7 @@ pub fn parse_constraint(source: &str, parameters: &BTreeMap<String, f64>) -> Res
         let mut left = left.normalized();
         left.terms.retain(|t| t.1 != 0.0);
         if left.terms.is_empty() {
-            return Err(bad(source, "no contiene ninguna variable."));
+            return Err(bad(source, t!("no contiene ninguna variable.")));
         }
         // `10 >= x` reads better as `x <= 10`.
         if left.terms.iter().all(|t| t.1 < 0.0) {

@@ -10,22 +10,22 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 
 ## Etapa 1: peticiones principales
 
-- [ ] Inicio limpio (proyecto en blanco, importar, abrir y recientes)
-- [ ] Proyecto en blanco con tablas creadas a mano y pegado desde Excel
-- [ ] Tabla editable: celdas, rangos, copiar, pegar, rellenar, deshacer y rehacer
-- [ ] Formato de proyecto 2: tablas comprimidas dentro del archivo, compatible con v0.1.0
-- [ ] Autoguardado y recuperación tras un cierre inesperado
-- [ ] Análisis desactualizados y recálculo con un clic
-- [ ] Español e inglés sin reiniciar, con prueba de traducciones completas
+- [x] Inicio limpio (proyecto en blanco, importar, abrir y recientes)
+- [x] Proyecto en blanco con tablas creadas a mano y pegado desde Excel
+- [x] Tabla editable: celdas, rangos, copiar, pegar, rellenar, deshacer y rehacer
+- [x] Formato de proyecto 2: tablas comprimidas dentro del archivo, compatible con v0.1.0
+- [x] Autoguardado y recuperación tras un cierre inesperado
+- [x] Análisis desactualizados y recálculo con un clic
+- [x] Español e inglés sin reiniciar, con prueba de traducciones completas
 
 ## Etapa 2: trabajo con datos
 
-- [ ] Columnas calculadas con fórmula y autocompletado
-- [ ] Ordenar, filtrar por varias condiciones, buscar y reemplazar, quitar duplicados
-- [ ] Dividir y combinar columnas, recodificar, transformar, apilar y desapilar
-- [ ] Filtro de selección por análisis, con la sintaxis de Statgraphics
-- [ ] Guardar en la tabla residuos, predichos, leverage y distancia de Cook (`F9`)
-- [ ] Exportar datos a XLSX y CSV
+- [x] Columnas calculadas con fórmula y autocompletado
+- [x] Ordenar, filtrar por varias condiciones, buscar y reemplazar, quitar duplicados
+- [x] Dividir y combinar columnas, recodificar, transformar, apilar y desapilar
+- [x] Filtro de selección por análisis, con la sintaxis de Statgraphics
+- [x] Guardar en la tabla residuos, predichos, leverage y distancia de Cook (`F9`)
+- [x] Exportar datos a XLSX y CSV
 
 ## Etapa 3: experimento factorial
 

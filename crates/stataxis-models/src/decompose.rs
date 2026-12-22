@@ -1,5 +1,6 @@
 //! MSTL decomposition, exponential smoothing and series diagnostics (augurs).
 
+use stataxis_core::{t, tf};
 use augurs::changepoint::{Detector as _, NormalGammaDetector};
 use augurs::ets::AutoETS;
 use augurs::mstl::MSTLModel;
@@ -46,7 +47,7 @@ pub fn mstl(y: &[f64], periods: &[usize]) -> Result<Decomposition> {
     let periods = usable_periods(periods, y.len());
     if periods.is_empty() {
         return Err(StatError::invalid(
-            "La descomposición necesita un periodo estacional que quepa al menos dos veces en la serie.",
+            t!("La descomposición necesita un periodo estacional que quepa al menos dos veces en la serie."),
         ));
     }
     // Centring preserves precision in the single-precision STL core.
@@ -86,7 +87,7 @@ pub fn smoothing_forecast(y: &[f64], periods: &[usize], horizon: usize) -> Resul
     let periods = usable_periods(periods, y.len());
     let (level, scale) = (mean(y), std_dev(y));
     if scale <= 0.0 || scale.is_nan() {
-        return Err(StatError::invalid("La serie es constante: la previsión es su propio valor."));
+        return Err(StatError::invalid(t!("La serie es constante: la previsión es su propio valor.")));
     }
     // Additive errors allow any affine rescaling.
     let z: Vec<f64> = y.iter().map(|v| (v - level) / scale).collect();
@@ -94,7 +95,7 @@ pub fn smoothing_forecast(y: &[f64], periods: &[usize], horizon: usize) -> Resul
     let collect = |f80: augurs::Forecast, f95: augurs::Forecast, fitted: augurs::Forecast, label: String, aicc: Option<f64>| {
         let back = |v: &[f64]| v.iter().map(|x| level + scale * x).collect::<Vec<_>>();
         let (Some(i80), Some(i95)) = (&f80.intervals, &f95.intervals) else {
-            return Err(StatError::Internal("ETS no devolvió intervalos".into()));
+            return Err(StatError::Internal(t!("ETS no devolvió intervalos").into()));
         };
         Ok(SmoothingForecast {
             label,
@@ -111,14 +112,11 @@ pub fn smoothing_forecast(y: &[f64], periods: &[usize], horizon: usize) -> Resul
         let fit = ets()?.fit(&z).map_err(|e| model_err("ETS")(e.to_string()))?;
         let p = |l| fit.predict(horizon, l).map_err(|e| model_err("ETS")(e.to_string()));
         let inside = fit.predict_in_sample(None).map_err(|e| model_err("ETS")(e.to_string()))?;
-        let damped = if fit.model().damped() { " con tendencia amortiguada" } else { "" };
+        let damped = if fit.model().damped() { t!(" con tendencia amortiguada") } else { "" };
         let trend = if fit.model().model_type().trend.included() { "A" } else { "N" };
         collect(p(0.80)?, p(0.95)?, inside, format!("ETS(A,{trend},N){damped}"), Some(fit.model().aicc()))
     } else {
-        let label = format!(
-            "MSTL + ETS (periodos {})",
-            periods.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")
-        );
+        let label = tf!("MSTL + ETS (periodos {})", periods.iter().map(usize::to_string).collect::<Vec<_>>().join(", "));
         let fit = MSTLModel::new(periods, ets()?.into_trend_model())
             .fit(&z)
             .map_err(|e| model_err("MSTL + ETS")(e.to_string()))?;

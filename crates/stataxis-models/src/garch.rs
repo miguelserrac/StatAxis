@@ -1,5 +1,6 @@
 //! GARCH(1,1) by Gaussian quasi-maximum likelihood.
 
+use stataxis_core::t;
 use faer::Mat;
 use stataxis_core::{Result, StatError};
 use stataxis_stats::descriptive::{mean, variance};
@@ -61,7 +62,7 @@ pub fn fit(returns: &[f64]) -> Result<Garch> {
     }
     let v = variance(returns);
     if v <= 0.0 || v.is_nan() {
-        return Err(StatError::invalid("La serie es constante: no tiene volatilidad que modelizar."));
+        return Err(StatError::invalid(t!("La serie es constante: no tiene volatilidad que modelizar.")));
     }
     // Unit variance keeps the optimisation well scaled whatever the units.
     let scale = v.sqrt();
@@ -142,7 +143,7 @@ fn robust_errors(r: &[f64], p: &[f64; 4], initial: f64) -> [f64; 4] {
             hess[j][i] = hess[i][j];
         }
     }
-    let Ok(inv) = inverse_spd(from_rows(&hess).as_ref(), "la matriz de información") else {
+    let Ok(inv) = inverse_spd(from_rows(&hess).as_ref(), t!("la matriz de información")) else {
         return [f64::NAN; 4];
     };
     let meat = Mat::from_fn(4, 4, |i, j| scores[i].iter().zip(&scores[j]).map(|(a, b)| a * b).sum::<f64>());

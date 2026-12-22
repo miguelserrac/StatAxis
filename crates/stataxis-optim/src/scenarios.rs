@@ -1,5 +1,6 @@
 //! Runs the same linear model under several sets of parameters.
 
+use stataxis_core::{t, tf};
 use crate::analysis::{check, limits};
 use crate::backend::{default_backend, SolveStatus};
 use crate::problem::{compile, LinearParams, Problem};
@@ -62,8 +63,8 @@ struct Run {
 pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<&serde_json::Value>, ctx: &RunContext) -> Result<AnalysisResult> {
     let mut list = p.scenarios.clone();
     if let Some(link) = &p.simulation {
-        let source = percentiles.ok_or_else(|| StatError::NotFound(format!("la simulación «{}»", link.result_id)))?;
-        for (name, low_side) in [("Pesimista", Some(true)), ("Base", None), ("Optimista", Some(false))] {
+        let source = percentiles.ok_or_else(|| StatError::NotFound(tf!("la simulación «{}»", link.result_id)))?;
+        for (name, low_side) in [(t!("Pesimista"), Some(true)), ("Base", None), (t!("Optimista"), Some(false))] {
             let mut values = BTreeMap::new();
             for l in &link.links {
                 let key = match low_side {
@@ -75,33 +76,33 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
                     .get(&l.variable)
                     .and_then(|v| v.get(key))
                     .and_then(serde_json::Value::as_f64)
-                    .ok_or_else(|| StatError::NotFound(format!("la variable «{}» en la simulación", l.variable)))?;
+                    .ok_or_else(|| StatError::NotFound(tf!("la variable «{}» en la simulación", l.variable)))?;
                 values.insert(l.parameter.clone(), v);
             }
             list.push(Scenario { name: name.into(), values });
         }
     }
     if list.is_empty() {
-        return Err(StatError::invalid("Define al menos un escenario o enlaza una simulación."));
+        return Err(StatError::invalid(t!("Define al menos un escenario o enlaza una simulación.")));
     }
     if !list.iter().any(|s| s.name.eq_ignore_ascii_case("base")) {
         list.insert(0, Scenario { name: "Base".into(), values: BTreeMap::new() });
     }
     if list.len() > 50 {
-        return Err(StatError::invalid("El máximo es de 50 escenarios."));
+        return Err(StatError::invalid(t!("El máximo es de 50 escenarios.")));
     }
     for (i, s) in list.iter().enumerate() {
         if list[..i].iter().any(|o| o.name == s.name) {
-            return Err(StatError::invalid(format!("El escenario «{}» está repetido.", s.name)));
+            return Err(StatError::invalid(tf!("El escenario «{}» está repetido.", s.name)));
         }
         if let Some(k) = s.values.keys().find(|k| !p.model.parameters.contains_key(*k)) {
-            return Err(StatError::invalid(format!("El escenario «{}» cambia «{k}», que no es un parámetro del modelo.", s.name)));
+            return Err(StatError::invalid(tf!("El escenario «{}» cambia «{}», que no es un parámetro del modelo.", s.name, k)));
         }
     }
     let l = limits(&p.model)?;
     let mut runs: Vec<Run> = Vec::new();
     for (i, s) in list.iter().enumerate() {
-        ctx.progress(i as f64 / list.len() as f64, &format!("Resolviendo «{}»", s.name));
+        ctx.progress(i as f64 / list.len() as f64, &tf!("Resolviendo «{}»", s.name));
         let mut m = p.model.clone();
         m.parameters.extend(s.values.clone());
         let problem = compile(&m, table)?;
@@ -111,15 +112,15 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
     let base = runs.iter().position(|r| r.name.eq_ignore_ascii_case("base")).unwrap_or(0);
     let value = |r: &Run| if r.x.is_empty() { f64::NAN } else { r.problem.objective(&r.x) };
 
-    let mut out = AnalysisResult::new(Module::Solver, "Comparación de escenarios");
+    let mut out = AnalysisResult::new(Module::Solver, t!("Comparación de escenarios"));
     out.subtitle = list.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(" · ");
     for (i, r) in runs.iter().enumerate().take(6) {
-        out.metrics.push(Metric::new(&format!("objective_{i}"), &format!("Objetivo · {}", r.name), value(r)));
+        out.metrics.push(Metric::new(&format!("objective_{i}"), &tf!("Objetivo · {}", r.name), value(r)));
     }
     let mut summary = ResultTable::new(
         "scenarios",
-        "Resultado por escenario",
-        &[("Escenario", Nf::Auto), ("Estado", Nf::Auto), ("Objetivo", Nf::Auto), ("Diferencia con Base", Nf::Auto), ("Objetivo con la solución Base", Nf::Auto), ("Solución Base factible", Nf::Auto)],
+        t!("Resultado por escenario"),
+        &[(t!("Escenario"), Nf::Auto), (t!("Estado"), Nf::Auto), (t!("Objetivo"), Nf::Auto), (t!("Diferencia con Base"), Nf::Auto), (t!("Objetivo con la solución Base"), Nf::Auto), (t!("Solución Base factible"), Nf::Auto)],
     );
     let mut robust = Vec::new();
     for r in &runs {
@@ -146,7 +147,7 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
         ResultTable::new(id, title, &heads.iter().map(|(s, f)| (s.as_str(), *f)).collect::<Vec<_>>())
     }
     if !keys.is_empty() {
-        let mut t = build("parameters", "Parámetros por escenario", &columns("Parámetro"));
+        let mut t = build("parameters", t!("Parámetros por escenario"), &columns(t!("Parámetro")));
         for k in keys {
             let mut row: Vec<Cell> = vec![k.as_str().into()];
             row.extend(list.iter().map(|s| Cell::from(s.values.get(k).copied().unwrap_or(p.model.parameters[k]))));
@@ -159,7 +160,7 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
         .map(|j| (j, runs.iter().filter(|r| !r.x.is_empty()).map(|r| r.x[j].abs()).fold(0.0, f64::max)))
         .filter(|v| v.1 > 1e-9)
         .collect();
-    let mut t = build("decisions", "Decisiones por escenario", &columns("Variable"));
+    let mut t = build("decisions", t!("Decisiones por escenario"), &columns(t!("Variable")));
     for (j, _) in shown.iter().take(500) {
         let mut row: Vec<Cell> = vec![names[*j].name.as_str().into()];
         row.extend(runs.iter().map(|r| Cell::from(r.x.get(*j).copied())));
@@ -169,17 +170,17 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
     out.charts.push(
         Chart::new(
             "objective",
-            "Valor objetivo por escenario",
-            ChartData::Bar { categories: runs.iter().map(|r| r.name.clone()).collect(), series: vec![BarSeries { name: "Objetivo".into(), values: runs.iter().map(value).collect() }], horizontal: false, stacked: false, markers: vec![], lines: vec![] },
+            t!("Valor objetivo por escenario"),
+            ChartData::Bar { categories: runs.iter().map(|r| r.name.clone()).collect(), series: vec![BarSeries { name: t!("Objetivo").into(), values: runs.iter().map(value).collect() }], horizontal: false, stacked: false, markers: vec![], lines: vec![] },
         )
-        .labels("", "Objetivo"),
+        .labels("", t!("Objetivo")),
     );
     shown.sort_by(|a, b| b.1.total_cmp(&a.1));
     shown.truncate(12);
     out.charts.push(
         Chart::new(
             "decisions",
-            "Decisiones por escenario",
+            t!("Decisiones por escenario"),
             ChartData::Bar {
                 categories: shown.iter().map(|(j, _)| names[*j].name.clone()).collect(),
                 series: runs.iter().take(6).map(|r| BarSeries { name: r.name.clone(), values: shown.iter().map(|(j, _)| r.x.get(*j).copied().unwrap_or(f64::NAN)).collect() }).collect(),
@@ -189,25 +190,25 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
                 lines: vec![],
             },
         )
-        .labels("", "Valor")
+        .labels("", t!("Valor"))
         .section(Section::Summary),
     );
     let failed: Vec<&str> = runs.iter().filter(|r| r.x.is_empty()).map(|r| r.name.as_str()).collect();
     out.assumptions.push(if failed.is_empty() {
-        check("solved", "Escenarios resueltos", Status::Ok, format!("Los {} escenarios tienen solución.", runs.len()))
+        check("solved", t!("Escenarios resueltos"), Status::Ok, tf!("Los {} escenarios tienen solución.", runs.len()))
     } else {
-        check("solved", "Escenarios resueltos", Status::Violated, format!("Sin solución en: {}.", failed.join(", ")))
+        check("solved", t!("Escenarios resueltos"), Status::Violated, tf!("Sin solución en: {}.", failed.join(", ")))
     });
     if !runs[base].x.is_empty() {
         out.assumptions.push(if robust.is_empty() {
-            check("robust", "Robustez de la solución Base", Status::Ok, "La solución Base sigue siendo factible en todos los escenarios.")
+            check("robust", t!("Robustez de la solución Base"), Status::Ok, t!("La solución Base sigue siendo factible en todos los escenarios."))
         } else {
-            check("robust", "Robustez de la solución Base", Status::Warn, format!("La solución Base incumple alguna restricción en: {}.", robust.join(", ")))
+            check("robust", t!("Robustez de la solución Base"), Status::Warn, tf!("La solución Base incumple alguna restricción en: {}.", robust.join(", ")))
         });
     }
     let ok: Vec<&Run> = runs.iter().filter(|r| !r.x.is_empty()).collect();
     if let (Some(lo), Some(hi)) = (ok.iter().min_by(|a, b| value(a).total_cmp(&value(b))), ok.iter().max_by(|a, b| value(a).total_cmp(&value(b)))) {
-        out.interpretation.push(format!("El objetivo va de {} en «{}» a {} en «{}».", auto(value(lo)), lo.name, auto(value(hi)), hi.name));
+        out.interpretation.push(tf!("El objetivo va de {} en «{}» a {} en «{}».", auto(value(lo)), lo.name, auto(value(hi)), hi.name));
     }
     let stable: Vec<&str> = (0..names.len())
         .filter(|j| {
@@ -218,7 +219,7 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
         .map(|j| names[j].name.as_str())
         .collect();
     if ok.len() > 1 && !stable.is_empty() {
-        out.interpretation.push(format!("Decisiones que no cambian entre escenarios: {}.", stable.join(", ")));
+        out.interpretation.push(tf!("Decisiones que no cambian entre escenarios: {}.", stable.join(", ")));
     }
     out.payload = json!({ "scenarios": runs.iter().map(|r| json!({ "name": r.name, "status": r.status, "objective": value(r).is_finite().then(|| value(r)) })).collect::<Vec<_>>() });
     Ok(out)
