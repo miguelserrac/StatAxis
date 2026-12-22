@@ -248,11 +248,13 @@ The desktop crate embeds the interface and the sidecar, so both are built first.
 
 ## Releases
 
-[`build-windows.yml`](.github/workflows/build-windows.yml) runs the tests on every push to `main`. For a `v*` tag, pushed from git or created by publishing a release on GitHub, it also builds the installers, checks that both ship `StatAxis.exe` and `stataxis-mcp.exe`, and attaches these files to the release of that tag:
+[`build-windows.yml`](.github/workflows/build-windows.yml) runs only for `v*` tags and by hand (`workflow_dispatch`); ordinary pushes to `main` do not start it. For a tag, pushed from git or created by publishing a release on GitHub, it runs the tests, builds the installers, checks that both ship `StatAxis.exe` and `stataxis-mcp.exe`, and attaches these files to the release of that tag:
 
 - `StatAxis-Setup.exe`
 - `StatAxis-<version>-x64.msi`
 - `SHA256SUMS.txt`
+
+A manual run builds the same installers and keeps them as an artifact of the run, without publishing a release.
 
 The tag must match the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/desktop/package.json`.
 

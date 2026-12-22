@@ -1,11 +1,10 @@
 name: Build Windows
 
-# Pushes to main run the checks. A v* tag (pushed, or created by publishing a
-# release on GitHub) also builds the installers and attaches them to the release
-# of that tag. A manual run builds the installers without publishing them.
+# Runs only for v* tags and by hand. A tag (pushed, or created by publishing a
+# release on GitHub) builds the installers and attaches them to the release of
+# that tag. A manual run builds the installers without publishing them.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -72,6 +71,10 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
 
+      - name: Test interface
+        working-directory: apps/desktop
+        run: npm test
+
       # The desktop crate does not compile without its sidecar in place.
       - name: Build MCP server sidecar
         working-directory: apps/desktop
@@ -81,12 +84,10 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build installers (NSIS and MSI)
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         working-directory: apps/desktop
         run: npm run tauri -- build
 
       - name: Collect installers and checksums
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: |
           $ErrorActionPreference = "Stop"
           $v = "${{ steps.version.outputs.version }}"
@@ -104,7 +105,6 @@ jobs:
           Get-Content release/SHA256SUMS.txt
 
       - name: Check that both installers ship both executables
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: |
           $ErrorActionPreference = "Stop"
           $v = "${{ steps.version.outputs.version }}"

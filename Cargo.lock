@@ -6292,7 +6292,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "memory-stats",
  "rand 0.10.5",
@@ -6310,7 +6310,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6326,7 +6326,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-io"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "calamine",
  "encoding_rs",
@@ -6343,7 +6343,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "rayon",
@@ -6369,7 +6369,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-models"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "augurs",
  "faer",
@@ -6385,7 +6385,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-optim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clarabel",
  "faer",
@@ -6400,7 +6400,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-report"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "calamine",
  "rust_xlsxwriter",
@@ -6413,7 +6413,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-risk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "faer",
  "rand 0.10.5",
@@ -6428,7 +6428,7 @@ dependencies = [
 
 [[package]]
 name = "stataxis-stats"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "faer",
  "rayon",
