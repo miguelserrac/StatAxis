@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.axissuite.stataxis",
   "build": {
-    "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run sidecar && npm run dev",
+    "beforeBuildCommand": "npm run sidecar && npm run build",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"
   },
@@ -31,14 +31,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": ["nsis", "msi"],
+    "externalBin": ["binaries/stataxis-mcp"],
     "publisher": "Miguel Serra Cortés",
     "copyright": "Copyright © 2026 Miguel Serra Cortés",
     "license": "MIT",
-    "licenseFile": "../../../LICENSE",
     "category": "Productivity",
-    "shortDescription": "Estación de trabajo estadística",
-    "longDescription": "Estadística, modelos, series temporales, riesgo y optimización en un equipo local.",
+    "shortDescription": "Desktop workstation for statistics, risk and optimization",
+    "longDescription": "Statistics, econometrics, time series, Monte Carlo risk and optimization, computed locally on your own computer.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },

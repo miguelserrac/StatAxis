@@ -1,0 +1,4 @@
+# Link the Visual C++ runtime into the executables, so that neither StatAxis.exe
+# nor stataxis-mcp.exe needs the redistributable on the target machine.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,39 +1,68 @@
 name: Build Windows
 
+# Pushes to main run the checks. A v* tag (pushed, or created by publishing a
+# release on GitHub) also builds the installers and attaches them to the release
+# of that tag. A manual run builds the installers without publishing them.
 on:
   push:
     branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  build:
+  windows:
+    name: StatAxis for Windows (x64)
     runs-on: windows-latest
     timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
+    defaults:
+      run:
+        shell: pwsh
 
-      - uses: actions/setup-node@v4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        run: |
+          $conf = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $npm = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ($conf -ne $cargo -or $npm -ne $cargo) {
+            Write-Host "::error::Versions differ: Cargo.toml $cargo, tauri.conf.json $conf, package.json $npm."
+            exit 1
+          }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -cne "v$cargo") {
+            Write-Host "::error::Tag $env:GITHUB_REF_NAME does not match the project version $cargo (expected v$cargo)."
+            exit 1
+          }
+          "version=$cargo" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
 
       - name: Install interface dependencies
         working-directory: apps/desktop
@@ -43,30 +72,104 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
 
+      # The desktop crate does not compile without its sidecar in place.
+      - name: Build MCP server sidecar
+        working-directory: apps/desktop
+        run: npm run sidecar
+
       - name: Test workspace
         run: cargo test --workspace --locked
 
-      - name: Build stdio bridge
-        run: cargo build --release --locked -p stataxis-mcp
-
-      - name: Prepare bridge for the installer
-        shell: bash
-        run: |
-          mkdir -p apps/desktop/src-tauri/binaries
-          cp target/release/stataxis-mcp.exe apps/desktop/src-tauri/binaries/stataxis-mcp-x86_64-pc-windows-msvc.exe
-
-      - name: Build installer
+      - name: Build installers (NSIS and MSI)
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         working-directory: apps/desktop
-        run: npm run tauri -- build --config src-tauri/tauri.release.conf.json
+        run: npm run tauri -- build
 
-      - uses: actions/upload-artifact@v4
+      - name: Collect installers and checksums
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $nsis = Get-ChildItem "target/release/bundle/nsis/*_${v}_*.exe" | Select-Object -First 1
+          $msi = Get-ChildItem "target/release/bundle/msi/*_${v}_*.msi" | Select-Object -First 1
+          if (-not $nsis -or -not $msi) { Write-Host "::error::Installer not found in target/release/bundle."; exit 1 }
+          Copy-Item $nsis.FullName release/StatAxis-Setup.exe
+          Copy-Item $msi.FullName "release/StatAxis-$v-x64.msi"
+          $sums = Get-ChildItem release -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          }
+          $sums | Out-File -Encoding ascii release/SHA256SUMS.txt
+          Get-ChildItem release | Format-Table Name, Length
+          Get-Content release/SHA256SUMS.txt
+
+      - name: Check that both installers ship both executables
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "${{ steps.version.outputs.version }}"
+
+          function Test-Folder($folder) {
+            foreach ($name in "StatAxis.exe", "stataxis-mcp.exe") {
+              $path = Join-Path $folder $name
+              if (-not (Test-Path $path)) { throw "$name is missing from $folder" }
+              $bytes = [IO.File]::ReadAllBytes($path)
+              if ([Text.Encoding]::ASCII.GetString($bytes) -match "VCRUNTIME140") { throw "$name needs the Visual C++ redistributable" }
+            }
+            $answer = & (Join-Path $folder "stataxis-mcp.exe") --version
+            if ($answer -ne "stataxis-mcp $v") { throw "Unexpected answer from stataxis-mcp.exe: $answer" }
+          }
+
+          Start-Process -FilePath release/StatAxis-Setup.exe -ArgumentList "/S" -Wait
+          Test-Folder "$env:LOCALAPPDATA\StatAxis"
+
+          $msi = (Resolve-Path "release/StatAxis-$v-x64.msi").Path
+          $out = Join-Path $env:RUNNER_TEMP "msi"
+          $p = Start-Process msiexec -ArgumentList "/a", "`"$msi`"", "/qn", "TARGETDIR=`"$out`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec failed with code $($p.ExitCode)" }
+          $exe = Get-ChildItem $out -Recurse -Filter StatAxis.exe | Select-Object -First 1
+          if (-not $exe) { throw "StatAxis.exe is missing from the MSI" }
+          Test-Folder $exe.DirectoryName
+
+      - name: Keep the installers of a manual run
+        if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
         with:
-          name: StatAxis-instalador
-          path: target/release/bundle/nsis/*.exe
+          name: StatAxis-${{ steps.version.outputs.version }}-windows-x64
+          path: release/*
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: stataxis-mcp
-          path: target/release/stataxis-mcp.exe
-          if-no-files-found: error
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $previous = git tag --merged $tag --list "v*" --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1
+          $changelog = if ($previous) { "https://github.com/$repo/compare/$previous...$tag" } else { "https://github.com/$repo/commits/$tag" }
+
+          @"
+          ## Download
+
+          **[StatAxis-Setup.exe](https://github.com/$repo/releases/download/$tag/StatAxis-Setup.exe)**: Windows 10/11 (x64) installer. No Python or external dependencies required.
+
+          An MSI package (``StatAxis-$($env:VERSION)-x64.msi``) is also published. Both install the application and the ``stataxis-mcp.exe`` server for external MCP clients in the same folder. ``SHA256SUMS.txt`` lists the checksums.
+
+          The installer is not code-signed yet, so Windows SmartScreen may ask for confirmation (More info → Run anyway).
+
+          **Full Changelog**: $changelog
+          "@ | Out-File -Encoding utf8NoBOM notes.md
+
+          $files = "release/StatAxis-Setup.exe", "release/StatAxis-$($env:VERSION)-x64.msi", "release/SHA256SUMS.txt"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # The release already exists (published from the web, or a re-run).
+            gh release upload $tag $files --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --notes-file notes.md
+          } else {
+            gh release create $tag $files --title "StatAxis $tag" --notes-file notes.md --verify-tag
+          }
+          exit $LASTEXITCODE

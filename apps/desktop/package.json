@@ -2,7 +2,7 @@
   "name": "stataxis-desktop",
   "private": true,
   "version": "0.1.0",
-  "description": "Interfaz de escritorio de StatAxis",
+  "description": "Desktop interface of StatAxis, a local workstation for statistics, risk and optimization",
   "author": "Miguel Serra Cortés <miseco.usa@gmail.com>",
   "license": "MIT",
   "type": "module",
@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "sidecar": "node scripts/sidecar.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
