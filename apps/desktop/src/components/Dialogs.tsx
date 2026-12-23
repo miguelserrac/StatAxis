@@ -464,7 +464,7 @@ export function Palette() {
     return [
       { label: t("Ejecutar el análisis actual"), group: "Ctrl+Enter", run: () => void run() },
       ...MODULES.map((m) => ({ label: t("Ir a {}", m.label), group: t("Módulo"), run: () => goTo(m.id) })),
-      ...Object.values(FAMILIES).flatMap((f) => f!.flatMap((g) => g.items.map((i) => ({ label: `${g.label}: ${i.label}`, group: t("Análisis"), run: () => { goTo(moduleOf(i.kind)); if (i.dialog) useStore.setState({ dialog: i.dialog }); else choose(i.kind, i.preset); } })))),
+      ...Object.values(FAMILIES).flatMap((f) => f!.flatMap((g) => g.items.flatMap((i) => i.menu ?? [i]).map((i) => ({ label: `${g.label}: ${i.label}`, group: t("Análisis"), run: () => { goTo(moduleOf(i.kind)); if (i.dialog) useStore.setState({ dialog: i.dialog }); else choose(i.kind, i.preset); } })))),
       { label: t("Simulación de Monte Carlo"), group: t("Análisis"), run: () => choose("risk.monte_carlo") },
       ...s.catalog.optimization_templates.map((x) => ({ label: t("Plantilla: {}", x.title), group: "Solver", run: () => openTemplate(x.id) })),
       { label: t("Importar datos"), group: t("Datos"), run: () => useStore.setState({ dialog: "import" }) },

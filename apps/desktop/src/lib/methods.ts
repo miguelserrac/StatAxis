@@ -1,6 +1,6 @@
 import {
-  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, Network, PieChart, Scale,
-  Target, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Waves, type LucideIcon,
+  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, ListOrdered, Network, PieChart, Scale,
+  Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
 import { firstOf, DISTRIBUTIONS } from "./distributions.ts";
@@ -24,7 +24,7 @@ localized(() => {
   ];
 });
 
-const EXPERIMENTS = ["models.balance", "models.anova", "models.transformations", "models.anova_halves"];
+const EXPERIMENTS = ["models.balance", "models.general", "models.anova", "models.transformations", "models.anova_halves"];
 export const moduleOf = (kind: string): ModuleId =>
   EXPERIMENTS.includes(kind) ? "experimentos" : ({ stats: "estadistica", models: "modelos", business: "negocio", risk: "riesgo", optim: "solver" })[kind.split(".")[0]] as ModuleId;
 
@@ -32,7 +32,7 @@ export type Accept = "number" | "text" | "date" | "any";
 export interface Field {
   key: string;
   label: string;
-  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "texts" | "levels" | "order" | "choices" | "effects" | "distribution" | "results";
+  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "text" | "texts" | "levels" | "level" | "order" | "choices" | "effects" | "distribution" | "results";
   accept?: Accept;
   options?: [string, string][];
   optional?: boolean;
@@ -48,6 +48,10 @@ export interface Field {
   /** Shown as a switch in the ribbon as well. */
   ribbon?: boolean;
   when?: (p: Json) => boolean;
+  /** Parameter with the column whose values are offered. */
+  of?: string;
+  /** Parameter with the columns among which to choose. */
+  from?: string;
 }
 export interface Method {
   kind: string;
@@ -109,6 +113,32 @@ const anovaStart = (d: DatasetInfo | null): Json => {
   return { response, factors, order: 2, excluded: [], simplify: false, transform: "none", lambda: null, confidence: 0.95, comparison: "lsd", goal: "max", swapped: [], id };
 };
 
+const alternative = (): Field => ({ key: "alternative", label: t("Hipótesis alternativa"), type: "select", options: [["two_sided", t("Distinto de (≠)")], ["less", t("Menor que (<)")], ["greater", t("Mayor que (>)")]] });
+const pairLevels = (when?: (p: Json) => boolean): Field => ({ key: "levels", label: t("Grupos que se comparan"), type: "levels", when, help: t("Solo si el factor tiene más de dos niveles.") });
+/** Response against the first measures and, if asked, the first factor. */
+const startFormula = (d: DatasetInfo | null, most: number, response?: string) => {
+  const m = measures(d);
+  const y = response ?? m.at(-1) ?? "";
+  const x = m.filter((c) => c !== y).slice(0, most);
+  return y ? `${quoted(y)} ~ ${x.map(quoted).join(" + ") || "1"}` : "";
+};
+const startXy = (d: DatasetInfo | null) => {
+  const m = measures(d);
+  const y = m.at(-1) ?? "";
+  return { x: m.find((c) => c !== y) ?? columnsOf(d, "number").find((c) => c !== y) ?? "", y };
+};
+const xy = (): Field[] => [
+  { key: "x", label: t("Variable explicativa (X)"), type: "column", accept: "number" },
+  { key: "y", label: t("Respuesta (Y)"), type: "column", accept: "number" },
+];
+/** Models that become a straight line, as the engine names them. */
+const curves = (): [string, string][] => [
+  ["linear", t("Lineal")], ["sqrt_y", t("Raíz de Y")], ["exponential", t("Exponencial")], ["reciprocal_y", t("Inverso de Y")], ["squared_y", t("Cuadrado de Y")], ["sqrt_x", t("Raíz de X")], ["double_sqrt", t("Doble raíz")],
+  ["log_y_sqrt_x", t("Log de Y, raíz de X")], ["reciprocal_y_sqrt_x", t("Inverso de Y, raíz de X")], ["squared_y_sqrt_x", t("Cuadrado de Y, raíz de X")], ["log_x", t("Logarítmico de X")], ["sqrt_y_log_x", t("Raíz de Y, log de X")],
+  ["multiplicative", t("Potencial")], ["reciprocal_y_log_x", t("Inverso de Y, log de X")], ["squared_y_log_x", t("Cuadrado de Y, log de X")], ["reciprocal_x", t("Inverso de X")], ["sqrt_y_reciprocal_x", t("Raíz de Y, inverso de X")],
+  ["s_curve", t("Curva S")], ["double_reciprocal", t("Doble inverso")], ["squared_y_reciprocal_x", t("Cuadrado de Y, inverso de X")], ["squared_x", t("Cuadrado de X")], ["sqrt_y_squared_x", t("Raíz de Y, cuadrado de X")],
+  ["log_y_squared_x", t("Log de Y, cuadrado de X")], ["reciprocal_y_squared_x", t("Inverso de Y, cuadrado de X")], ["double_squared", t("Doble cuadrado")], ["logistic", t("Logístico")], ["log_probit", t("Log probit")],
+];
 const twoSample = (p: Json) => ["auto", "t_student", "t_welch", "mann_whitney"].includes(p.test);
 
 export let METHODS: Record<string, Method>;
@@ -173,6 +203,63 @@ localized(() => {
       ],
       defaults: (d) => ({ test: "auto", value: measures(d).at(-1) ?? "", group: columnsOf(d, "text")[0] ?? null, second: null, levels: [], alpha: 0.05, correction: "holm" }),
     },
+    "stats.one_sample": {
+      kind: "stats.one_sample",
+      fields: [
+        { key: "column", label: t("Variable"), type: "column", accept: "number" },
+        { key: "mean", label: t("Media o mediana propuesta"), type: "number" },
+        { key: "std", label: t("Desviación típica propuesta"), type: "number", min: 0, optional: true, placeholder: t("Sin contrastar") },
+        alternative(),
+        confidence(),
+      ],
+      defaults: (d) => ({ column: measures(d)[0] ?? "", mean: 0, std: null, alternative: "two_sided", confidence: 0.95 }),
+    },
+    "stats.two_sample": {
+      kind: "stats.two_sample",
+      fields: [
+        { key: "value", label: t("Variable"), type: "column", accept: "number" },
+        { key: "group", label: t("Grupos"), type: "column", accept: "any", optional: true, placeholder: t("Comparar dos columnas") },
+        pairLevels((p) => Boolean(p.group)),
+        { key: "second", label: t("Segunda columna"), type: "column", accept: "number", optional: true, when: (p) => !p.group },
+        { key: "paired", label: t("Datos emparejados"), type: "toggle", when: (p) => !p.group, help: t("Las dos columnas miden los mismos individuos.") },
+        { key: "difference", label: t("Diferencia de medias propuesta"), type: "number" },
+        { key: "ratio", label: t("Razón de varianzas propuesta"), type: "number", min: 0, when: (p) => !p.paired },
+        alternative(),
+        confidence(),
+      ],
+      defaults: (d) => {
+        const m = measures(d), group = columnsOf(d, "text")[0] ?? null;
+        return { value: m.at(group ? -1 : 0) ?? "", group, levels: [], second: group ? null : (m[1] ?? null), paired: false, difference: 0, ratio: 1, alternative: "two_sided", confidence: 0.95 };
+      },
+    },
+    "stats.proportions": {
+      kind: "stats.proportions",
+      fields: [
+        { key: "column", label: t("Característica"), type: "column", accept: "any", optional: true, placeholder: t("Escribir los recuentos") },
+        { key: "success", label: t("Valor que cuenta como éxito"), type: "level", of: "column", when: (p) => Boolean(p.column) },
+        { key: "group", label: t("Grupos"), type: "column", accept: "any", optional: true, placeholder: t("Una sola proporción"), when: (p) => Boolean(p.column) },
+        pairLevels((p) => Boolean(p.column && p.group)),
+        { key: "successes", label: t("Éxitos de cada muestra"), type: "values", placeholder: "15; 30", when: (p) => !p.column, help: t("Una o dos muestras.") },
+        { key: "sizes", label: t("Tamaño de cada muestra"), type: "values", placeholder: "100; 110", when: (p) => !p.column },
+        { key: "proportion", label: t("Proporción propuesta"), type: "number", min: 0.0001, max: 0.9999, help: t("Con una sola muestra, entre 0 y 1."), when: (p) => (p.column ? !p.group : (p.sizes ?? []).length < 2) },
+        alternative(),
+        confidence(),
+      ],
+      defaults: (d) => {
+        const column = columnsOf(d, "text")[0] ?? null;
+        return { column, success: null, group: null, levels: [], successes: column ? [] : [15, 30], sizes: column ? [] : [100, 110], proportion: 0.5, alternative: "two_sided", confidence: 0.95 };
+      },
+    },
+    "stats.tabulation": {
+      kind: "stats.tabulation",
+      fields: [
+        { key: "column", label: t("Variable"), type: "column", accept: "any" },
+        { key: "second", label: t("Cruzar con"), type: "column", accept: "any", optional: true },
+        { key: "classes", label: t("Número de clases"), type: "number", integer: true, min: 2, max: 200, optional: true, placeholder: t("Automático"), help: t("Agrupa en intervalos una columna numérica."), when: (p) => !p.second },
+        { key: "order", label: t("Orden"), type: "select", options: [["label", t("Por valor")], ["frequency", t("Más frecuentes primero")]], when: (p) => !p.second },
+      ],
+      defaults: (d) => ({ column: columnsOf(d, "text")[0] ?? columnsOf(d, "any")[0] ?? "", second: null, classes: null, order: "label" }),
+    },
     "stats.correlation": {
       kind: "stats.correlation",
       fields: [
@@ -233,6 +320,85 @@ localized(() => {
         return { formula: y ? `${quoted(y)} ~ ${x.slice(0, 8).map(quoted).join(" + ") || "1"}` : "", direction: "backward", criterion: "p", p_enter: 0.05, p_remove: 0.1 };
       },
     },
+    "models.subsets": {
+      kind: "models.subsets",
+      fields: [
+        { key: "formula", label: t("Fórmula con todos los candidatos"), type: "formula", help: t("Hasta 20 términos.") },
+        { key: "criterion", label: t("Criterio"), type: "select", options: [["adjusted_r2", t("R² ajustado")], ["cp", t("Cp de Mallows")], ["aic", "AIC"], ["bic", "BIC"]] },
+        { key: "per_size", label: t("Modelos de cada tamaño"), type: "number", integer: true, min: 1, max: 50 },
+      ],
+      defaults: (d) => ({ formula: startFormula(d, 8), criterion: "adjusted_r2", per_size: 5 }),
+    },
+    "models.simple": {
+      kind: "models.simple",
+      fields: [...xy(), { key: "model", label: t("Modelo"), type: "select", options: [["auto", t("El que mejor ajuste")], ...curves()] }, alpha()],
+      defaults: (d) => ({ ...startXy(d), model: "auto", alpha: 0.05 }),
+    },
+    "models.polynomial": {
+      kind: "models.polynomial",
+      fields: [...xy(), { key: "degree", label: t("Grado"), type: "number", integer: true, min: 1, max: 8, step: 1, slider: true }, alpha()],
+      defaults: (d) => ({ ...startXy(d), degree: 2, alpha: 0.05 }),
+    },
+    "models.nonlinear": {
+      kind: "models.nonlinear",
+      fields: [
+        { key: "response", label: t("Respuesta"), type: "column", accept: "number" },
+        { key: "expression", label: t("Expresión"), type: "text", placeholder: "a*(1 - exp(-b*x))", help: t("Usa los nombres de las columnas; los demás nombres son parámetros que se estiman.") },
+        { key: "start", label: t("Valores iniciales"), type: "text", placeholder: "a = 500; b = 0.01", help: t("Opcional: los que falten se buscan solos.") },
+        alpha(),
+      ],
+      defaults: (d) => {
+        const { x, y } = startXy(d);
+        return { response: y, expression: x ? `a + b*${quoted(x)}^c` : "", start: "", alpha: 0.05 };
+      },
+    },
+    "models.robust": {
+      kind: "models.robust",
+      fields: [
+        { key: "formula", label: t("Fórmula"), type: "formula" },
+        { key: "method", label: t("Función de peso"), type: "select", options: [["huber", "Huber"], ["bisquare", t("Bicuadrada de Tukey")]] },
+        alpha(),
+      ],
+      defaults: (d) => ({ formula: startFormula(d, 3), method: "huber", alpha: 0.05 }),
+    },
+    "models.poisson": {
+      kind: "models.poisson",
+      fields: [
+        { key: "formula", label: t("Fórmula"), type: "formula", help: t("La respuesta debe ser un recuento.") },
+        { key: "exposure", label: t("Exposición"), type: "column", accept: "number", optional: true, help: t("Tiempo, superficie o tamaño al que se refiere cada recuento.") },
+        { key: "overdispersion", label: t("Corregir la dispersión"), type: "toggle", ribbon: true, help: t("Ajusta los errores típicos a la varianza observada.") },
+        alpha(),
+      ],
+      defaults: (d) => {
+        const counts = (d?.columns ?? []).filter((c) => c.kind === "integer").map((c) => c.name);
+        return { formula: startFormula(d, 3, counts.filter((c) => measures(d).includes(c)).at(-1)), exposure: null, overdispersion: false, alpha: 0.05 };
+      },
+    },
+    "models.probit": {
+      kind: "models.probit",
+      fields: [
+        { key: "formula", label: t("Fórmula"), type: "formula", help: t("La respuesta debe tener dos valores.") },
+        { key: "threshold", label: t("Umbral de clasificación"), type: "number", min: 0.01, max: 0.99, step: 0.01, slider: true },
+        alpha(),
+      ],
+      // One predictor, so that the curve can be drawn.
+      defaults: (d) => ({ formula: METHODS["models.logistic"].defaults(d).formula.split(" + ")[0], threshold: 0.5, alpha: 0.05 }),
+    },
+    "models.general": {
+      kind: "models.general",
+      fields: [
+        { key: "response", label: t("Respuesta"), type: "column", accept: "number" },
+        { key: "factors", label: t("Factores"), type: "columns", accept: "any" },
+        { key: "covariates", label: t("Covariables"), type: "columns", accept: "number" },
+        { key: "random", label: t("Factores aleatorios"), type: "columns", accept: "any", from: "factors", help: t("Sus niveles son una muestra de otros posibles: operarios, lotes, sujetos.") },
+        { key: "nested", label: t("Anidamientos"), type: "texts", placeholder: "lote(proveedor)", help: t("El factor de fuera va entre paréntesis.") },
+        { key: "order", label: t("Interacciones"), type: "select", numeric: true, options: [["1", t("Ninguna")], ["2", t("De dos factores")], ["3", t("De hasta tres factores")]] },
+        { key: "slopes", label: t("Pendientes distintas en cada grupo"), type: "toggle", when: (p) => (p.covariates ?? []).length > 0 },
+        { key: "excluded", label: t("Efectos excluidos"), type: "texts", placeholder: "maquina:turno" },
+        alpha(),
+      ],
+      defaults: (d) => ({ response: measures(d).at(-1) ?? "", factors: columnsOf(d, "text").slice(0, 2), covariates: [], random: [], nested: [], order: 2, slopes: false, excluded: [], alpha: 0.05 }),
+    },
     "models.compare": {
       kind: "models.compare",
       fields: [{ key: "results", label: t("Modelos que se comparan"), type: "results", help: t("ANOVA, regresiones por mínimos cuadrados y selecciones con la misma respuesta.") }],
@@ -266,7 +432,7 @@ localized(() => {
       defaults: (d) => {
         const last = [...(d?.columns ?? [])].reverse();
         const y = (last.find((c) => c.kind === "integer") ?? last.find((c) => c.kind === "text"))?.name ?? "";
-        const x = measures(d).filter((c) => c !== y).slice(0, 3);
+        const x = measures(d).filter((c) => c !== y).slice(0, 2);
         return { formula: y ? `${quoted(y)} ~ ${x.map(quoted).join(" + ") || "1"}` : "", l2: 0, threshold: 0.5, alpha: 0.05 };
       },
     },
@@ -347,6 +513,8 @@ export interface RibbonItem {
   preset?: Json;
   /** Opens a dialog instead of an analysis. */
   dialog?: "design";
+  /** Analyses that share a button; the item takes the kind of the first one. */
+  menu?: RibbonItem[];
 }
 export interface Family {
   label: string;
@@ -360,6 +528,7 @@ localized(() => {
         label: t("Exploración"),
         items: [
           { label: t("Descriptivos"), icon: Table2, kind: "stats.describe" },
+          { label: t("Frecuencias"), icon: ListOrdered, kind: "stats.tabulation" },
           { label: t("Normalidad"), icon: Activity, kind: "stats.normality" },
           { label: t("Distribución"), icon: AreaChart, kind: "stats.fit_distribution" },
         ],
@@ -369,12 +538,20 @@ localized(() => {
         items: [
           { label: t("Intervalos"), icon: Spline, kind: "stats.intervals" },
           { label: t("Calculadora"), icon: Calculator, kind: "stats.distribution" },
+          {
+            label: t("Contrastes"), icon: Scale, kind: "stats.one_sample",
+            menu: [
+              { label: t("Una muestra"), icon: Scale, kind: "stats.one_sample" },
+              { label: t("Dos muestras"), icon: GitCompare, kind: "stats.two_sample" },
+              { label: t("Proporciones"), icon: PieChart, kind: "stats.proportions" },
+            ],
+          },
         ],
       },
       {
         label: t("Comparación de grupos"),
         items: [
-          { label: t("Automático"), icon: Scale, kind: "stats.hypothesis_test", preset: { test: "auto" } },
+          { label: t("Automático"), icon: Wand2, kind: "stats.hypothesis_test", preset: { test: "auto" } },
           { label: t("Medias"), icon: Sigma, kind: "stats.hypothesis_test", preset: { test: "t_welch" } },
           { label: "ANOVA", icon: BarChart3, kind: "stats.hypothesis_test", preset: { test: "anova" } },
           { label: t("No paramétrico"), icon: Shuffle, kind: "stats.hypothesis_test", preset: { test: "kruskal_wallis" } },
@@ -400,6 +577,7 @@ localized(() => {
         label: t("Análisis"),
         items: [
           { label: t("ANOVA multifactorial"), icon: FlaskConical, kind: "models.anova" },
+          { label: t("Modelo general"), icon: Network, kind: "models.general" },
           { label: t("Transformaciones"), icon: SquareFunction, kind: "models.transformations" },
           { label: t("Mitad de datos"), icon: SplitSquareHorizontal, kind: "models.anova_halves" },
         ],
@@ -410,10 +588,37 @@ localized(() => {
         label: t("Regresión"),
         items: [
           { label: t("Lineal"), icon: TrendingUp, kind: "models.regression", preset: { method: "ols" } },
-          { label: t("Regularizada"), icon: ChartNoAxesCombined, kind: "models.regression", preset: { method: "elastic_net" } },
-          { label: t("Logística"), icon: GitFork, kind: "models.logistic" },
-          { label: t("Selección"), icon: ListChecks, kind: "models.selection" },
-          { label: t("Comparar"), icon: GitCompare, kind: "models.compare" },
+          {
+            label: t("Curvas"), icon: Spline, kind: "models.simple",
+            menu: [
+              { label: t("Simple (27 modelos)"), icon: ChartScatter, kind: "models.simple" },
+              { label: t("Polinomial"), icon: Spline, kind: "models.polynomial" },
+              { label: t("No lineal"), icon: SquareFunction, kind: "models.nonlinear" },
+            ],
+          },
+          {
+            label: t("Categorías"), icon: GitFork, kind: "models.logistic",
+            menu: [
+              { label: t("Logística"), icon: GitFork, kind: "models.logistic" },
+              { label: "Probit", icon: AreaChart, kind: "models.probit" },
+              { label: t("Poisson (recuentos)"), icon: BarChart3, kind: "models.poisson" },
+            ],
+          },
+          {
+            label: t("Variantes"), icon: ChartNoAxesCombined, kind: "models.robust",
+            menu: [
+              { label: t("Regularizada"), icon: ChartNoAxesCombined, kind: "models.regression", preset: { method: "elastic_net" } },
+              { label: t("Robusta"), icon: Activity, kind: "models.robust" },
+            ],
+          },
+          {
+            label: t("Selección"), icon: ListChecks, kind: "models.selection",
+            menu: [
+              { label: t("Paso a paso"), icon: ListChecks, kind: "models.selection" },
+              { label: t("Todos los subconjuntos"), icon: Boxes, kind: "models.subsets" },
+              { label: t("Comparar modelos"), icon: GitCompare, kind: "models.compare" },
+            ],
+          },
         ],
       },
       {
@@ -471,6 +676,10 @@ localized(() => {
     "stats.fit_distribution": t("Ajuste de distribución"),
     "stats.hypothesis_test": t("Contraste de hipótesis"),
     "stats.correlation": t("Correlación"),
+    "stats.one_sample": t("Contrastes de una muestra"),
+    "stats.two_sample": t("Comparación de dos muestras"),
+    "stats.proportions": t("Contrastes de proporciones"),
+    "stats.tabulation": t("Tablas de frecuencias"),
     "stats.intervals": t("Intervalos de confianza"),
     "stats.distribution": t("Calculadora de distribuciones"),
     "models.balance": t("Equilibrio de los órdenes"),
@@ -478,6 +687,14 @@ localized(() => {
     "models.transformations": t("Transformaciones de la respuesta"),
     "models.anova_halves": t("ANOVA con la mitad de los datos"),
     "models.selection": t("Selección de variables"),
+    "models.subsets": t("Todos los subconjuntos"),
+    "models.simple": t("Regresión simple"),
+    "models.polynomial": t("Regresión polinomial"),
+    "models.nonlinear": t("Regresión no lineal"),
+    "models.robust": t("Regresión robusta"),
+    "models.poisson": t("Regresión de Poisson"),
+    "models.probit": t("Regresión probit"),
+    "models.general": t("Modelo lineal general"),
     "models.compare": t("Comparador de modelos"),
     "models.regression": t("Regresión lineal"),
     "models.logistic": t("Regresión logística"),
@@ -497,5 +714,5 @@ localized(() => {
   };
 });
 /** Results that hold a model the comparison understands. */
-export const COMPARABLE = ["models.anova", "models.regression", "models.selection"];
-export const NEEDS_DATA = (kind: string) => ["stats", "models", "business"].includes(kind.split(".")[0]) && !["stats.distribution", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);
+export const COMPARABLE = ["models.anova", "models.regression", "models.selection", "models.simple", "models.polynomial", "models.nonlinear", "models.general"];
+export const NEEDS_DATA = (kind: string) => ["stats", "models", "business"].includes(kind.split(".")[0]) && !["stats.distribution", "stats.proportions", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);

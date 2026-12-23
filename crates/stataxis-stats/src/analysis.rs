@@ -500,7 +500,7 @@ pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
     Ok(out)
 }
 
-fn fitted_histogram(id: &str, title: &str, v: &[f64], bins: Option<usize>, fits: &[(&str, Option<Distribution>)], x_label: &str) -> Chart {
+pub(crate) fn fitted_histogram(id: &str, title: &str, v: &[f64], bins: Option<usize>, fits: &[(&str, Option<Distribution>)], x_label: &str) -> Chart {
     let (edges, counts) = histogram(v, bins);
     let (lo, hi) = (edges[0], edges[edges.len() - 1]);
     let scale = v.len() as f64 * (edges[1] - edges[0]);
@@ -1142,7 +1142,7 @@ fn strongest(r: &[Vec<f64>]) -> Option<(usize, usize)> {
         .max_by(|a, b| r[a.0][a.1].abs().total_cmp(&r[b.0][b.1].abs()))
 }
 
-fn contingency_visuals(out: &mut AnalysisResult, tab: &CrossTab, c: &crate::contingency::ChiSquare, row: &str, col: &str) {
+pub(crate) fn contingency_visuals(out: &mut AnalysisResult, tab: &CrossTab, c: &crate::contingency::ChiSquare, row: &str, col: &str) {
     let grid = |id: &str, title: &str, values: &[Vec<f64>], f: Nf, section: Section| {
         let mut cols = vec![(row, Nf::Auto)];
         cols.extend(tab.cols.iter().map(|c| (c.as_str(), f)));

@@ -9,7 +9,7 @@ use stataxis_core::{t, tf, AnalysisResult, Band, Cell, Chart, ChartData, LineSer
 use stataxis_stats::dist::t_quantile;
 
 /// Six significant digits without padding zeros.
-fn coefficient(v: f64) -> String {
+pub(crate) fn coefficient(v: f64) -> String {
     if v == 0.0 || !(1e-4..1e9).contains(&v.abs()) {
         return auto(v);
     }

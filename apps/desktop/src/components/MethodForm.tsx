@@ -83,6 +83,24 @@ function Levels({ params, dataset, value, onChange }: { params: Json; dataset: D
   return <MultiPick options={levels} value={value} onChange={(v) => onChange(v.slice(-2))} max={120} />;
 }
 
+/** One of the values that a column takes; the first one until another is chosen. */
+function Level({ column, dataset, label, value, onChange }: { column: string | null; dataset: DatasetInfo | null; label: string; value: string | null; onChange: (v: string) => void }) {
+  const [levels, setLevels] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    setLevels([]);
+    if (dataset && column) call<[string[], number][]>("table_levels", { id: dataset.id, columns: [column] }).then((l) => live && setLevels(l.map(([v]) => v[0])), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [dataset?.id, column]);
+  const known = value !== null && levels.includes(value);
+  useEffect(() => {
+    if (levels.length && !known) onChange(levels[0]);
+  }, [levels, known]);
+  return <Select label={label} value={known ? value : (levels[0] ?? "")} options={levels.map((l): [string, string] => [l, l])} onChange={onChange} />;
+}
+
 function OrderField({ value, onChange }: { value: Json | null; onChange: (v: Json | null) => void }) {
   const o = value ?? { p: 1, d: 1, q: 1, sp: 0, sd: 0, sq: 0, period: 0 };
   const cell = (k: string, label: string, max: number) => (
@@ -199,7 +217,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
         return <Select label={f.label} value={value ?? ""} options={f.optional ? [["", f.placeholder ?? t("Ninguna")], ...names] : names} onChange={(v) => set(v || null)} />;
       }
       case "columns":
-        return <MultiPick options={columnsOf(dataset, f.accept ?? "any")} value={value ?? []} onChange={set} />;
+        return <MultiPick options={f.from ? (params[f.from] ?? []) : columnsOf(dataset, f.accept ?? "any")} value={(value ?? []).filter((v: string) => !f.from || (params[f.from] ?? []).includes(v))} onChange={set} />;
       case "select":
         return <Select label={f.label} value={String(value)} options={f.options!} onChange={(v) => set(f.numeric ? Number(v) : v)} />;
       case "number":
@@ -213,6 +231,8 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
         return <FormulaField value={value ?? ""} dataset={dataset} onChange={set} />;
       case "levels":
         return <Levels params={params} dataset={dataset} value={value ?? []} onChange={set} />;
+      case "level":
+        return <Level label={f.label} column={params[f.of!]} dataset={dataset} value={value ?? null} onChange={set} />;
       case "choices":
         return <Choices options={f.options!} value={value ?? []} onChange={set} />;
       case "effects":
@@ -221,6 +241,8 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
         return <Results value={value ?? []} onChange={set} />;
       case "distribution":
         return <DistributionEditor value={value} onChange={set} />;
+      case "text":
+        return <TextInput mono label={f.label} placeholder={f.placeholder} value={value ?? ""} onChange={set} />;
       case "values":
         return <TextInput mono label={f.label} placeholder={f.placeholder} value={(value ?? []).map(editable).join("; ")} onChange={(v) => set(v.split(/[;\s]+/).map(parseNumber).filter((x) => x !== null))} />;
       case "order":

@@ -54,6 +54,10 @@ pub fn chi2_quantile(p: f64, df: f64) -> f64 {
     Gamma::new(df / 2.0, 1.0).map_or(f64::NAN, |g| 2.0 * g.inverse_cdf(p))
 }
 
+pub fn f_quantile(p: f64, d1: f64, d2: f64) -> f64 {
+    crate::fit::Distribution::F { df1: d1, df2: d2 }.quantile(p)
+}
+
 /// Value exceeded with probability `alpha`.
 pub fn f_critical(alpha: f64, d1: f64, d2: f64) -> f64 {
     crate::fit::Distribution::F { df1: d1, df2: d2 }.quantile(1.0 - alpha)

@@ -52,6 +52,11 @@ impl Design {
     pub fn p(&self) -> usize {
         self.names.len()
     }
+
+    /// Same model with some of its observations.
+    pub fn keep(self, rows: &[usize]) -> Self {
+        Self { x: Mat::from_fn(rows.len(), self.p(), |i, j| self.x[(rows[i], j)]), y: rows.iter().map(|i| self.y[*i]).collect(), rows: rows.iter().map(|i| self.rows[*i]).collect(), ..self }
+    }
 }
 
 /// Splits on separators found outside parentheses and backticks.

@@ -4,10 +4,10 @@ use stataxis_core::{t, tf};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
-use stataxis_models::{analysis as models, anova as factorial, selection, ts_analysis as series};
+use stataxis_models::{analysis as models, anova as factorial, curve, general, glm, selection, subsets, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
-use stataxis_stats::{analysis as stats, inference, pivot, plot};
+use stataxis_stats::{analysis as stats, inference, pivot, plot, samples, tabulation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Data {
@@ -17,12 +17,16 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 28] = [
+pub const KINDS: [(&str, Data); 40] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
     ("stats.hypothesis_test", Data::Required),
     ("stats.correlation", Data::Required),
+    ("stats.one_sample", Data::Required),
+    ("stats.two_sample", Data::Required),
+    ("stats.proportions", Data::Optional),
+    ("stats.tabulation", Data::Required),
     ("stats.intervals", Data::Required),
     ("stats.distribution", Data::None),
     ("models.balance", Data::Required),
@@ -30,6 +34,14 @@ pub const KINDS: [(&str, Data); 28] = [
     ("models.transformations", Data::Required),
     ("models.anova_halves", Data::Required),
     ("models.selection", Data::Required),
+    ("models.simple", Data::Required),
+    ("models.polynomial", Data::Required),
+    ("models.nonlinear", Data::Required),
+    ("models.poisson", Data::Required),
+    ("models.probit", Data::Required),
+    ("models.robust", Data::Required),
+    ("models.subsets", Data::Required),
+    ("models.general", Data::Required),
     ("models.compare", Data::None),
     ("models.regression", Data::Required),
     ("models.logistic", Data::Required),
@@ -125,6 +137,14 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "models.anova" => factorial::anova(t()?, &parse(params)?, ctx),
         "models.transformations" => factorial::transformations(t()?, &parse(params)?, ctx),
         "models.anova_halves" => factorial::halves(t()?, &parse(params)?, ctx),
+        "models.simple" => curve::simple(t()?, &parse(params)?, ctx),
+        "models.polynomial" => curve::polynomial(t()?, &parse(params)?, ctx),
+        "models.nonlinear" => curve::nonlinear(t()?, &parse(params)?, ctx),
+        "models.poisson" => glm::poisson(t()?, &parse(params)?, ctx),
+        "models.probit" => glm::probit(t()?, &parse(params)?, ctx),
+        "models.robust" => glm::robust(t()?, &parse(params)?, ctx),
+        "models.subsets" => subsets::subsets(t()?, &parse(params)?, ctx),
+        "models.general" => general::general(t()?, &parse(params)?, ctx),
         "models.selection" => selection::selection(t()?, &parse(params)?, ctx),
         "models.compare" => selection::compare(&parse(params)?, payload_of),
         "models.regression" => models::regression(t()?, &parse(params)?, ctx),
@@ -135,6 +155,10 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "models.forecast" => series::forecast(t()?, &parse(params)?, ctx),
         "models.garch" => series::volatility(t()?, &parse(params)?, ctx),
         "risk.monte_carlo" => risk::monte_carlo(&parse(params)?, ctx),
+        "stats.one_sample" => samples::one_sample(t()?, &parse(params)?),
+        "stats.two_sample" => samples::two_sample(t()?, &parse(params)?),
+        "stats.proportions" => samples::proportions(table, &parse(params)?),
+        "stats.tabulation" => tabulation::tabulation(t()?, &parse(params)?),
         "business.pivot" => pivot::pivot(t()?, &parse(params)?, ctx),
         "business.chart" => plot::plot(t()?, &parse(params)?, ctx),
         "business.goal_seek" => whatif::goal_seek(&parse(params)?),

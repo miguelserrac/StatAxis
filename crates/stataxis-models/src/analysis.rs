@@ -53,7 +53,7 @@ pub(crate) fn check(key: &str, name: &str, status: Status, explanation: impl Int
     }
 }
 
-fn scatter(points: Vec<PointSet>, lines: Vec<LineSeries>, bands: Vec<Band>, markers: Vec<Marker>) -> ChartData {
+pub(crate) fn scatter(points: Vec<PointSet>, lines: Vec<LineSeries>, bands: Vec<Band>, markers: Vec<Marker>) -> ChartData {
     ChartData::Scatter { points, lines, bands, markers, vectors: vec![] }
 }
 
@@ -66,7 +66,7 @@ pub(crate) fn check_alpha(alpha: f64) -> Result<()> {
 }
 
 /// Sorts both vectors by the first one.
-fn by_x(x: &[f64], ys: &[&[f64]]) -> (Vec<f64>, Vec<Vec<f64>>) {
+pub(crate) fn by_x(x: &[f64], ys: &[&[f64]]) -> (Vec<f64>, Vec<Vec<f64>>) {
     let mut o: Vec<usize> = (0..x.len()).collect();
     o.sort_by(|a, b| x[*a].total_cmp(&x[*b]));
     (o.iter().map(|i| x[*i]).collect(), ys.iter().map(|y| o.iter().map(|i| y[*i]).collect()).collect())
@@ -149,15 +149,7 @@ fn weighted(t: &Table, p: &RegressionParams, d: Design) -> Result<(Design, Optio
         let w = t.numeric(name)?;
         let keep: Vec<usize> = (0..d.n()).filter(|i| w[d.rows[*i]].is_finite()).collect();
         if keep.len() < d.n() {
-            d = Design {
-                x: faer::Mat::from_fn(keep.len(), d.p(), |i, j| d.x[(keep[i], j)]),
-                y: keep.iter().map(|i| d.y[*i]).collect(),
-                rows: keep.iter().map(|i| d.rows[*i]).collect(),
-                names: d.names,
-                response: d.response,
-                intercept: d.intercept,
-                owner: d.owner,
-            };
+            d = d.keep(&keep);
         }
         Some(d.rows.iter().map(|r| w[*r]).collect())
     } else {
@@ -285,6 +277,34 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
     Ok(out)
 }
 
+/// Residuals against the fitted values and against a normal.
+pub(crate) fn residual_charts(out: &mut AnalysisResult, fitted: &[f64], residuals: &[f64], studentized: &[f64]) {
+    out.charts.push(
+        Chart::new(
+            "resid_fitted",
+            t!("Residuos frente a ajustados"),
+            scatter(vec![PointSet::new(t!("Residuos"), fitted, residuals)], vec![smooth(fitted, residuals)], vec![], vec![Marker::y(0.0, "")]),
+        )
+        .labels(t!("Ajustado"), t!("Residuo"))
+        .section(Section::Diagnostics),
+    );
+    let q = qq_plot(studentized);
+    out.charts.push(
+        Chart::new(
+            "qq",
+            t!("QQ-plot de los residuos estudentizados"),
+            scatter(
+                vec![PointSet::new(t!("Residuos"), &q.theoretical, &q.sample)],
+                vec![LineSeries::new(t!("Referencia"), &q.theoretical, &q.line).dashed()],
+                vec![Band::new(t!("Banda 95%"), &q.theoretical, &q.lower, &q.upper)],
+                vec![],
+            ),
+        )
+        .labels(t!("Cuantiles teóricos"), t!("Residuo estudentizado"))
+        .section(Section::Diagnostics),
+    );
+}
+
 fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64]) {
     let n = d.n();
     let simple = d.p() == 2 && d.intercept && !d.names[1].contains('[');
@@ -340,30 +360,7 @@ fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64
             .labels("|t|", ""),
         );
     }
-    out.charts.push(
-        Chart::new(
-            "resid_fitted",
-            t!("Residuos frente a ajustados"),
-            scatter(vec![PointSet::new(t!("Residuos"), &f.fitted, &f.residuals)], vec![smooth(&f.fitted, &f.residuals)], vec![], vec![Marker::y(0.0, "")]),
-        )
-        .labels(t!("Ajustado"), t!("Residuo"))
-        .section(Section::Diagnostics),
-    );
-    let q = qq_plot(&f.studentized);
-    out.charts.push(
-        Chart::new(
-            "qq",
-            t!("QQ-plot de los residuos estudentizados"),
-            scatter(
-                vec![PointSet::new(t!("Residuos"), &q.theoretical, &q.sample)],
-                vec![LineSeries::new(t!("Referencia"), &q.theoretical, &q.line).dashed()],
-                vec![Band::new(t!("Banda 95%"), &q.theoretical, &q.lower, &q.upper)],
-                vec![],
-            ),
-        )
-        .labels(t!("Cuantiles teóricos"), t!("Residuo estudentizado"))
-        .section(Section::Diagnostics),
-    );
+    residual_charts(out, &f.fitted, &f.residuals, &f.studentized);
     let scale: Vec<f64> = f.studentized.iter().map(|r| r.abs().sqrt()).collect();
     out.charts.push(
         Chart::new(
@@ -683,7 +680,7 @@ pub struct LogisticParams {
 }
 
 /// Recodes a two-level text response as 0/1. Returns the positive level.
-fn binary_response(t: &Table, name: &str) -> Result<Option<(Table, String)>> {
+pub(crate) fn binary_response(t: &Table, name: &str) -> Result<Option<(Table, String)>> {
     let Ok(col) = t.column(name) else { return Ok(None) };
     if !matches!(col.data, ColumnData::Categorical { .. }) {
         return Ok(None);

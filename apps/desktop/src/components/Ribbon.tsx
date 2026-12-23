@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { t } from "../lib/i18n";
-import { COMPARABLE, FAMILIES, KIND_LABEL, METHODS } from "../lib/methods";
+import { COMPARABLE, FAMILIES, KIND_LABEL, METHODS, type RibbonItem } from "../lib/methods";
 import {
   activeDataset, attempt, choose, currentRecord, emptyLinear, emptyRisk, exportReport, keep, kindOf, loadDataset, newProject, newTable, openProject, patch, pin, printReport, redoEdit, replaceDraft, run, saveProject, selectDataset, undoEdit, useStore, editColumn, exportTable, type Dialog, type ReportFormat,
 } from "../lib/store";
@@ -81,6 +81,24 @@ function ExportMenu({ record }: { record: ReturnType<typeof currentRecord> }) {
   );
 }
 
+/** Analyses of one kind behind a single button. */
+function Menu({ item, active, chosen }: { item: RibbonItem; active: boolean; chosen: (i: RibbonItem) => boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <Item icon={item.icon} label={`${item.label} ▾`} active={active || open} onClick={() => setOpen(!open)} />
+      <Popover open={open} onClose={() => setOpen(false)} width={230}>
+        {item.menu!.map((i) => (
+          <button key={i.label} type="button" aria-pressed={chosen(i)} className={cx("flex w-full items-center gap-2.5 px-3 py-1.5 text-left hover:bg-hover", chosen(i) && "bg-accent-soft font-semibold")} onClick={() => { setOpen(false); if (i.dialog) useStore.setState({ dialog: i.dialog }); else choose(i.kind, i.preset); }}>
+            <i.icon size={15} strokeWidth={1.5} className="shrink-0 text-ink-2" aria-hidden />
+            {i.label}
+          </button>
+        ))}
+      </Popover>
+    </div>
+  );
+}
+
 function Analysis() {
   const s = useStore();
   const kind = kindOf(s)!;
@@ -96,6 +114,7 @@ function Analysis() {
     if (kind === "models.regression") return t[1] === "ols" ? ["ols", "wls"].includes(value) : ["ridge", "lasso", "elastic_net"].includes(value);
     return value === t[1];
   };
+  const chosen = (i: RibbonItem) => !i.dialog && kind === i.kind && matches(i.preset);
   return (
     <>
       <Group label={KIND_LABEL[kind]}>
@@ -104,8 +123,8 @@ function Analysis() {
       </Group>
       {FAMILIES[s.module]?.map((f) => (
         <Group key={f.label} label={f.label}>
-          {f.items.map((i) => (
-            <Item key={i.label} icon={i.icon} label={i.label} active={!i.dialog && kind === i.kind && matches(i.preset)} onClick={() => (i.dialog ? useStore.setState({ dialog: i.dialog }) : choose(i.kind, i.preset))} />
+          {f.items.map((i) => i.menu ? <Menu key={i.label} item={i} active={i.menu.some(chosen)} chosen={chosen} /> : (
+            <Item key={i.label} icon={i.icon} label={i.label} active={chosen(i)} onClick={() => (i.dialog ? useStore.setState({ dialog: i.dialog }) : choose(i.kind, i.preset))} />
           ))}
         </Group>
       ))}

@@ -63,8 +63,8 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 
 ## Etapa 6: resto de funciones
 
-- [ ] 1. Comparaciones y tabulación
-- [ ] 2. Modelos
+- [x] 1. Comparaciones y tabulación: contrastes de una y dos muestras (t, signos, rangos, varianzas), proporciones, tablas de frecuencias y cruzadas
+- [x] 2. Modelos: 27 curvas simples, polinomial, no lineal, robusta, Poisson, probit, todos los subconjuntos y modelo lineal general (ANCOVA, anidados, medidas repetidas y componentes de la varianza)
 - [ ] 3. Calidad
 - [ ] 4. Diseño de experimentos
 - [ ] 5. Fiabilidad

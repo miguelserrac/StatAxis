@@ -2,8 +2,9 @@
 
 use stataxis_core::t;
 use crate::descriptive::{median, ranks};
-use crate::dist::{bonferroni, chi2_sf, holm, norm_two_sided};
+use crate::dist::{bonferroni, chi2_sf, holm, norm_cdf, norm_two_sided};
 use stataxis_core::{Result, StatError};
+use statrs::function::gamma::ln_gamma;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct RankTest {
@@ -115,6 +116,92 @@ pub fn wilcoxon(a: &[f64], b: &[f64]) -> Result<RankTest> {
         effect: (plus - minus) / total,
         median_difference: median(&d),
     })
+}
+
+/// Both tails of a test: chance of a result as low or lower, and as high or higher.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tails {
+    pub statistic: f64,
+    pub lower: f64,
+    pub upper: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SignTest {
+    pub above: usize,
+    pub below: usize,
+    pub lower: f64,
+    pub upper: f64,
+}
+
+/// Sign test of a median of zero. Zeros are dropped; `None` when all are.
+pub fn sign_test(d: &[f64]) -> Option<SignTest> {
+    let (above, below) = (d.iter().filter(|v| **v > 0.0).count(), d.iter().filter(|v| **v < 0.0).count());
+    let n = above + below;
+    // Sum of the binomial with p = 1/2 up to k successes.
+    let up_to = |k: usize| {
+        let ln = |k: usize| ln_gamma(n as f64 + 1.0) - ln_gamma(k as f64 + 1.0) - ln_gamma((n - k) as f64 + 1.0) - n as f64 * std::f64::consts::LN_2;
+        (0..=k).map(|k| ln(k).exp()).sum::<f64>().min(1.0)
+    };
+    (n > 0).then(|| SignTest { above, below, lower: up_to(above), upper: up_to(below) })
+}
+
+/// Removes the last digits, where a subtraction leaves noise that would undo ties.
+fn snapped(v: &[f64]) -> Vec<f64> {
+    let max = v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    if max == 0.0 {
+        return v.to_vec();
+    }
+    let unit = 10f64.powi(11 - max.log10().ceil() as i32);
+    v.iter().map(|x| (x * unit).round() / unit).collect()
+}
+
+/// Wilcoxon signed ranks of a median of zero, with both tails.
+pub fn signed_rank(d: &[f64]) -> Result<Tails> {
+    let d: Vec<f64> = snapped(d).into_iter().filter(|v| *v != 0.0).collect();
+    if d.len() < 5 {
+        return Err(StatError::insufficient(t!("Wilcoxon (diferencias no nulas)"), 5, d.len()));
+    }
+    let (r, ties) = ranks(&d.iter().map(|v| v.abs()).collect::<Vec<_>>());
+    let n = d.len() as f64;
+    let plus: f64 = d.iter().zip(&r).filter(|(d, _)| **d > 0.0).map(|(_, r)| r).sum();
+    let total = n * (n + 1.0) / 2.0;
+    if ties == 0.0 && d.len() <= 50 {
+        let max = total as usize;
+        let mut counts = vec![0.0f64; max + 1];
+        counts[0] = 1.0;
+        for k in 1..=d.len() {
+            for s in (k..=max).rev() {
+                counts[s] += counts[s - k];
+            }
+        }
+        let up_to = |k: f64| (counts[..=k as usize].iter().sum::<f64>() / 2f64.powi(d.len() as i32)).min(1.0);
+        return Ok(Tails { statistic: plus, lower: up_to(plus), upper: up_to(total - plus) });
+    }
+    let sigma = (n * (n + 1.0) * (2.0 * n + 1.0) / 24.0 - ties / 48.0).sqrt();
+    let z = |c: f64| (plus - total / 2.0 + c) / sigma;
+    Ok(Tails { statistic: plus, lower: norm_cdf(z(0.5)), upper: norm_cdf(-z(-0.5)) })
+}
+
+/// Mann-Whitney U of the first sample, with both tails.
+pub fn mann_whitney_tails(a: &[f64], b: &[f64]) -> Result<Tails> {
+    let all = snapped(&a.iter().chain(b).copied().collect::<Vec<_>>());
+    let (r, ties) = ranks(&all);
+    let (na, nb) = (a.len() as f64, b.len() as f64);
+    let n = na + nb;
+    let u = r[..a.len()].iter().sum::<f64>() - na * (na + 1.0) / 2.0;
+    if ties == 0.0 && a.len() <= 30 && b.len() <= 30 {
+        let counts = rank_sum_counts(a.len(), b.len());
+        let total: f64 = counts.iter().sum();
+        let up_to = |k: f64| (counts[..=k as usize].iter().sum::<f64>() / total).min(1.0);
+        return Ok(Tails { statistic: u, lower: up_to(u), upper: up_to(na * nb - u) });
+    }
+    let sigma = (na * nb / 12.0 * ((n + 1.0) - ties / (n * (n - 1.0)))).sqrt();
+    if sigma <= 0.0 || sigma.is_nan() {
+        return Err(StatError::invalid(t!("Todos los valores son iguales: Mann-Whitney no está definido.")));
+    }
+    let z = |c: f64| (u - na * nb / 2.0 + c) / sigma;
+    Ok(Tails { statistic: u, lower: norm_cdf(z(0.5)), upper: norm_cdf(-z(-0.5)) })
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
