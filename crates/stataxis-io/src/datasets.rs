@@ -17,7 +17,7 @@ pub struct SampleInfo {
     pub description: &'static str,
 }
 
-pub const SAMPLES: [SampleInfo; 8] = [
+pub const SAMPLES: [SampleInfo; 10] = [
     SampleInfo {
         name: "ventas_retail",
         title: t!("Ventas retail"),
@@ -52,6 +52,16 @@ pub const SAMPLES: [SampleInfo; 8] = [
         name: "proceso_ejes",
         title: t!("Mecanizado de ejes"),
         description: t!("Treinta muestras de cinco cajas con el diámetro y la longitud de un eje y las piezas defectuosas: cartas de control y capacidad."),
+    },
+    SampleInfo {
+        name: "reaccion_quimica",
+        title: t!("Reacción química"),
+        description: t!("Diseño central compuesto con tiempo, temperatura y catalizador, y dos respuestas: superficie de respuesta y deseabilidad."),
+    },
+    SampleInfo {
+        name: "mezcla_adhesivo",
+        title: t!("Mezcla de un adhesivo"),
+        description: t!("Proporciones de tres componentes con dos repeticiones y su resistencia: diseño de mezclas."),
     },
     SampleInfo {
         name: "vida_rodamientos",
@@ -90,6 +100,8 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "activos_cartera" => assets(&mut seeded_rng(seed, 5)),
         "experimento_monedas" => coins(&mut seeded_rng(seed, 9)),
         "proceso_ejes" => shafts(&mut seeded_rng(seed, 11)),
+        "reaccion_quimica" => reaction(&mut seeded_rng(seed, 13)),
+        "mezcla_adhesivo" => adhesive(&mut seeded_rng(seed, 14)),
         "vida_rodamientos" => bearings(&mut seeded_rng(seed, 12)),
         _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
     };
@@ -109,6 +121,48 @@ fn shafts(r: &mut StatRng) -> Table {
         }
     }
     let names = ["caja", "muestra", "diametro", "longitud", "revisadas", "defectuosas"];
+    Table::new(names.iter().zip(c).map(|(n, c)| Column::numeric(*n, c)).collect())
+}
+
+/// Central composite design: the best yield is not the cheapest reaction.
+fn reaction(r: &mut StatRng) -> Table {
+    let a = 8f64.powf(0.25);
+    let mut runs: Vec<[f64; 3]> = (0..8).map(|i| [0, 1, 2].map(|j| if i >> j & 1 == 1 { 1.0 } else { -1.0 })).collect();
+    for j in 0..3 {
+        for s in [-a, a] {
+            let mut x = [0.0; 3];
+            x[j] = s;
+            runs.push(x);
+        }
+    }
+    runs.extend([[0.0; 3]; 6]);
+    shuffle(&mut runs, r);
+    let mut c: [Vec<f64>; 6] = Default::default();
+    for (i, [t, h, k]) in runs.into_iter().enumerate() {
+        let output = 84.0 + 2.6 * t + 3.4 * h + 1.1 * k - 2.2 * t * t - 2.9 * h * h - 1.3 * k * k - 1.6 * t * h + 0.55 * z(r);
+        let dirt = 2.1 + 0.28 * t + 0.52 * h + 0.16 * k + 0.14 * h * h + 0.12 * t * h + 0.06 * z(r);
+        for (c, v) in c.iter_mut().zip([round(45.0 + 10.0 * t, 1), round(75.0 + 8.0 * h, 1), round(1.5 + 0.3 * k, 2), i as f64 + 1.0, round(output, 1), round(dirt, 2)]) {
+            c.push(v);
+        }
+    }
+    let names = ["tiempo_min", "temperatura", "catalizador", "orden", "rendimiento", "impurezas"];
+    Table::new(names.iter().zip(c).map(|(n, c)| Column::numeric(*n, c)).collect())
+}
+
+/// Simplex design with interior points, each blend made twice.
+fn adhesive(r: &mut StatRng) -> Table {
+    let mut runs: Vec<[f64; 3]> = vec![[100.0, 0.0, 0.0], [0.0, 100.0, 0.0], [0.0, 0.0, 100.0], [50.0, 50.0, 0.0], [50.0, 0.0, 50.0], [0.0, 50.0, 50.0], [34.0, 33.0, 33.0], [66.0, 17.0, 17.0], [17.0, 66.0, 17.0], [17.0, 17.0, 66.0]];
+    runs.extend(runs.clone());
+    shuffle(&mut runs, r);
+    let mut c: [Vec<f64>; 5] = Default::default();
+    for (i, [a, b, d]) in runs.into_iter().enumerate() {
+        let (x, y, w) = (a / 100.0, b / 100.0, d / 100.0);
+        let strength = 11.5 * x + 9.0 * y + 14.0 * w + 18.0 * x * y + 9.5 * x * w - 7.0 * y * w + 0.5 * z(r);
+        for (c, v) in c.iter_mut().zip([a, b, d, i as f64 + 1.0, round(strength, 2)]) {
+            c.push(v);
+        }
+    }
+    let names = ["resina", "endurecedor", "carga", "orden", "resistencia"];
     Table::new(names.iter().zip(c).map(|(n, c)| Column::numeric(*n, c)).collect())
 }
 
@@ -372,7 +426,7 @@ mod tests {
             assert!(a.get_column_names().iter().all(|c| stataxis_core::i18n::local(c) == c.as_str()), "{}", s.name);
             assert!(a.equals_missing(&generate(s.name, None).unwrap()), "{}", s.name);
             assert!(!a.equals_missing(&generate(s.name, Some(1)).unwrap()), "{}", s.name);
-            assert!(a.height() >= 72);
+            assert!(a.height() >= 20);
         }
         assert!(generate("otro", None).is_err());
     }

@@ -4,7 +4,7 @@ use stataxis_core::{t, tf};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
-use stataxis_models::{analysis as models, anova as factorial, curve, general, glm, selection, subsets, ts_analysis as series};
+use stataxis_models::{analysis as models, anova as factorial, curve, doe, general, glm, selection, subsets, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
 use stataxis_stats::{analysis as stats, inference, pivot, plot, quality, samples, tabulation};
@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 44] = [
+pub const KINDS: [(&str, Data); 49] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -37,6 +37,11 @@ pub const KINDS: [(&str, Data); 44] = [
     ("models.anova", Data::Required),
     ("models.transformations", Data::Required),
     ("models.anova_halves", Data::Required),
+    ("models.surface", Data::Required),
+    ("models.screening", Data::Required),
+    ("models.mixture", Data::Required),
+    ("models.taguchi", Data::Required),
+    ("models.desirability", Data::Required),
     ("models.selection", Data::Required),
     ("models.simple", Data::Required),
     ("models.polynomial", Data::Required),
@@ -145,6 +150,11 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "models.anova" => factorial::anova(t()?, &parse(params)?, ctx),
         "models.transformations" => factorial::transformations(t()?, &parse(params)?, ctx),
         "models.anova_halves" => factorial::halves(t()?, &parse(params)?, ctx),
+        "models.surface" => doe::surface::surface(t()?, &parse(params)?, ctx),
+        "models.screening" => doe::screening::screening(t()?, &parse(params)?, ctx),
+        "models.mixture" => doe::mixture::mixture(t()?, &parse(params)?, ctx),
+        "models.taguchi" => doe::taguchi::taguchi(t()?, &parse(params)?, ctx),
+        "models.desirability" => doe::desirability::desirability(t()?, &parse(params)?, ctx),
         "models.simple" => curve::simple(t()?, &parse(params)?, ctx),
         "models.polynomial" => curve::polynomial(t()?, &parse(params)?, ctx),
         "models.nonlinear" => curve::nonlinear(t()?, &parse(params)?, ctx),

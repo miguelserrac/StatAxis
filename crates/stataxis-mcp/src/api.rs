@@ -486,7 +486,7 @@ mod tests {
         let e = Engine::new().unwrap();
         let call = |c: &str, a: Value| dispatch(&e, c, &a);
         let catalog = call("catalog", Value::Null).unwrap();
-        assert_eq!((catalog["samples"].as_array().unwrap().len(), catalog["optimization_templates"].as_array().unwrap().len()), (8, 5));
+        assert_eq!((catalog["samples"].as_array().unwrap().len(), catalog["optimization_templates"].as_array().unwrap().len()), (10, 5));
         let d = call("dataset_load", json!({ "source": { "type": "sample", "name": "dcf_proyecto_industrial" } })).unwrap();
         let id = d["id"].clone();
         assert_eq!(call("dataset_rows", json!({ "id": id, "offset": 0, "limit": 3 })).unwrap().as_array().unwrap().len(), 3);

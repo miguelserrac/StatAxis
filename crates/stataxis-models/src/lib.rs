@@ -6,6 +6,7 @@ pub mod arima;
 pub mod cluster;
 pub mod curve;
 pub mod decompose;
+pub mod doe;
 pub mod effects;
 pub mod factorial;
 pub mod formula;

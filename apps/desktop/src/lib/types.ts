@@ -163,6 +163,7 @@ export type ChartData =
   | { type: "box"; groups: { name: string; low: number; q1: number; median: number; q3: number; high: number; mean: number; outliers: number[] }[] }
   | { type: "means"; categories: string[]; series: MeanSeries[]; legend: string }
   | { type: "heatmap"; x: string[]; y: string[]; values: Num[][]; min: number; max: number }
+  | { type: "contour"; x: number[]; y: number[]; values: Num[][]; lines: { value: number; segments: [number, number, number, number][] }[]; points: PointSet[]; corners: string[] }
   | { type: "pie"; categories: string[]; values: number[] }
   | { type: "matrix"; names: string[]; columns: Num[][]; correlations: Num[][]; groups: string[]; codes: number[] }
   | { type: "dendrogram"; labels: string[]; merges: { left: number; right: number; height: number; size: number }[]; cut: number }

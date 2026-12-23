@@ -1,3 +1,4 @@
+import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../lib/i18n";
 import { call } from "../lib/api";
@@ -6,7 +7,7 @@ import { COMPARABLE, columnsOf, KIND_LABEL, METHODS, type Field } from "../lib/m
 import { activeDataset, patch, useStore } from "../lib/store";
 import type { ColumnProfile, DatasetInfo, Json } from "../lib/types";
 import { DistributionEditor } from "./DistributionEditor";
-import { Button, Check, cx, Labeled, MultiPick, NumberInput, Select, Slider, TextInput } from "./ui";
+import { Button, Check, cx, IconButton, Labeled, MultiPick, NumberInput, Select, Slider, TextInput } from "./ui";
 
 /** Terms of a formula, split at the plus signs outside parentheses and quotes. */
 function termsOf(right: string): string[] {
@@ -177,6 +178,38 @@ function Results({ value, onChange }: { value: string[]; onChange: (v: string[])
   );
 }
 
+interface Goal { column: string; goal: string; low: number | null; target: number | null; high: number | null; weight: number; importance: number }
+
+/** Responses with what is wanted from each one. */
+function Goals({ dataset, factors, value, onChange }: { dataset: DatasetInfo | null; factors: string[]; value: Goal[]; onChange: (v: Goal[]) => void }) {
+  const names = columnsOf(dataset, "number").filter((c) => !factors.includes(c));
+  const free = names.filter((n) => !value.some((g) => g.column === n));
+  const set = (i: number, c: Partial<Goal>) => onChange(value.map((g, j) => (j === i ? { ...g, ...c } : g)));
+  return (
+    <div className="space-y-2">
+      {value.map((g, i) => (
+        <div key={i} className="space-y-1.5 rounded-sm border border-line bg-subtle p-2">
+          <div className="grid grid-cols-[minmax(0,1fr)_84px_auto] items-center gap-1.5">
+            <Select label={t("Respuesta")} value={g.column} options={names.filter((n) => n === g.column || free.includes(n)).map((n): [string, string] => [n, n])} onChange={(column) => set(i, { column, low: null, target: null, high: null })} />
+            <Select label={t("Objetivo")} value={g.goal} options={[["max", t("Máximo")], ["min", t("Mínimo")], ["target", t("Un valor")]]} onChange={(goal) => set(i, { goal })} />
+            <IconButton icon={Trash2} label={t("Quitar")} disabled={value.length < 2} onClick={() => onChange(value.filter((_, j) => j !== i))} />
+          </div>
+          <div className={cx("grid gap-1.5", g.goal === "target" ? "grid-cols-3" : "grid-cols-2")}>
+            <Labeled label={t("Desde")}><NumberInput optional label={t("Desde")} placeholder={t("mínimo")} value={g.low} onChange={(low) => set(i, { low })} /></Labeled>
+            {g.goal === "target" && <Labeled label={t("Valor")}><NumberInput optional label={t("Valor")} placeholder={t("centro")} value={g.target} onChange={(target) => set(i, { target })} /></Labeled>}
+            <Labeled label={t("Hasta")}><NumberInput optional label={t("Hasta")} placeholder={t("máximo")} value={g.high} onChange={(high) => set(i, { high })} /></Labeled>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Labeled label={t("Exigencia")}><NumberInput label={t("Exigencia")} min={0.1} max={10} value={g.weight} onChange={(v) => set(i, { weight: v ?? 1 })} /></Labeled>
+            <Labeled label={t("Importancia")}><NumberInput label={t("Importancia")} min={0.1} max={10} value={g.importance} onChange={(v) => set(i, { importance: v ?? 1 })} /></Labeled>
+          </div>
+        </div>
+      ))}
+      <Button icon={Plus} disabled={!free.length || value.length >= 12} onClick={() => onChange([...value, { column: free[0], goal: "max", low: null, target: null, high: null, weight: 1, importance: 1 }])}>{t("Añadir respuesta")}</Button>
+    </div>
+  );
+}
+
 function ListField({ value, onChange, numbers, placeholder, label }: { value: (number | string)[]; onChange: (v: (number | string)[]) => void; numbers: boolean; placeholder?: string; label: string }) {
   if (numbers)
     return (
@@ -237,6 +270,8 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
         return <Choices options={f.options!} value={value ?? []} onChange={set} />;
       case "effects":
         return <Effects params={params} value={value ?? []} onChange={set} />;
+      case "goals":
+        return <Goals dataset={dataset} factors={params.factors ?? []} value={value ?? []} onChange={set} />;
       case "results":
         return <Results value={value ?? []} onChange={set} />;
       case "distribution":
@@ -252,7 +287,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
     }
   };
   // A label element would steal the clicks of composed controls.
-  const composed = ["columns", "formula", "levels", "order", "choices", "effects", "results", "distribution"].includes(f.type) || f.slider;
+  const composed = ["columns", "formula", "levels", "order", "choices", "effects", "results", "goals", "distribution"].includes(f.type) || f.slider;
   if (composed)
     return (
       <div>

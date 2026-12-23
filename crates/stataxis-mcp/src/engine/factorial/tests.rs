@@ -34,6 +34,7 @@ fn factorial_experiment_from_end_to_end() {
     let levels: [&[&str]; 5] = [&["2 €", "20 c", "2 c"], &["derecha", "izquierda"], &["0", "45"], &["al_1", "al_2"], &["20 cm", "brazo_H", "brazo_V"]];
     let spec = DesignSpec {
         factors: FACTORS.iter().zip(levels).map(|(n, l)| DesignFactor { name: (*n).into(), levels: l.iter().map(|l| (*l).into()).collect() }).collect(),
+        layout: Default::default(),
         replicates: 1,
         orders: 8,
         seed: 11,

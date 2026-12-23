@@ -928,7 +928,7 @@ fn anova(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<(
         let mut table = ResultTable::new(
             "anova",
             t!("Tabla ANOVA"),
-            &[(t!("Fuente"), Nf::Auto), (t!("Suma de cuadrados"), Nf::Auto), ("gl", Nf::Integer), (t!("Media cuadrática"), Nf::Auto), ("F", Nf::Auto), (t!("Valor p"), Nf::PValue)],
+            &[(t!("Fuente"), Nf::Auto), (t!("Suma de cuadrados"), Nf::Auto), (t!("gl"), Nf::Integer), (t!("Media cuadrática"), Nf::Auto), ("F", Nf::Auto), (t!("Valor p"), Nf::PValue)],
         );
         table.push(vec![t!("Entre grupos").into(), a.ss_between.into(), a.df_between.into(), (a.ss_between / a.df_between).into(), a.f.into(), a.p_value.into()]);
         table.push(vec![t!("Dentro de los grupos").into(), a.ss_within.into(), a.df_within.into(), a.ms_within.into(), Cell::Null, Cell::Null]);

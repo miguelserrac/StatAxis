@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Check as Tick, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { asError, call } from "../lib/api";
 import { num, parseNumber } from "../lib/format";
 import { localized, t } from "../lib/i18n";
@@ -420,24 +420,55 @@ interface Preview {
   orders: string[];
   p_values: (number | null)[][];
   best: number | null;
+  notes: [string, string][];
+  options: number[];
 }
+type Layout = "factorial" | "fraction" | "plackett_burman" | "central_composite" | "box_behnken" | "mixture" | "taguchi" | "d_optimal";
+/** Kinds of design with what they are for. */
+const LAYOUTS = (): [Layout, string, string][] => [
+  ["factorial", t("Factorial completo"), t("Todas las combinaciones de los niveles.")],
+  ["fraction", t("Dos niveles, completo o fraccionario"), t("Una parte del factorial de dos niveles, para estudiar varios factores con pocas corridas.")],
+  ["plackett_burman", t("Cribado de Plackett-Burman"), t("Descubre los factores importantes entre muchos, con muy pocas corridas.")],
+  ["central_composite", t("Central compuesto"), t("Ajusta una superficie curva para encontrar el óptimo.")],
+  ["box_behnken", t("Box-Behnken"), t("Superficie curva con tres niveles y sin corridas en las esquinas.")],
+  ["mixture", t("Mezclas"), t("Los factores son componentes cuya suma es fija.")],
+  ["taguchi", t("Taguchi (matriz ortogonal)"), t("Diseño robusto con factores a 2, 3 o 5 niveles.")],
+  ["d_optimal", t("D-óptimo"), t("Elige las corridas que mejor estiman un modelo, con el número que quieras.")],
+];
+const CENTERS: Partial<Record<Layout, number>> = { fraction: 0, plackett_burman: 0, central_composite: 5, box_behnken: 3 };
+
 function DesignDialog() {
+  const [layout, setLayout] = useState<Layout>("factorial");
   const [factors, setFactors] = useState([{ name: "", levels: "" }, { name: "", levels: "" }]);
   const [name, setName] = useState("");
   const [response, setResponse] = useState("");
   const [replicates, setReplicates] = useState<number | null>(1);
   const [orders, setOrders] = useState<number | null>(3);
   const [seed, setSeed] = useState<number | null>(useStore.getState().project.seed);
+  const [runs, setRuns] = useState<number | null>(null);
+  const [centers, setCenters] = useState<number | null>(0);
+  const [axial, setAxial] = useState("rotatable");
+  const [lattice, setLattice] = useState("2");
+  const [inner, setInner] = useState(true);
+  const [total, setTotal] = useState<number | null>(100);
+  const [model, setModel] = useState("quadratic");
   const [chosen, setChosen] = useState<number | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const set = (i: number, c: object) => setFactors(factors.map((f, j) => (j === i ? { ...f, ...c } : f)));
   const written = factors.filter((f) => f.name.trim() || f.levels.trim());
+  const mixture = layout === "mixture", most = layout === "factorial" ? 12 : 31;
+  // A number of runs only makes sense for the factors it was chosen for.
+  useEffect(() => setRuns(null), [layout, written.length]);
+  const own: Record<Layout, object> = {
+    factorial: {}, fraction: { runs, centers: centers ?? 0 }, plackett_burman: { runs, centers: centers ?? 0 }, central_composite: { axial, centers: centers ?? 0 }, box_behnken: { centers: centers ?? 0 },
+    mixture: { degree: lattice === "centroid" ? null : Number(lattice), inner, total: total ?? 100 }, taguchi: { runs }, d_optimal: { order: model, runs },
+  };
   const spec = {
-    factors: written.map((f) => ({ name: f.name.trim(), levels: f.levels.split(";").map((l) => l.trim()).filter(Boolean) })),
+    factors: written.map((f) => ({ name: f.name.trim(), levels: f.levels.split(";").map((l) => l.trim()).filter(Boolean) })), layout: { type: layout, ...own[layout] },
     replicates: replicates ?? 1, orders: orders ?? 1, seed: seed ?? 0, response: response.trim() || null, order_name: t("orden"),
   };
-  const complete = spec.factors.length > 0 && spec.factors.every((f) => f.name && f.levels.length > 1);
+  const complete = spec.factors.length > (layout === "factorial" ? 0 : 1) && spec.factors.every((f) => f.name && (mixture || f.levels.length > 1));
   const key = JSON.stringify(spec);
   useEffect(() => {
     setError(null);
@@ -458,32 +489,60 @@ function DesignDialog() {
   const order = chosen !== null && preview && chosen < preview.orders.length ? chosen : (preview?.best ?? 0);
   return (
     <Tool title={t("Diseño de experimentos")} width={640} action={t("Crear tabla")} ready={complete && Boolean(preview)} onApply={() => createDesign({ ...spec, sort_by: order + 1 }, name.trim())}>
+      <Labeled label={t("Tipo de diseño")} help={LAYOUTS().find((l) => l[0] === layout)![2]}>
+        <Select label={t("Tipo de diseño")} value={layout} options={LAYOUTS().map(([k, l]): [string, string] => [k, l])} onChange={(v) => { setLayout(v as Layout); setCenters(CENTERS[v as Layout] ?? 0); }} />
+      </Labeled>
       <table className="w-full">
         <thead className="text-left text-[11.5px] text-ink-2">
-          <tr><th className="w-44 pb-1 font-normal">{t("Factor")}</th><th className="pb-1 pl-1.5 font-normal">{t("Niveles, separados por punto y coma")}</th><th className="w-8" /></tr>
+          <tr><th className="w-44 pb-1 font-normal">{mixture ? t("Componente") : t("Factor")}</th><th className="pb-1 pl-1.5 font-normal">{mixture ? t("Cantidad mínima (vacía: cero)") : ["factorial", "taguchi", "d_optimal"].includes(layout) ? t("Niveles, separados por punto y coma") : t("Nivel bajo y nivel alto, separados por punto y coma")}</th><th className="w-8" /></tr>
         </thead>
         <tbody>
           {factors.map((f, i) => (
             <tr key={i}>
               <td className="py-0.5"><TextInput live label={t("Nombre del factor {}", i + 1)} placeholder={i ? t("temperatura") : t("material")} value={f.name} onChange={(v) => set(i, { name: v })} /></td>
-              <td className="py-0.5 pl-1.5"><TextInput live label={t("Niveles del factor {}", i + 1)} placeholder={i ? "20; 40; 60" : "A; B"} value={f.levels} onChange={(v) => set(i, { levels: v })} /></td>
+              <td className="py-0.5 pl-1.5"><TextInput live label={t("Niveles del factor {}", i + 1)} placeholder={mixture ? "0" : ["factorial", "taguchi", "d_optimal"].includes(layout) ? (i ? "20; 40; 60" : "A; B") : "20; 60"} value={f.levels} onChange={(v) => set(i, { levels: v })} /></td>
               <td className="pl-1"><IconButton icon={Trash2} label={t("Quitar")} disabled={factors.length < 2} onClick={() => setFactors(factors.filter((_, j) => j !== i))} /></td>
             </tr>
           ))}
         </tbody>
       </table>
-      <Button icon={Plus} disabled={factors.length >= 12} onClick={() => setFactors([...factors, { name: "", levels: "" }])}>{t("Añadir factor")}</Button>
+      <Button icon={Plus} disabled={factors.length >= most} onClick={() => setFactors([...factors, { name: "", levels: "" }])}>{mixture ? t("Añadir componente") : t("Añadir factor")}</Button>
       <div className="grid grid-cols-3 gap-2">
+        {["fraction", "plackett_burman", "taguchi"].includes(layout) && (
+          <Labeled label={t("Corridas")}><Select label={t("Corridas")} value={String(runs ?? "")} options={[["", t("Automático")], ...[...new Set([...(preview?.options ?? []), ...(runs ? [runs] : [])])].map((n): [string, string] => [String(n), String(n)])]} onChange={(v) => setRuns(v ? Number(v) : null)} /></Labeled>
+        )}
+        {layout === "d_optimal" && (
+          <>
+            <Labeled label={t("Modelo")}><Select label={t("Modelo")} value={model} options={[["linear", t("Lineal")], ["interactions", t("Con interacciones")], ["quadratic", t("Cuadrático completo")]]} onChange={setModel} /></Labeled>
+            <Labeled label={t("Corridas")}><NumberInput integer optional min={2} max={500} placeholder={t("Automático")} value={runs} onChange={setRuns} /></Labeled>
+          </>
+        )}
+        {layout === "central_composite" && (
+          <Labeled label={t("Puntos axiales")}><Select label={t("Puntos axiales")} value={axial} options={[["rotatable", t("Girable")], ["orthogonal", t("Ortogonal")], ["face", t("En las caras")], ["inscribed", t("Inscrito en los niveles")]]} onChange={setAxial} /></Labeled>
+        )}
+        {CENTERS[layout] !== undefined && <Labeled label={t("Puntos centrales")}><NumberInput integer min={0} max={50} value={centers} onChange={setCenters} /></Labeled>}
+        {mixture && (
+          <>
+            <Labeled label={t("Tipo de mezcla")}><Select label={t("Tipo de mezcla")} value={lattice} options={[["1", t("Retículo de grado {}", 1)], ["2", t("Retículo de grado {}", 2)], ["3", t("Retículo de grado {}", 3)], ["centroid", t("Centroides")]]} onChange={setLattice} /></Labeled>
+            <Labeled label={t("Total de la mezcla")}><NumberInput min={0} value={total} onChange={setTotal} /></Labeled>
+            <div className="self-end pb-1.5"><Check checked={inner} onChange={setInner}>{t("Puntos interiores")}</Check></div>
+          </>
+        )}
         <Labeled label={t("Réplicas")}><NumberInput integer min={1} max={1000} value={replicates} onChange={setReplicates} /></Labeled>
         <Labeled label={t("Órdenes aleatorios")}><NumberInput integer min={1} max={20} value={orders} onChange={setOrders} /></Labeled>
         <Labeled label={t("Semilla aleatoria")}><NumberInput integer min={0} value={seed} onChange={setSeed} /></Labeled>
-        <Labeled label={t("Respuesta (columna vacía)")}><TextInput live value={response} onChange={setResponse} /></Labeled>
-        <Labeled label={t("Nombre de la tabla")} className="col-span-2"><TextInput live placeholder={t("Diseño factorial")} value={name} onChange={setName} /></Labeled>
+        <Labeled label={t("Respuestas (columnas vacías)")}><TextInput live placeholder={t("pureza; coste")} value={response} onChange={setResponse} /></Labeled>
+        <Labeled label={t("Nombre de la tabla")} className="col-span-2"><TextInput live placeholder={t("Diseño de experimento")} value={name} onChange={setName} /></Labeled>
       </div>
       {error && <p className="rounded-sm bg-bad-soft px-3 py-2 text-bad">{error}</p>}
       {preview && (
         <section>
           <p className="mb-1.5"><b className="num">{t("{} corridas", num(preview.runs, 0))}</b> · {t("La tabla se ordena por el orden elegido.")}</p>
+          {preview.notes.length > 0 && (
+            <dl className="mb-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-md border border-line bg-subtle px-3 py-2">
+              {preview.notes.map(([k, v]) => <Fragment key={k}><dt className="text-ink-2">{k}</dt><dd className="max-h-24 overflow-y-auto break-words">{v}</dd></Fragment>)}
+            </dl>
+          )}
           {preview.p_values.length > 0 ? (
             <>
               <div className="overflow-x-auto rounded-md border border-line">

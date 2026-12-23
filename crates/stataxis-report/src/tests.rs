@@ -28,6 +28,8 @@ fn sample() -> Document {
         ChartData::Bar { categories: cats.clone(), series: vec![s("a"), s("b")], horizontal: false, stacked: true, markers: vec![Marker::y(1.0, "m")], lines: vec![s("c")] },
         ChartData::Box { groups: vec![BoxGroup { name: "g".into(), low: 0.0, q1: 1.0, median: 2.0, q3: 3.0, high: 4.0, mean: 2.1, outliers: vec![9.0] }] },
         ChartData::Heatmap { x: cats.clone(), y: cats[..1].to_vec(), values: vec![vec![1.0, -0.5, f64::NAN]], min: -1.0, max: 1.0 },
+        ChartData::Contour { x: vec![0.0, 1.0, 2.0], y: vec![0.0, 1.0], values: vec![vec![0.0, 1.0, 2.0], vec![1.0, f64::NAN, 3.0]], lines: vec![LevelLine { value: 0.5, segments: vec![[0.5, 0.0, 0.0, 0.5]] }], points: vec![PointSet::new("a", &[1.0], &[0.5])], corners: vec![] },
+        ChartData::Contour { x: vec![0.0, 0.5, 1.0], y: vec![0.0, 0.866], values: vec![vec![0.0, 1.0, 2.0], vec![1.0, 2.0, 3.0]], lines: vec![], points: vec![], corners: cats.clone() },
         ChartData::Dendrogram { labels: cats.clone(), merges: vec![Merge { left: 0, right: 2, height: 1.0, size: 2 }, Merge { left: 3, right: 1, height: 2.0, size: 3 }], cut: 1.5 },
         ChartData::Graph { nodes: vec![GraphNode { id: "a".into(), label: "A<".into(), role: "input".into(), depth: 0 }, GraphNode { id: "b".into(), label: "B".into(), role: "output".into(), depth: 1 }], edges: vec![("a".into(), "b".into())] },
         ChartData::Scatter { points: vec![PointSet::sized("t", &x, &y, &x)], lines: vec![], bands: vec![], markers: vec![], vectors: vec![] },
@@ -52,7 +54,7 @@ fn sample() -> Document {
 fn html_is_escaped_complete_and_printable() {
     let h = to_html(&sample());
     assert!(h.contains("Prueba &lt;t&gt; &amp; más") && !h.contains("<t>"));
-    assert_eq!(h.matches("<svg").count(), 38);
+    assert_eq!(h.matches("<svg").count(), 42);
     assert!(h.contains("@media print") && h.contains("Se muestran 200 de 250 filas") && h.contains("Semilla: 7"));
     for bad in ["\u{E000}", "\u{E001}", "NaN", "inf", "<script", "url(#c)"] {
         assert!(!h.contains(bad), "{bad}: {:?}", h.find(bad).map(|i| h.get(i.saturating_sub(200)..i + 20)));
@@ -113,7 +115,7 @@ fn picture_of(width: u32, height: u32) -> ImageEntry {
 fn report() -> Document {
     let mut d = sample();
     let Block::Result { parts, .. } = &mut d.blocks[1] else { panic!() };
-    for i in 3..19 {
+    for i in 3..21 {
         parts.insert(format!("chart:c{i}"), Part { hidden: true, ..Part::default() });
     }
     parts.insert("chart:c1".into(), Part { number: Some("1b".into()), title: Some("Serie & banda".into()), ..Part::default() });

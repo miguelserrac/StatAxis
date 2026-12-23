@@ -26,6 +26,8 @@ function colorsOf(c: Chart): string[] {
       return names(d.series);
     case "heatmap":
       return [];
+    case "contour":
+      return [t("Superficie"), ...d.points.slice(-1).map((s) => s.name)];
     case "pie":
       return d.categories;
     case "matrix":
@@ -40,7 +42,7 @@ function colorsOf(c: Chart): string[] {
 const scales = (c: Chart) => {
   const d = c.data;
   const x = ["histogram", "line", "scatter"].includes(d.type) || (d.type === "bar" && d.horizontal);
-  const y = !["heatmap", "graph", "pie", "matrix"].includes(d.type) && !(d.type === "bar" && d.horizontal);
+  const y = !["heatmap", "contour", "graph", "pie", "matrix"].includes(d.type) && !(d.type === "bar" && d.horizontal);
   return { x, y, time: d.type === "line" && d.x_axis === "time" };
 };
 
@@ -102,7 +104,7 @@ export function ChartEditor({ id, chart, onClose }: { id: string; chart: Chart; 
         </figure>
         <div className="space-y-3">
           {text("title", t("Título"))}
-          {!["graph", "heatmap", "pie", "matrix"].includes(chart.data.type) && (
+          {!["graph", "heatmap", "pie", "matrix"].includes(chart.data.type) && !(chart.data.type === "contour" && chart.data.corners.length > 0) && (
             <div className="grid grid-cols-2 gap-2">
               {text("x_label", t("Eje horizontal"))}
               {text("y_label", t("Eje vertical"))}

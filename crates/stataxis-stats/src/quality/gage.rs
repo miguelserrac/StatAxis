@@ -78,7 +78,7 @@ pub fn gage(table: &Table, p: &GageParams) -> Result<AnalysisResult> {
         return Err(StatError::invalid(t!("Las repeticiones son idénticas: no se puede estimar la repetibilidad.")));
     }
 
-    let mut anova = ResultTable::new("anova", t!("Análisis de varianza"), &[(t!("Fuente"), Nf::Auto), (t!("Suma de cuadrados"), Nf::Auto), ("gl", Nf::Integer), (t!("Cuadrado medio"), Nf::Auto), ("F", Nf::Auto), ("p", Nf::PValue)]);
+    let mut anova = ResultTable::new("anova", t!("Análisis de varianza"), &[(t!("Fuente"), Nf::Auto), (t!("Suma de cuadrados"), Nf::Auto), (t!("gl"), Nf::Integer), (t!("Cuadrado medio"), Nf::Auto), ("F", Nf::Auto), ("p", Nf::PValue)]);
     let mut line = |name: &str, ss: f64, df: f64, against: Option<(f64, f64)>| -> Option<f64> {
         let ms = ss / df;
         let test = against.map(|(m, d)| (ms / m, f_sf(ms / m, df, d)));

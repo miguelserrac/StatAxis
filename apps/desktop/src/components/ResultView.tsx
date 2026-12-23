@@ -181,7 +181,7 @@ function ChartsGrid({ record, section }: { record: ResultRecord; section: Sectio
   const busy = useStore((s) => Boolean(s.job));
   const charts = record.charts.filter((c) => c.section === section);
   if (!charts.length) return null;
-  const isWide = (c: Chart) => (c.data.type === "line" && c.data.x_axis === "time") || ["graph", "dendrogram"].includes(c.data.type) || (c.data.type === "means" && c.data.categories.length > 10) || (c.data.type === "heatmap" && c.data.x.length > 8);
+  const isWide = (c: Chart) => (c.data.type === "line" && c.data.x_axis === "time") || ["graph", "dendrogram"].includes(c.data.type) || (c.data.type === "means" && c.data.categories.length > 8) || (c.data.type === "heatmap" && c.data.x.length > 8);
   const narrow = charts.filter((c) => !isWide(c));
   const pick = (c: Chart) =>
     record.kind === "stats.correlation" && c.id === "heatmap" && c.data.type === "heatmap" && record.dataset_id

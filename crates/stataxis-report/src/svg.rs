@@ -5,7 +5,7 @@ use stataxis_core::format::{self, num, pct};
 use stataxis_core::i18n::local;
 use stataxis_core::{t, tf, Result, StatError};
 use stataxis_core::table::iso_date;
-use stataxis_core::{Area, AxisKind, Band, BarSeries, Chart, ChartData, ChartStyle, LineSeries, LineStyle, Marker, MarkerAxis, MeanSeries, PointSet, Tick};
+use stataxis_core::{Area, AxisKind, Band, BarSeries, Chart, ChartData, ChartStyle, LevelLine, LineSeries, LineStyle, Marker, MarkerAxis, MeanSeries, PointSet, Tick};
 use std::fmt::Write;
 
 const W: f64 = 720.0;
@@ -346,6 +346,7 @@ pub fn render(c: &Chart) -> String {
         ChartData::Box { groups } => boxes(groups, st),
         ChartData::Means { categories, series, .. } => means(categories, series, st),
         ChartData::Heatmap { x, y, values, min, max } => heatmap(x, y, values, *min, *max),
+        ChartData::Contour { x, y, values, lines, points, corners } => contour(x, y, values, lines, points, corners),
         ChartData::Pie { categories, values } => pie(categories, values),
         ChartData::Matrix { names, columns, correlations, groups, codes } => matrix(names, columns, correlations, groups, codes),
         ChartData::Dendrogram { labels, merges, cut } => dendrogram(labels, merges, *cut, st),
@@ -867,6 +868,112 @@ fn heatmap(x: &[String], y: &[String], values: &[Vec<f64>], min: f64, max: f64) 
         let _ = write!(out, r#"<text x="{cx:.1}" y="{:.1}" text-anchor="end" transform="rotate(-35 {cx:.1} {:.1})">{}</text>"#, base + 12.0, base + 12.0, escape(&short(name, 18)));
     }
     (out, base + 78.0, vec![])
+}
+
+/// Part of a polygon of points (x, y, height) where `f` is positive.
+fn clip(p: &[[f64; 3]], f: &dyn Fn(&[f64; 3]) -> f64) -> Vec<[f64; 3]> {
+    let mut out = vec![];
+    for (i, a) in p.iter().enumerate() {
+        let b = &p[(i + 1) % p.len()];
+        let (u, v) = (f(a), f(b));
+        if u >= 0.0 {
+            out.push(*a);
+        }
+        if (u > 0.0 && v < 0.0) || (u < 0.0 && v > 0.0) {
+            let t = u / (u - v);
+            out.push([0, 1, 2].map(|k| a[k] + t * (b[k] - a[k])));
+        }
+    }
+    out
+}
+
+/// Every level adds a coat of colour over the ones below. The plane is a
+/// rectangle or the triangle of a mixture.
+fn contour(x: &[f64], y: &[f64], values: &[Vec<f64>], lines: &[LevelLine], points: &[PointSet], corners: &[String]) -> Drawn {
+    let ends = |v: &[f64]| (v.first().copied().unwrap_or(0.0), v.last().copied().unwrap_or(1.0));
+    let triangle = corners.len() == 3;
+    let height = if triangle { 420.0 } else { 380.0 };
+    let mut p = Plot::new(ends(x), ends(y), height);
+    if triangle {
+        // Same scale in both directions.
+        let side = (p.bottom - p.top - 24.0) / (p.y.1 - p.y.0);
+        p.left = (W - side) / 2.0;
+        p.right = p.left + side;
+        p.top += 24.0;
+    }
+    let slope = 2.0 * (p.y.1 - p.y.0);
+    let levels: Vec<f64> = std::iter::once(f64::NEG_INFINITY).chain(lines.iter().map(|l| l.value)).collect();
+    for level in levels {
+        let mut d = String::new();
+        for i in 1..y.len() {
+            // Whole cells of a row are joined.
+            let mut run: Option<(f64, f64)> = None;
+            for j in 1..=x.len() {
+                let cell = (j < x.len()).then(|| [(i - 1, j - 1), (i - 1, j), (i, j), (i, j - 1)].map(|(r, c)| [x[c], y[r], values.get(r).and_then(|v| v.get(c)).copied().unwrap_or(f64::NAN)])).filter(|c| c.iter().all(|c| c[2].is_finite()));
+                let mut part = cell.map(|c| c.to_vec()).unwrap_or_default();
+                if triangle {
+                    part = clip(&clip(&part, &|q| slope * q[0] - q[1]), &|q| slope * (1.0 - q[0]) - q[1]);
+                }
+                part = if level.is_finite() { clip(&part, &|q| q[2] - level) } else { part };
+                let whole = cell.is_some_and(|c| part == c);
+                if whole {
+                    run = Some((run.map_or(x[j - 1], |r| r.0), x[j]));
+                    continue;
+                }
+                if let Some((a, b)) = run.take() {
+                    let _ = write!(d, "M{:.1} {:.1}H{:.1}V{:.1}H{:.1}Z", p.px(a), p.py(y[i - 1]), p.px(b), p.py(y[i]), p.px(a));
+                }
+                if part.len() > 2 {
+                    part.iter().enumerate().for_each(|(k, q)| { let _ = write!(d, "{}{:.1} {:.1}", if k == 0 { 'M' } else { 'L' }, p.px(q[0]), p.py(q[1])); });
+                    d.push('Z');
+                }
+            }
+        }
+        let _ = write!(p.out, r#"<path d="{d}" fill="{}" fill-opacity="{}"/>"#, color(0), if level.is_finite() { ".12" } else { ".05" });
+    }
+    let mut placed: Vec<(f64, f64)> = vec![];
+    let mut labels = vec![];
+    for l in lines {
+        let mut d = String::new();
+        for s in &l.segments {
+            let _ = write!(d, "M{:.1} {:.1}L{:.1} {:.1}", p.px(s[0]), p.py(s[1]), p.px(s[2]), p.py(s[3]));
+        }
+        let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="@1"/>"#, color(0));
+        // The value goes where the line is farthest from the other values.
+        let free = |q: &(f64, f64)| placed.iter().map(|o| (o.0 - q.0).hypot(1.6 * (o.1 - q.1))).chain([2.0 * (q.0 - p.left), 2.0 * (p.right - q.0), 3.0 * (q.1 - p.top), 3.0 * (p.bottom - q.1)]).fold(f64::INFINITY, f64::min);
+        let spot = l.segments.iter().map(|s| (p.px((s[0] + s[2]) / 2.0), p.py((s[1] + s[3]) / 2.0))).max_by(|a, b| free(a).total_cmp(&free(b)));
+        if let Some(q) = spot.filter(|q| free(q) > 26.0) {
+            placed.push(q);
+            labels.push((q, trim(l.value)));
+        }
+    }
+    for ((lx, ly), s) in labels {
+        let _ = write!(p.out, r#"<text x="{lx:.1}" y="{:.1}" text-anchor="middle" class="v" stroke="var(--card)" stroke-opacity=".7" stroke-width="3" paint-order="stroke">{}</text>"#, ly + 3.5, escape(&s));
+    }
+    if triangle {
+        let (l, r, b, t) = (p.left, p.right, p.bottom, p.top);
+        let m = (l + r) / 2.0;
+        let _ = write!(p.out, r#"<path d="M{l:.1} {b:.1}H{r:.1}L{m:.1} {t:.1}Z" fill="none" class="axis"/>"#);
+        p.text(l, b + 16.0, "middle", &short(&corners[0], 30));
+        p.text(r, b + 16.0, "middle", &short(&corners[1], 24));
+        p.text(m, t - 8.0, "middle", &short(&corners[2], 40));
+    } else {
+        for t in ticks(p.y.0, p.y.1, 5) {
+            let at = p.py(t);
+            p.text(p.left - 6.0, at + 3.5, "end", &tick_label(t));
+        }
+        p.x_axis(AxisKind::Value);
+    }
+    let mut legend = vec![];
+    for (i, s) in points.iter().enumerate() {
+        let last = i + 1 == points.len();
+        let fill = if last { color(1) } else { "var(--text2)".to_string() };
+        for (a, b) in s.x.iter().zip(&s.y).filter(|(a, b)| a.is_finite() && b.is_finite()) {
+            let _ = write!(p.out, r#"<circle cx="{:.1}" cy="{:.1}" r="{}" fill="{fill}" stroke="var(--card)"/>"#, p.px(*a), p.py(*b), if last { 5.5 } else { 3.2 });
+        }
+        legend.push((s.name.clone(), fill));
+    }
+    (p.out, height, legend)
 }
 
 fn dendrogram(labels: &[String], merges: &[stataxis_core::Merge], cut: f64, st: &ChartStyle) -> Drawn {

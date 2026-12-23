@@ -52,7 +52,7 @@ fn r_squared(y: &[f64], fitted: &[f64]) -> f64 {
     1.0 - y.iter().zip(fitted).map(|(y, f)| (y - f).powi(2)).sum::<f64>() / y.iter().map(|y| (y - m).powi(2)).sum::<f64>()
 }
 
-fn normal_residuals(e: &[f64]) -> Option<AssumptionCheck> {
+pub(crate) fn normal_residuals(e: &[f64]) -> Option<AssumptionCheck> {
     let (test, r) = recommended(e).ok()?;
     let ok = r.p_value >= 0.05;
     let mut c = check("normality", t!("Normalidad de los residuos"), if ok { Status::Ok } else { Status::Warn }, tf!("{}: {}. {}", test, p_value(r.p_value), if ok { t!("Los residuos son compatibles con una normal.") } else { t!("Los residuos se apartan de la normal: los intervalos son aproximados.") }));

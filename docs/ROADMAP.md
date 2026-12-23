@@ -66,7 +66,7 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 - [x] 1. Comparaciones y tabulación: contrastes de una y dos muestras (t, signos, rangos, varianzas), proporciones, tablas de frecuencias y cruzadas
 - [x] 2. Modelos: 27 curvas simples, polinomial, no lineal, robusta, Poisson, probit, todos los subconjuntos y modelo lineal general (ANCOVA, anidados, medidas repetidas y componentes de la varianza)
 - [x] 3. Calidad (módulo propio): cartas X̄-R, X̄-S, I-MR, p, np, c, u, EWMA, CUSUM y T² con reglas de Western Electric y Nelson, capacidad (Cp, Cpk, Pp, Ppk, Cpm, PPM), estudio R&R y muestreo de aceptación
-- [ ] 4. Diseño de experimentos
+- [x] 4. Diseño de experimentos: fraccionarios, cribado (Plackett-Burman), central compuesto, Box-Behnken, mezclas, Taguchi y D-óptimo, con superficie de respuesta y deseabilidad
 - [ ] 5. Fiabilidad
 - [ ] 6. Multivariante
 - [ ] 7. Series y econometría

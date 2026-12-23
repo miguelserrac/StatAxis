@@ -178,14 +178,14 @@ function padX(d: Data<"line">): Any {
   return e && e[0] < e[1] ? { min: e[0], max: e[1], ...INNER } : {};
 }
 
-function scatterOf(p: Palette, s: PointSet, color: string, size: number, named = false, biggest = 1): Any {
+function scatterOf(p: Palette, s: PointSet, color: string, size: number, named = false, biggest = 1, turn = Infinity): Any {
   const n = s.x.length;
   if (s.sizes?.length) {
     // The area, and not the radius, follows the value.
     const sizes = s.sizes, widest = 44 * Math.min(1, Math.max(0.25, Math.sqrt(150 / n)));
     return { type: "scatter", name: s.name, data: s.x.map((x, i) => [x, s.y[i], sizes[i]]), symbolSize: (v: number[]) => 5 + widest * Math.sqrt(Math.max(0, v[2]) / biggest), itemStyle: { color: alpha(color, 0.45), borderColor: color, borderWidth: 1 }, label: { show: n <= 20 && Boolean(s.labels?.length), color: p.ink, fontSize: 10.5, formatter: (e: Any) => s.labels?.[e.dataIndex] ?? "" }, labelLayout: { hideOverlap: true }, z: 3 };
   }
-  return { type: "scatter", name: s.name, label: { show: named, position: "right", distance: 4, color: p.ink2, fontSize: 10.5, formatter: (e: Any) => s.labels?.[e.dataIndex] ?? "" }, labelLayout: { hideOverlap: true }, data: pairs(s), symbolSize: n > 1500 ? 4 : size, large: n > 3000, largeThreshold: 3000, itemStyle: { color, opacity: n > 400 ? 0.55 : 0.85, borderColor: p.surface, borderWidth: n > 400 ? 0 : 0.75 }, z: 3 };
+  return { type: "scatter", name: s.name, label: { show: named, position: "right", distance: 4, color: p.ink2, fontSize: 10.5, formatter: (e: Any) => s.labels?.[e.dataIndex] ?? "" }, labelLayout: { hideOverlap: true }, data: named ? pairs(s).map((value) => ({ value, label: { position: (value[0] ?? 0) > turn ? "left" : "right" } })) : pairs(s), symbolSize: n > 1500 ? 4 : size, large: n > 3000, largeThreshold: 3000, itemStyle: { color, opacity: n > 400 ? 0.55 : 0.85, borderColor: p.surface, borderWidth: n > 400 ? 0 : 0.75 }, z: 3 };
 }
 function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
   const pointsX = extent(d.points.flatMap((s) => s.x)), pointsY = extent(d.points.flatMap((s) => s.y));
@@ -203,7 +203,7 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
     series: [
       ...(marks.length ? [{ type: "line", data: [], silent: true, markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, lineStyle: { color: p.line, type: "solid", width: 1 }, data: marks.map((m) => ({ yAxis: m.value })) } }] : []),
       ...d.bands.map((b) => bandOf(b, p.ink3, 0.18)),
-      ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8, i > 0 && s.x.length <= 20 && Boolean(s.labels?.length), biggest), ...(i === 0 ? markLines(p, d.markers) : {}) })),
+      ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8, i > 0 && s.x.length <= 20 && Boolean(s.labels?.length), biggest, pointsX ? pointsX[0] + 0.7 * (pointsX[1] - pointsX[0]) : Infinity), ...(i === 0 ? markLines(p, d.markers) : {}) })),
       ...d.lines.map((l, i) => ({ ...lineOf(l, c.style?.colors?.[d.points.length + i] || (d.points.length + i < 2 ? p.series[1] : p.ink2)), tooltip: { show: false } })),
       ...(d.vectors.length
         ? [{
@@ -329,6 +329,81 @@ function heatmap(d: Data<"heatmap">, p: Palette): Any {
     }],
   } as Any;
   o.tooltip = { ...o.tooltip, trigger: "item", formatter: (e: Any) => row(`${d.y[e.value[1]]} · ${d.x[e.value[0]]}`, num(e.value[2], 3)) };
+  return o;
+}
+
+/** Part of a polygon of points [x, y, height] where `f` is positive. */
+function clip(p: number[][], f: (q: number[]) => number): number[][] {
+  const out: number[][] = [];
+  p.forEach((a, i) => {
+    const b = p[(i + 1) % p.length], u = f(a), v = f(b);
+    if (u >= 0) out.push(a);
+    if ((u > 0 && v < 0) || (u < 0 && v > 0)) out.push(a.map((x, k) => x + (u / (u - v)) * (b[k] - x)));
+  });
+  return out;
+}
+
+/** Every level adds a coat of colour over the ones below. The plane is a rectangle or the triangle of a mixture. */
+function contour(c: Chart, d: Data<"contour">, p: Palette): Any {
+  const triangle = d.corners.length === 3, tall = d.y[d.y.length - 1] - d.y[0], slope = 2 * tall;
+  const inside = (x: number, y: number) => !triangle || (slope * x - y > -1e-9 && slope * (1 - x) - y > -1e-9);
+  const cells: number[][][] = [];
+  for (let i = 1; i < d.y.length; i++) for (let j = 1; j < d.x.length; j++) {
+    const cell = [[i - 1, j - 1], [i - 1, j], [i, j], [i, j - 1]].map(([r, k]) => [d.x[k], d.y[r], d.values[r][k]]);
+    if (cell.some((q) => q[2] === null)) continue;
+    const all = cell as number[][];
+    cells.push(triangle ? clip(clip(all, (q) => slope * q[0] - q[1]), (q) => slope * (1 - q[0]) - q[1]) : all);
+  }
+  const coats = [null, ...d.lines.map((l) => l.value)].map((level) => (level === null ? cells : cells.map((q) => clip(q, (v) => v[2] - level))).filter((q) => q.length > 2));
+  const color = seriesColor(p, 0), size = triangle ? { width: 340, height: 340 * tall } : null;
+  const hidden = triangle ? { show: false, scale: false } : { splitLine: { show: false } };
+  const probes = d.y.flatMap((y, i) => d.x.map((x, j) => [x, y, d.values[i][j]])).filter((v) => v[2] !== null && inside(v[0] as number, v[1] as number));
+  const share = (x: number, y: number) => { const last = y / tall, mid = x - last / 2; return [1 - mid - last, mid, last]; };
+  const o = {
+    ...base(p), ...legend(p, d.points.map((s) => s.name)),
+    xAxis: { ...valueAxis(p, triangle ? "" : c.x_label, false, { min: d.x[0], max: d.x[d.x.length - 1], ...INNER, ...hidden }) },
+    yAxis: { ...valueAxis(p, triangle ? "" : c.y_label, true, { min: d.y[0], max: d.y[d.y.length - 1], ...INNER, ...hidden }) },
+    series: [
+      {
+        type: "custom", name: "", silent: true, z: 1, data: [[d.x[0], d.y[0]]], encode: { x: 0, y: 1 }, tooltip: { show: false },
+        renderItem: (_: unknown, api: Any) => {
+          const at = (q: number[]) => api.coord(q) as number[];
+          const [left, bottom] = at([d.x[0], d.y[0]]), [right, top] = at([d.x[d.x.length - 1], d.y[d.y.length - 1]]);
+          const path = (q: number[][]) => q.map((v, k) => { const [a, b] = at(v); return `${k ? "L" : "M"}${a.toFixed(1)} ${b.toFixed(1)}`; }).join("");
+          const children: Any[] = coats.map((coat, k) => ({ type: "path", shape: { pathData: coat.map((q) => `${path(q)}Z`).join("") || "M0 0" }, style: { fill: color, opacity: k ? 0.12 : 0.05 } }));
+          const placed: number[][] = [], labels: Any[] = [];
+          for (const l of d.lines) {
+            children.push({ type: "path", shape: { pathData: l.segments.map((s) => path([[s[0], s[1]], [s[2], s[3]]])).join("") }, style: { fill: "none", stroke: color, lineWidth: p.width ?? 1 } });
+            // The value goes where the line is farthest from the other values.
+            const free = (q: number[]) => Math.min(...placed.map((v) => Math.hypot(v[0] - q[0], 1.6 * (v[1] - q[1]))), 2 * (q[0] - left), 2 * (right - q[0]), 3 * (q[1] - top), 3 * (bottom - q[1]));
+            let spot: number[] | null = null, room = 26;
+            for (const s of l.segments) {
+              const q = at([(s[0] + s[2]) / 2, (s[1] + s[3]) / 2]), f = free(q);
+              if (f > room) [spot, room] = [q, f];
+            }
+            if (!spot) continue;
+            placed.push(spot);
+            labels.push({ type: "text", style: { text: axis(l.value), x: spot[0], y: spot[1], align: "center", verticalAlign: "middle", fill: p.ink, fontSize: 10.5, fontFamily: MONO, stroke: p.surface, lineWidth: 2.5 } });
+          }
+          if (triangle) {
+            const name = (text: string, x: number, y: number, align = "center") => ({ type: "text", style: { text, x, y, align, verticalAlign: "middle", fill: p.ink2, fontSize: 11.5 } });
+            children.push({ type: "polygon", shape: { points: [[left, bottom], [right, bottom], [(left + right) / 2, top]] }, style: { fill: "none", stroke: p.strong, lineWidth: 1 } });
+            labels.push(name(d.corners[0], left, bottom + 13, "left"), name(d.corners[1], right, bottom + 13, "right"), name(d.corners[2], (left + right) / 2, top - 11));
+          }
+          return { type: "group", children: [...children, ...labels] };
+        },
+      },
+      // Invisible points give the height under the cursor.
+      { type: "scatter", name: "", data: probes, symbolSize: 13, itemStyle: { opacity: 0 }, emphasis: { disabled: true }, z: 2 },
+      ...d.points.map((s, i) => { const last = i + 1 === d.points.length; return { ...scatterOf(p, s, last ? seriesColor(p, 1) : p.ink2, last ? 12 : 7), z: 4 }; }),
+    ],
+  } as Any;
+  if (size) o.grid = { ...size, left: "center", top: 26, containLabel: false };
+  o.tooltip = { ...o.tooltip, trigger: "item", formatter: (e: Any) => {
+    const [x, y, v] = e.value;
+    const where = triangle ? share(x, y).map((s, k) => row(d.corners[k], `${num(100 * s, 1)} %`)).join("") : row(c.x_label, auto(x)) + row(c.y_label, auto(y));
+    return (e.seriesName ? `<b>${escape(e.seriesName)}</b>` : "") + where + (v === undefined ? "" : row(t("Altura"), auto(v)));
+  } };
   return o;
 }
 
@@ -489,6 +564,8 @@ function usual(c: Chart, p: Palette): EChartsCoreOption {
       return withHeader(means(c, d, p));
     case "heatmap":
       return heatmap(d, p);
+    case "contour":
+      return withHeader(contour(c, d, p));
     case "pie":
       return pie(d, p);
     case "matrix":
@@ -506,6 +583,7 @@ export function heightOf(c: Chart): number {
   if (d.type === "bar" && d.horizontal) return Math.min(560, Math.max(230, d.categories.length * 27 * Math.max(1, d.stacked ? 1 : d.series.length * 0.7) + 60));
   if (d.type === "matrix") return Math.min(760, Math.max(280, d.names.length * 125));
   if (d.type === "pie") return 300;
+  if (d.type === "contour") return d.corners.length ? 374 : 340;
   if (d.type === "histogram" && d.lines.some((l) => l.secondary)) return 320;
   if (d.type === "graph") return Math.min(520, Math.max(260, Math.max(...d.nodes.map((n) => d.nodes.filter((m) => m.depth === n.depth).length)) * 58 + 50));
   return 280;

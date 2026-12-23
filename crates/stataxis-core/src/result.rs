@@ -517,6 +517,14 @@ pub enum AxisKind {
     Time,
 }
 
+/// Points of a surface with the same height, as separate segments.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelLine {
+    pub value: f64,
+    /// Both ends of each segment: x, y, x, y.
+    pub segments: Vec<[f64; 4]>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChartData {
@@ -580,6 +588,20 @@ pub enum ChartData {
         values: Vec<Vec<f64>>,
         min: f64,
         max: f64,
+    },
+    /// Height of a surface over a plane, with its level lines. With three
+    /// corners the plane is the triangle of a mixture: its base goes from 0 to 1.
+    Contour {
+        x: Vec<f64>,
+        y: Vec<f64>,
+        /// One row for each value of `y`.
+        #[serde(with = "nan_matrix")]
+        values: Vec<Vec<f64>>,
+        lines: Vec<LevelLine>,
+        #[serde(default)]
+        points: Vec<PointSet>,
+        #[serde(default)]
+        corners: Vec<String>,
     },
     /// Parts of a total.
     Pie {

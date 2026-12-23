@@ -1,6 +1,6 @@
 import {
-  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, ListOrdered, Network, PackageCheck, PieChart, Ruler, Scale,
-  Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Waves, type LucideIcon,
+  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
+  Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Triangle, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
 import { firstOf, DISTRIBUTIONS } from "./distributions.ts";
@@ -25,7 +25,7 @@ localized(() => {
   ];
 });
 
-const EXPERIMENTS = ["models.balance", "models.general", "models.anova", "models.transformations", "models.anova_halves"];
+const EXPERIMENTS = ["models.balance", "models.general", "models.anova", "models.transformations", "models.anova_halves", "models.surface", "models.screening", "models.mixture", "models.taguchi", "models.desirability"];
 export const moduleOf = (kind: string): ModuleId =>
   EXPERIMENTS.includes(kind) ? "experimentos" : ({ stats: "estadistica", quality: "calidad", models: "modelos", business: "negocio", risk: "riesgo", optim: "solver" })[kind.split(".")[0]] as ModuleId;
 
@@ -33,7 +33,7 @@ export type Accept = "number" | "text" | "date" | "any";
 export interface Field {
   key: string;
   label: string;
-  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "text" | "texts" | "levels" | "level" | "order" | "choices" | "effects" | "distribution" | "results";
+  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "text" | "texts" | "levels" | "level" | "order" | "choices" | "effects" | "distribution" | "results" | "goals";
   accept?: Accept;
   options?: [string, string][];
   optional?: boolean;
@@ -109,6 +109,19 @@ function experiment(d: DatasetInfo | null) {
   const factors = names.slice(0, before > 0 ? before : undefined).filter((n) => n !== response && !orders.includes(n) && d!.columns.find((c) => c.name === n)!.kind !== "date").slice(0, 6);
   return { response, factors, id: orders.find((o) => columnsOf(d, "number").includes(o)) ?? null, orders };
 }
+/** Numeric factors and responses of a design. */
+const optimise = (d: DatasetInfo | null) => {
+  const { response, factors, orders } = experiment(d);
+  const numbers = columnsOf(d, "number");
+  const numeric = factors.filter((f) => numbers.includes(f));
+  const after = numbers.filter((n) => !orders.includes(n) && !numeric.includes(n));
+  return { response: after[0] ?? response, factors: numeric.filter((f) => f !== after[0]), responses: after.length ? after : [response] };
+};
+const goalFields = (): Field[] => [
+  { key: "goal", label: t("Objetivo"), type: "select", options: [["max", t("Maximizar la respuesta")], ["min", t("Minimizar la respuesta")], ["target", t("Alcanzar un valor")]] },
+  { key: "target", label: t("Valor buscado"), type: "number", optional: true, when: (p) => p.goal === "target" },
+];
+const surfaceOrder = (): Field => ({ key: "order", label: t("Modelo"), type: "select", options: [["linear", t("Lineal")], ["interactions", t("Con interacciones")], ["quadratic", t("Cuadrático completo")]] });
 const anovaStart = (d: DatasetInfo | null): Json => {
   const { response, factors, id } = experiment(d);
   return { response, factors, order: 2, excluded: [], simplify: false, transform: "none", lambda: null, confidence: 0.95, comparison: "lsd", goal: "max", swapped: [], id };
@@ -384,6 +397,65 @@ localized(() => {
       fields: [{ key: "split", label: t("Factor que parte los datos"), type: "column", accept: "any", optional: true, placeholder: t("El primero de dos niveles"), help: t("Debe tener dos niveles.") }, ...factorial(), simplify(), ...transforms()],
       defaults: (d) => ({ ...anovaStart(d), split: null }),
     },
+    "models.screening": {
+      kind: "models.screening",
+      fields: [
+        { key: "response", label: t("Respuesta"), type: "column", accept: "number" },
+        { key: "factors", label: t("Factores"), type: "columns", accept: "any", help: t("De dos niveles; los numéricos admiten puntos centrales.") },
+        { key: "order", label: t("Efectos"), type: "select", numeric: true, options: [["1", t("Solo efectos simples")], ["2", t("Simples e interacciones dobles")], ["3", t("Hasta interacciones triples")], ["4", t("Hasta interacciones cuádruples")]] },
+        { key: "goal", label: t("Condiciones óptimas"), type: "select", options: [["max", t("Maximizar la respuesta")], ["min", t("Minimizar la respuesta")], ["none", t("No buscar")]] },
+        alpha(),
+      ],
+      defaults: (d) => { const { response, factors } = experiment(d); return { response, factors, order: 2, goal: "max", alpha: 0.05 }; },
+    },
+    "models.surface": {
+      kind: "models.surface",
+      fields: [
+        { key: "response", label: t("Respuesta"), type: "column", accept: "number" },
+        { key: "factors", label: t("Factores"), type: "columns", accept: "number" },
+        surfaceOrder(),
+        ...goalFields(),
+        alpha(),
+      ],
+      defaults: (d) => { const { response, factors } = optimise(d); return { response, factors, order: "quadratic", goal: "max", target: null, alpha: 0.05 }; },
+    },
+    "models.desirability": {
+      kind: "models.desirability",
+      fields: [
+        { key: "responses", label: t("Respuestas y objetivos"), type: "goals" },
+        { key: "factors", label: t("Factores"), type: "columns", accept: "number" },
+        surfaceOrder(),
+        alpha(),
+      ],
+      defaults: (d) => {
+        const { factors, responses } = optimise(d);
+        return { responses: responses.slice(0, 4).map((column) => ({ column, goal: "max", low: null, target: null, high: null, weight: 1, importance: 1 })), factors, order: "quadratic", alpha: 0.05 };
+      },
+    },
+    "models.mixture": {
+      kind: "models.mixture",
+      fields: [
+        { key: "response", label: t("Respuesta"), type: "column", accept: "number" },
+        { key: "components", label: t("Componentes"), type: "columns", accept: "number", help: t("Deben sumar lo mismo en todas las filas.") },
+        { key: "model", label: t("Modelo"), type: "select", options: [["linear", t("Lineal")], ["quadratic", t("Cuadrático")], ["special_cubic", t("Cúbico especial")]] },
+        ...goalFields(),
+        alpha(),
+      ],
+      defaults: (d) => { const { response, factors } = optimise(d); return { response, components: factors, model: "quadratic", goal: "max", target: null, alpha: 0.05 }; },
+    },
+    "models.taguchi": {
+      kind: "models.taguchi",
+      fields: [
+        { key: "responses", label: t("Respuestas"), type: "columns", accept: "number", help: t("Una columna por cada repetición o condición de ruido.") },
+        { key: "factors", label: t("Factores"), type: "columns", accept: "any" },
+        { key: "signal", label: t("Razón señal/ruido"), type: "select", options: [["larger", t("Mayor es mejor")], ["smaller", t("Menor es mejor")], ["nominal", t("Nominal es mejor")]] },
+      ],
+      defaults: (d) => {
+        const { factors, orders, response } = experiment(d);
+        const names = columnsOf(d, "number"), after = orders.length ? names.filter((n) => !orders.includes(n) && !factors.includes(n)) : [];
+        return { responses: after.length ? after : [response], factors: factors.filter((f) => !after.includes(f)), signal: "larger" };
+      },
+    },
     "models.selection": {
       kind: "models.selection",
       fields: [
@@ -658,8 +730,28 @@ localized(() => {
         items: [
           { label: t("ANOVA multifactorial"), icon: FlaskConical, kind: "models.anova" },
           { label: t("Modelo general"), icon: Network, kind: "models.general" },
-          { label: t("Transformaciones"), icon: SquareFunction, kind: "models.transformations" },
-          { label: t("Mitad de datos"), icon: SplitSquareHorizontal, kind: "models.anova_halves" },
+          {
+            label: t("Comprobar"), icon: ListChecks, kind: "models.transformations",
+            menu: [
+              { label: t("Transformaciones"), icon: SquareFunction, kind: "models.transformations" },
+              { label: t("Mitad de datos"), icon: SplitSquareHorizontal, kind: "models.anova_halves" },
+            ],
+          },
+        ],
+      },
+      {
+        label: t("Optimización"),
+        items: [
+          { label: t("Cribado de efectos"), icon: ListOrdered, kind: "models.screening" },
+          {
+            label: t("Superficie"), icon: Mountain, kind: "models.surface",
+            menu: [
+              { label: t("Superficie de respuesta"), icon: Mountain, kind: "models.surface" },
+              { label: t("Deseabilidad"), icon: Target, kind: "models.desirability" },
+            ],
+          },
+          { label: t("Mezclas"), icon: Triangle, kind: "models.mixture" },
+          { label: "Taguchi", icon: Radio, kind: "models.taguchi" },
         ],
       },
     ],
@@ -813,6 +905,11 @@ localized(() => {
     "models.anova": t("ANOVA multifactorial"),
     "models.transformations": t("Transformaciones de la respuesta"),
     "models.anova_halves": t("ANOVA con la mitad de los datos"),
+    "models.screening": t("Cribado de efectos"),
+    "models.surface": t("Superficie de respuesta"),
+    "models.desirability": t("Deseabilidad"),
+    "models.mixture": t("Diseño de mezclas"),
+    "models.taguchi": t("Diseño robusto de Taguchi"),
     "models.selection": t("Selección de variables"),
     "models.subsets": t("Todos los subconjuntos"),
     "models.simple": t("Regresión simple"),
@@ -841,5 +938,5 @@ localized(() => {
   };
 });
 /** Results that hold a model the comparison understands. */
-export const COMPARABLE = ["models.anova", "models.regression", "models.selection", "models.simple", "models.polynomial", "models.nonlinear", "models.general"];
+export const COMPARABLE = ["models.anova", "models.regression", "models.selection", "models.simple", "models.polynomial", "models.nonlinear", "models.general", "models.surface", "models.mixture"];
 export const NEEDS_DATA = (kind: string) => ["stats", "models", "business", "quality"].includes(kind.split(".")[0]) && !["quality.acceptance", "stats.distribution", "stats.proportions", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);
