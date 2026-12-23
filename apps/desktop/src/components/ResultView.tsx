@@ -1,10 +1,11 @@
-import { ArrowLeftRight, ArrowRight, Copy, Maximize2, Minus, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Copy, ImageDown, Maximize2, Minus, Palette, Plus, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { t } from "../lib/i18n";
 import { call } from "../lib/api";
 import { auto, display, num, pct } from "../lib/format";
-import { attempt, patch, recalculate, run, toast, useStore } from "../lib/store";
+import { attempt, copyChart, patch, recalculate, run, saveChart, toast, useStore } from "../lib/store";
 import type { Assumption, Chart, Json, Metric, QuickAction, ResultRecord, Section } from "../lib/types";
+import { ChartEditor } from "./ChartEditor";
 import { ChartView } from "./Charts";
 import { TableView } from "./Tables";
 import { Button, cx, IconButton, Modal, NumberInput, Slider, StatusIcon, statusStyle } from "./ui";
@@ -86,13 +87,16 @@ export function Assumptions({ record, all }: { record: ResultRecord; all?: boole
   );
 }
 
-function ChartCard({ chart, wide, tools, onPick, onZoom }: { chart: Chart; wide: boolean; tools?: ReactNode; onPick?: (x: number, y: number) => void; onZoom: () => void }) {
+function ChartCard({ chart, id, wide, tools, onPick, onZoom, onEdit }: { chart: Chart; id: string; wide: boolean; tools?: ReactNode; onPick?: (x: number, y: number) => void; onZoom: () => void; onEdit: () => void }) {
   return (
     <figure className={cx("card min-w-0", wide && "col-span-full")}>
       <figcaption className="flex h-8 items-center justify-between pl-3 pr-1.5">
-        <span className="truncate text-[12.5px] font-semibold">{chart.title}</span>
+        <span className="truncate text-[12.5px] font-semibold">{chart.style?.title ?? chart.title}</span>
         <span className="flex shrink-0 items-center gap-0.5">
           {tools}
+          <IconButton icon={Palette} size={13} label={t("Editar gráfico")} active={Boolean(chart.style)} onClick={onEdit} />
+          <IconButton icon={Copy} size={13} label={t("Copiar gráfico como imagen")} onClick={() => void attempt(() => copyChart(id, chart))} />
+          <IconButton icon={ImageDown} size={13} label={t("Guardar gráfico en PNG")} onClick={() => void attempt(() => saveChart(id, chart))} />
           <IconButton icon={Maximize2} size={13} label={t("Ampliar gráfico")} onClick={onZoom} />
         </span>
       </figcaption>
@@ -173,6 +177,7 @@ function Equation({ text }: { text: string }) {
 
 function ChartsGrid({ record, section }: { record: ResultRecord; section: Section }) {
   const [zoom, setZoom] = useState<Chart | null>(null);
+  const [edit, setEdit] = useState<Chart | null>(null);
   const busy = useStore((s) => Boolean(s.job));
   const charts = record.charts.filter((c) => c.section === section);
   if (!charts.length) return null;
@@ -189,12 +194,13 @@ function ChartsGrid({ record, section }: { record: ResultRecord; section: Sectio
     <>
       <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))] gap-3">
         {charts.map((c) => (
-          <ChartCard key={c.id} chart={c} wide={isWide(c) || (narrow.length % 2 === 1 && c === narrow[narrow.length - 1])} tools={toolsOf(record, c, busy)} onPick={pick(c)} onZoom={() => setZoom(c)} />
+          <ChartCard key={c.id} chart={c} id={record.id} onEdit={() => setEdit(c)} wide={isWide(c) || (narrow.length % 2 === 1 && c === narrow[narrow.length - 1])} tools={toolsOf(record, c, busy)} onPick={pick(c)} onZoom={() => setZoom(c)} />
         ))}
       </div>
       {record.kind === "stats.correlation" && section === "summary" && <p className="mb-3 text-[11.5px] text-ink-3">{t("Pulsa una celda para ver la dispersión de ese par con su recta de regresión.")}</p>}
+      {edit && <ChartEditor id={record.id} chart={edit} onClose={() => setEdit(null)} />}
       {zoom && (
-        <Modal title={zoom.title} width={1180} onClose={() => setZoom(null)}>
+        <Modal title={zoom.style?.title ?? zoom.title} width={1180} onClose={() => setZoom(null)}>
           <ChartView chart={zoom} height={Math.min(620, innerHeight * 0.65)} onPick={pick(zoom)} />
         </Modal>
       )}

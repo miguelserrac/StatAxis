@@ -1,6 +1,6 @@
 //! Uniform result model shared by the interface, the reports and MCP.
 
-use crate::t;
+use crate::{t, tf, Result, StatError};
 use crate::lttb::lttb_indices;
 use crate::{DOWNSAMPLE_TARGET, DOWNSAMPLE_TRIGGER};
 use serde::{Deserialize, Serialize};
@@ -559,10 +559,87 @@ pub struct Chart {
     /// Marks of the vertical axis when its scale is not linear.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub y_ticks: Vec<Tick>,
+    /// Changes made by hand to its look.
+    #[serde(default, skip_serializing_if = "ChartStyle::is_default")]
+    pub style: ChartStyle,
     pub data: ChartData,
 }
 
+/// Look of a chart edited by hand; what is missing keeps its usual value.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChartStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_label: Option<String>,
+    /// Limits of the horizontal and vertical axes as they are drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_max: Option<f64>,
+    /// `#rrggbb` of each series in order; an empty text keeps the usual one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<String>,
+    /// Factor over the usual thickness of the lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Writes the title inside the drawing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub show_title: bool,
+}
+
+impl ChartStyle {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn check(&self) -> Result<()> {
+        let hex = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        if let Some(c) = self.colors.iter().filter(|c| !c.is_empty()).chain(&self.background).find(|c| !hex(c)) {
+            return Err(StatError::invalid(tf!("«{}» no es un color: usa la forma #RRGGBB.", c)));
+        }
+        for (lo, hi) in [(self.x_min, self.x_max), (self.y_min, self.y_max)] {
+            if [lo, hi].iter().flatten().any(|v| !v.is_finite()) || matches!((lo, hi), (Some(a), Some(b)) if a >= b) {
+                return Err(StatError::invalid(t!("El mínimo de un eje debe ser menor que su máximo.")));
+            }
+        }
+        if self.width.is_some_and(|w| !(0.25..=5.0).contains(&w)) {
+            return Err(StatError::invalid(t!("El grosor debe estar entre 0,25 y 5 veces el habitual.")));
+        }
+        Ok(())
+    }
+
+    /// Range of an axis with the limits set by hand, unless they leave nothing.
+    pub fn limits(min: Option<f64>, max: Option<f64>, usual: (f64, f64)) -> (f64, f64) {
+        let r = (min.unwrap_or(usual.0), max.unwrap_or(usual.1));
+        if r.0 < r.1 { r } else { usual }
+    }
+}
+
 impl Chart {
+    /// The chart with the texts edited by hand.
+    pub fn styled(&self) -> Self {
+        let mut c = self.clone();
+        let set = |to: &mut String, from: &Option<String>| {
+            if let Some(v) = from {
+                to.clone_from(v);
+            }
+        };
+        set(&mut c.title, &self.style.title);
+        set(&mut c.x_label, &self.style.x_label);
+        set(&mut c.y_label, &self.style.y_label);
+        c
+    }
+
     pub fn new(id: &str, title: impl Into<String>, data: ChartData) -> Self {
         Self {
             id: id.into(),
@@ -571,6 +648,7 @@ impl Chart {
             x_label: String::new(),
             y_label: String::new(),
             y_ticks: Vec::new(),
+            style: ChartStyle::default(),
             data,
         }
     }

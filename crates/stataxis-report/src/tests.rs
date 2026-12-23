@@ -1,6 +1,7 @@
 use super::*;
 use calamine::{open_workbook_auto_from_rs, Data, Reader};
 use stataxis_core::*;
+use std::io::Read;
 
 fn sample() -> Document {
     let mut a = AnalysisResult::new(Module::Stats, "Prueba <t> & más");
@@ -36,8 +37,8 @@ fn sample() -> Document {
     ];
     a.charts = data.into_iter().enumerate().map(|(i, d)| Chart::new(&format!("c{i}"), "Gráfico", d).labels("x", "y")).collect();
     let r = ResultRecord { id: "r1".into(), kind: "stats.x".into(), params: serde_json::json!({}), dataset_id: None, dataset_name: Some("datos".into()), filter: None, selected: None, fingerprint: None, seed: 7, origin: Origin::Gui, created_at: 0, duration_ms: 1, result: a };
-    let block = Block::Result { record: Box::new(r), comment: "Comentario".into() };
-    Document::new("Informe", vec![Block::Heading { text: "Sección".into() }, block.clone(), Block::Note { text: "Nota".into() }, block])
+    let block = Block::Result { record: Box::new(r), comment: "Comentario".into(), parts: BTreeMap::new() };
+    Document::new("Informe", vec![Block::Heading { text: "Sección".into(), level: 1 }, block.clone(), Block::Note { text: "Nota".into() }, block])
 }
 
 #[test]
@@ -59,7 +60,7 @@ fn html_is_escaped_complete_and_printable() {
 #[test]
 fn markdown_and_json() {
     let d = sample();
-    let m = to_markdown(&d);
+    let m = to_markdown(&d, None).0;
     assert!(m.contains("| Estadístico | 1234,5 |") && m.contains("- Hay \\| diferencias") && m.contains("## Sección"));
     let back: Document = serde_json::from_slice(&render(&d, Format::Json).unwrap()).unwrap();
     assert_eq!(back.results().count(), 2);
@@ -87,10 +88,130 @@ fn notebook_order_and_empty_reports() {
     assert!(render(&Document::from_project(&p), Format::Html).is_err());
     p.results = sample().results().take(1).cloned().collect();
     p.report = vec![
-        ReportBlock::Result { id: "1".into(), result_id: "r1".into(), comment: String::new() },
-        ReportBlock::Heading { id: "2".into(), text: "Fin".into() },
-        ReportBlock::Result { id: "3".into(), result_id: "borrado".into(), comment: String::new() },
+        ReportBlock::Result { id: "1".into(), result_id: "r1".into(), comment: String::new(), parts: BTreeMap::new() },
+        ReportBlock::Heading { id: "2".into(), text: "Fin".into(), level: 1 },
+        ReportBlock::Result { id: "3".into(), result_id: "borrado".into(), comment: String::new(), parts: BTreeMap::new() },
     ];
     let d = Document::from_project(&p);
     assert!(matches!(&d.blocks[..], [Block::Result { .. }, Block::Heading { .. }]));
+}
+
+fn picture_of(width: u32, height: u32) -> ImageEntry {
+    let mut png = Vec::new();
+    image::DynamicImage::new_rgb8(width, height).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    picture("img", "foto.png", &png).unwrap()
+}
+
+/// Sample with a cover, a picture and numbers written by hand.
+fn report() -> Document {
+    let mut d = sample();
+    let Block::Result { parts, .. } = &mut d.blocks[1] else { panic!() };
+    for i in 3..13 {
+        parts.insert(format!("chart:c{i}"), Part { hidden: true, ..Part::default() });
+    }
+    parts.insert("chart:c1".into(), Part { number: Some("1b".into()), title: Some("Serie & banda".into()), ..Part::default() });
+    parts.insert("table:t".into(), Part { number: Some("9".into()), ..Part::default() });
+    d.images.push(picture_of(3_000, 1_500));
+    d.blocks.insert(2, Block::Image { image_id: "img".into(), title: "Montaje".into(), number: None, width: 50 });
+    d.layout = ReportLayout { cover: true, subtitle: "Trabajo".into(), authors: "Ana\nLuis".into(), date: "2026".into(), logos: vec!["img".into()], header: "Prácticas \"A\"".into(), ..ReportLayout::default() };
+    d
+}
+
+#[test]
+fn numbers_follow_the_order_and_admit_letters() {
+    let d = report();
+    let all: Vec<(String, String)> = outline::captions(&d).iter().flat_map(|b| b.iter().map(|(k, c)| (k.clone(), c.number.clone()))).collect();
+    let of = |k: &str| all.iter().filter(|(a, _)| a == k).map(|(_, n)| n.as_str()).collect::<Vec<_>>();
+    // 1, 1b, 2 in the first result; 3 is the picture; the second starts at 4.
+    assert_eq!((of("chart:c0"), of("chart:c1"), of("chart:c2"), of("image")), (vec!["1", "4"], vec!["1b", "5"], vec!["2", "6"], vec!["3"]));
+    assert_eq!((of("table:t"), of("chart:c3")), (vec!["9", "10"], vec!["7"]));
+    let h = to_html(&d);
+    assert!(h.contains("<b>Figura 1b.</b> Serie &amp; banda") && h.contains("<b>Tabla 9.</b>") && h.contains("class=\"cover\""));
+    assert!(h.contains("counter(page)") && h.contains("Prácticas \\22 A\\22 "));
+}
+
+#[test]
+fn words_by_section() {
+    assert_eq!(words("La media — 3,5 mm — sube (p < 0,01)."), 7);
+    let mut d = Document::new("T", vec![Block::Note { text: "uno dos".into() }, Block::Heading { text: "Apartado uno".into(), level: 1 }, Block::Note { text: "a b c".into() }]);
+    d.notes = "tres".into();
+    let o = outline(&d);
+    assert_eq!(o.sections.iter().map(|s| s.words).collect::<Vec<_>>(), [3, 5]);
+    assert_eq!((o.words, o.tables), (8, 0));
+}
+
+#[test]
+fn pictures_are_reduced() {
+    let e = picture_of(3_000, 1_500);
+    assert_eq!((e.width, e.height, e.mime.as_str()), (2_000, 1_000, "image/png"));
+    assert!(picture("x", "x", b"nada").is_err());
+}
+
+fn part(zip: &[u8], name: &str) -> String {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+    let mut s = String::new();
+    z.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+    s
+}
+
+#[test]
+fn word_tables_stay_inside_the_margins() {
+    let mut d = report();
+    // A table far wider than the page.
+    let columns: Vec<(String, NumberFormat)> = (0..30).map(|i| (format!("Columna número {i}"), NumberFormat::Auto)).collect();
+    let borrowed: Vec<(&str, NumberFormat)> = columns.iter().map(|(n, f)| (n.as_str(), *f)).collect();
+    let mut t = ResultTable::new("ancha", "Ancha", &borrowed);
+    (0..5).for_each(|r| t.push((0..30).map(|c| if c == 0 { format!("fila {r} con un texto muy largo que debe partirse en varias líneas sin salirse").into() } else { (f64::from(r * c) * 1234.567).into() }).collect()));
+    let Block::Result { record, .. } = &mut d.blocks[1] else { panic!() };
+    record.result.tables.push(t);
+    let bytes = to_docx(&d).unwrap();
+    let doc = part(&bytes, "word/document.xml");
+    let mut grids = 0;
+    for grid in doc.split("<w:tblGrid>").skip(1) {
+        let widths: Vec<f64> = grid.split("</w:tblGrid>").next().unwrap().split("w:w=\"").skip(1).map(|w| w.split('"').next().unwrap().parse().unwrap()).collect();
+        assert!(widths.iter().sum::<f64>() <= 9_075.0 && widths.iter().all(|w| *w > 100.0), "{widths:?}");
+        grids += 1;
+    }
+    assert!(grids >= 6, "{grids}");
+    // Every table row has as many cells as its grid.
+    for table in doc.split("<w:tbl>").skip(1) {
+        let table = table.split("</w:tbl>").next().unwrap();
+        let n = table.matches("<w:gridCol").count();
+        assert!(table.split("<w:tr>").skip(1).all(|r| r.matches("<w:tc>").count() == n));
+    }
+    assert!(doc.contains("SEQ Tabla \\* ARABIC \\r 9 ") && doc.contains("<w:t xml:space=\"preserve\">1b</w:t>") && doc.contains("<w:titlePg/>"));
+    assert!(part(&bytes, "word/header1.xml").contains("Prácticas &quot;A&quot;") && part(&bytes, "word/footer1.xml").contains(" PAGE "));
+    assert!(part(&bytes, "docProps/core.xml").contains("<dc:creator>Ana; Luis</dc:creator>"));
+    if let Ok(dir) = std::env::var("STATAXIS_KEEP") {
+        for f in [Format::Docx, Format::Html, Format::Markdown, Format::Xlsx] {
+            export(&d, f, &std::path::Path::new(&dir).join(format!("informe.{}", f.extension()))).unwrap();
+        }
+    }
+}
+
+#[test]
+fn styled_charts() {
+    let x: Vec<f64> = (0..50).map(f64::from).collect();
+    let mut c = Chart::new("c", "Título", ChartData::Line { series: vec![LineSeries::new("a", &x, &x)], bands: vec![], points: vec![], markers: vec![], x_axis: AxisKind::Value });
+    let plain = svg::render(&c);
+    assert!(plain.contains("stroke-width=\"1.80\"") && !plain.contains("@"));
+    c.style = ChartStyle { title: Some("Otro".into()), x_max: Some(10.0), colors: vec!["#112233".into()], width: Some(2.0), background: Some("#FFFFEE".into()), show_title: true, ..ChartStyle::default() };
+    c.style.check().unwrap();
+    let s = svg::standalone(&c);
+    assert!(s.contains("stroke-width=\"3.60\"") && s.contains("#112233") && s.contains("fill=\"#FFFFEE\"") && s.contains(">Otro</text>") && !s.contains("var("));
+    // 40 is only a mark of the vertical axis.
+    assert_eq!((s.matches(">10</text>").count(), s.matches(">40</text>").count(), plain.matches(">40</text>").count()), (1, 1, 2));
+    let (png, w, h) = svg::png(&c, 2.0).unwrap();
+    assert!(png.starts_with(b"\x89PNG") && w == 1_440 && h > 600);
+    assert!(ChartStyle { colors: vec!["red\"/>".into()], ..ChartStyle::default() }.check().is_err());
+    assert!(ChartStyle { x_min: Some(2.0), x_max: Some(1.0), ..ChartStyle::default() }.check().is_err());
+}
+
+#[test]
+fn markdown_keeps_its_figures_in_a_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    export(&report(), Format::Markdown, &dir.path().join("informe.md")).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("informe.md")).unwrap();
+    assert!(text.contains("](<informe_figuras/02-figura-1b.png>)"));
+    assert!(dir.path().join("informe_figuras/02-figura-1b.png").exists());
 }

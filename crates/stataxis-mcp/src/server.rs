@@ -157,6 +157,7 @@ pub enum ReportFormat {
     Markdown,
     Json,
     Xlsx,
+    Docx,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -557,7 +558,7 @@ impl StatServer {
         .await
     }
 
-    #[tool(description = t!("Exporta el informe del proyecto o los resultados indicados a HTML, Markdown, JSON o XLSX."))]
+    #[tool(description = t!("Exporta el informe del proyecto o los resultados indicados a Word (DOCX), HTML, Markdown, JSON o XLSX."))]
     async fn report_export(&self, Parameters(a): Parameters<ReportArgs>) -> CallToolResult {
         self.call("report_export", json!({ "path": a.path, "result_ids": a.result_ids }), move |e| {
             let format = match a.format {
@@ -565,6 +566,7 @@ impl StatServer {
                 ReportFormat::Markdown => stataxis_report::Format::Markdown,
                 ReportFormat::Json => stataxis_report::Format::Json,
                 ReportFormat::Xlsx => stataxis_report::Format::Xlsx,
+                ReportFormat::Docx => stataxis_report::Format::Docx,
             };
             let path = e.access().write(&a.path)?;
             // Clients choose the content, so they must not choose the type of file.

@@ -3,6 +3,7 @@
 use crate::{t, tf};
 use crate::{events::now_ms, DataSource, Result, ResultRecord, StatError, TransformStep, DEFAULT_SEED};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 pub const FORMAT: &str = "stataxis-project";
@@ -35,15 +36,80 @@ pub struct SavedModel {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportBlock {
-    Heading { id: String, text: String },
+    /// `level` 1 is a section and 2 a subsection.
+    Heading { id: String, text: String, #[serde(default = "first_level")] level: u8 },
     Note { id: String, text: String },
-    Result { id: String, result_id: String, #[serde(default)] comment: String },
+    /// `parts` changes how each table, figure or text of the result appears.
+    Result { id: String, result_id: String, #[serde(default)] comment: String, #[serde(default, skip_serializing_if = "BTreeMap::is_empty")] parts: BTreeMap<String, Part> },
+    /// Picture of the project; `width` is a percentage of the text width.
+    Image { id: String, image_id: String, #[serde(default)] title: String, #[serde(default, skip_serializing_if = "Option::is_none")] number: Option<String>, #[serde(default = "full_width")] width: u8 },
+}
+
+pub fn first_level() -> u8 {
+    1
+}
+
+pub fn full_width() -> u8 {
+    100
+}
+
+/// Presence, number and title of one element of a result in the report. The
+/// keys are `chart:<id>`, `table:<id>`, `title`, `metrics`, `equation`,
+/// `interpretation` and `assumptions`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Part {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Written number such as `9b`; the automatic one is used otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// Cover, header and optional contents of the report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReportLayout {
+    pub cover: bool,
+    pub subtitle: String,
+    /// One per line.
+    pub authors: String,
+    pub date: String,
+    /// Pictures of the project shown at the top of the cover.
+    pub logos: Vec<String>,
+    /// Text at the top of every page.
+    pub header: String,
+    pub page_numbers: bool,
+    /// Data, seed and date under every result.
+    pub provenance: bool,
+    /// Closing section with the data and their steps.
+    pub datasets: bool,
+}
+
+impl Default for ReportLayout {
+    fn default() -> Self {
+        Self { cover: false, subtitle: String::new(), authors: String::new(), date: String::new(), logos: vec![], header: String::new(), page_numbers: true, provenance: true, datasets: true }
+    }
+}
+
+/// PNG or JPEG picture stored in the project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageEntry {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
+    /// Base 64.
+    pub data: String,
 }
 
 impl ReportBlock {
     pub fn id(&self) -> &str {
         match self {
-            Self::Heading { id, .. } | Self::Note { id, .. } | Self::Result { id, .. } => id,
+            Self::Heading { id, .. } | Self::Note { id, .. } | Self::Result { id, .. } | Self::Image { id, .. } => id,
         }
     }
 }
@@ -67,6 +133,10 @@ pub struct ProjectManifest {
     #[serde(default)]
     pub report: Vec<ReportBlock>,
     #[serde(default)]
+    pub layout: ReportLayout,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageEntry>,
+    #[serde(default)]
     pub notes: String,
 }
 
@@ -85,6 +155,8 @@ impl ProjectManifest {
             models: Vec::new(),
             results: Vec::new(),
             report: Vec::new(),
+            layout: ReportLayout::default(),
+            images: Vec::new(),
             notes: String::new(),
         }
     }

@@ -79,7 +79,7 @@ fn results_know_when_their_data_change() {
     e.edit_table(&d.id, &edits(json!([{"op":"write","row":0,"column":0,"cells":[["100"]]}]))).unwrap();
     assert!(stale(&e, &rx.id));
     assert!(stale(&e, &ry.id), "the filter reads that column");
-    e.set_project(ProjectState { report: vec![ReportBlock::Result { id: "b".into(), result_id: rx.id.clone(), comment: String::new() }], ..Default::default() });
+    e.set_project(ProjectState { report: vec![ReportBlock::Result { id: "b".into(), result_id: rx.id.clone(), comment: String::new(), parts: Default::default() }], ..Default::default() });
     let again = e.rerun(&rx.id, None, CancellationToken::new()).unwrap();
     assert_eq!((again.id.as_str(), e.results().len(), e.results()[0].id.as_str()), (rx.id.as_str(), 2, rx.id.as_str()));
     assert!(!stale(&e, &rx.id));
@@ -96,7 +96,7 @@ fn the_project_file_keeps_the_tables() {
     let e = Engine::new().unwrap();
     let d = table(&e, "x\tg\n1,5\ta\n2\t\n");
     let r = describe(&e, &d.id, "x", None).unwrap();
-    e.set_project(ProjectState { report: vec![ReportBlock::Result { id: "b".into(), result_id: r.id.clone(), comment: String::new() }], ..Default::default() });
+    e.set_project(ProjectState { report: vec![ReportBlock::Result { id: "b".into(), result_id: r.id.clone(), comment: String::new(), parts: Default::default() }], ..Default::default() });
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("p.stataxis");
     e.save_project(&path).unwrap();
@@ -183,6 +183,48 @@ fn a_table_changes_shape_in_a_new_one() {
     assert_eq!(e.rows(&u.id, 0, 9).unwrap(), e.rows(&d.id, 0, 9).unwrap());
     let c = e.reshape(&d.id, &Reshape::Copy { condition: "a=2".into() }, None).unwrap();
     assert_eq!((c.rows, e.dataset(&d.id).unwrap().rows), (1, 2));
+}
+
+#[test]
+fn the_look_of_a_chart_and_the_pictures_are_kept() {
+    let e = Engine::new().unwrap();
+    let d = table(&e, "x\ty\n1\t5\n2\t7\n4\t9\n8\t2");
+    let r = describe(&e, &d.id, "x", None).unwrap();
+    let chart = r.result.charts[0].id.clone();
+    let style = |v: Value| serde_json::from_value::<stataxis_core::ChartStyle>(v).unwrap();
+    assert!(e.style_chart(&r.id, &chart, style(json!({ "colors": ["azul"] }))).is_err());
+    e.style_chart(&r.id, &chart, style(json!({ "title": "Mío", "colors": ["#aa2255"] }))).unwrap();
+    // The same analysis keeps its look; another column only keeps the colours.
+    let again = |column: &str| {
+        let r = RunRequest { kind: "stats.describe".into(), params: json!({ "columns": [column] }), dataset_id: Some(d.id.clone()), replace: Some(r.id.clone()), ..Default::default() };
+        e.run(r, Origin::Gui, CancellationToken::new()).unwrap().result.charts[0].style.clone()
+    };
+    assert_eq!(again("x").title.as_deref(), Some("Mío"));
+    let other = again("y");
+    assert!(other.title.is_none() || r.result.charts[0].title == e.result(&r.id).unwrap().result.charts[0].title);
+    assert_eq!(other.colors, ["#aa2255"]);
+
+    let png = e.chart_png(&r.id, &chart, 1.0).unwrap();
+    assert_eq!(png.width, 720);
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png.data).unwrap();
+    let (used, unused) = (e.add_image("a.png", &bytes).unwrap(), e.add_image("b.png", &bytes).unwrap());
+    let report = vec![
+        ReportBlock::Result { id: "b".into(), result_id: r.id.clone(), comment: "Dos palabras".into(), parts: Default::default() },
+        ReportBlock::Image { id: "i".into(), image_id: used.id.clone(), title: "Montaje".into(), number: Some("9b".into()), width: 80 },
+    ];
+    e.set_project(ProjectState { report, ..Default::default() });
+    let o = e.outline().unwrap();
+    let figures: Vec<_> = o.items.iter().map(|i| i.caption.place).collect();
+    assert!(figures.windows(2).all(|w| w[0] < w[1]), "in the order of the document: {figures:?}");
+    assert_eq!(o.items.last().unwrap().caption.number, "9b");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.stataxis");
+    e.save_project(&path).unwrap();
+    let other = Engine::new().unwrap();
+    other.open_project(&path).unwrap();
+    assert_eq!(other.image(&used.id).unwrap().width, 720);
+    assert!(other.image(&unused.id).is_err(), "what the report does not show is not saved");
+    assert_eq!(other.result(&r.id).unwrap().result.charts[0].style.colors, ["#aa2255"]);
 }
 
 /// Reference values from statsmodels 0.14 (`OLSInfluence`).

@@ -480,6 +480,7 @@ export function Palette() {
       { label: t("Abrir proyecto"), group: t("Proyecto"), run: go(() => openProject()) },
       { label: t("Guardar proyecto"), group: "Ctrl+S", run: go(() => saveProject()) },
       { label: t("Exportar informe en HTML"), group: "Ctrl+E", run: go(() => exportReport("html")) },
+      { label: t("Exportar informe a Word"), group: t("Informe"), run: go(() => exportReport("docx")) },
       { label: t("Imprimir informe o guardar como PDF"), group: t("Informe"), run: go(printReport) },
       { label: t("Cambiar entre tema claro y oscuro"), group: t("Ajustes"), run: go(() => applySettings({ ...s.settings, theme: s.settings.theme === "dark" ? "light" : "dark" })) },
       { label: t("Liberar la caché de datos"), group: t("Ajustes"), run: go(releaseMemory) },

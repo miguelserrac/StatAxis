@@ -48,12 +48,12 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 
 ## Etapa 4: informes
 
-- [ ] Portada, encabezado, números de página e imágenes
-- [ ] Numeración automática editable de tablas y figuras
-- [ ] Exportar a Word
-- [ ] Copiar tablas y gráficos
-- [ ] Contador de palabras
-- [ ] Editar gráficos
+- [x] Portada, encabezado, números de página e imágenes
+- [x] Numeración automática editable de tablas y figuras
+- [x] Exportar a Word
+- [x] Copiar tablas y gráficos
+- [x] Contador de palabras
+- [x] Editar gráficos
 
 ## Etapa 5: análisis de negocio
 

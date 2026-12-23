@@ -8,7 +8,7 @@ import { asError, call } from "./api";
 import { megabytes } from "./format";
 import { KIND_LABEL, METHODS, moduleOf, NEEDS_DATA, type ModuleId } from "./methods";
 import type {
-  Catalog, DatasetInfo, DataSource, EngineEvent, Json, McpCall, McpStatus, Memory, Project, ResultRecord, ResultSummary, RiskModel, Recoverable, Settings, TableEdit, TransformStep,
+  Catalog, Chart, ChartStyle, DatasetInfo, DataSource, EngineEvent, ImageInfo, Json, Layout, McpCall, McpStatus, Memory, Project, ResultRecord, ResultSummary, RiskModel, Recoverable, Settings, TableEdit, TransformStep,
 } from "./types";
 
 export type Tab = "modelo" | "resumen" | "diagnosticos" | "tablas" | "validacion";
@@ -69,6 +69,10 @@ interface State {
   drawer: boolean;
   drawerTab: DrawerTab;
   dialog: Dialog;
+  /** Shows the report as it will be printed. */
+  preview: boolean;
+  /** Grows with each chart edited by hand. */
+  restyled: number;
   /** Calculated column whose formula is being changed. */
   target: string | null;
   /** First way of creating a column that its dialog shows. */
@@ -80,7 +84,8 @@ interface State {
 }
 
 /** An empty name stands for a project that has not been saved yet. */
-const emptyProject: Project = { name: "", seed: 0, models: [], report: [], notes: "" };
+const emptyLayout: Layout = { cover: false, subtitle: "", authors: "", date: "", logos: [], header: "", page_numbers: true, provenance: true, datasets: true };
+const emptyProject: Project = { name: "", seed: 0, models: [], report: [], layout: emptyLayout, notes: "" };
 
 export const useStore = create<State>(() => ({
   ready: false,
@@ -115,6 +120,8 @@ export const useStore = create<State>(() => ({
   drawer: false,
   drawerTab: "datos",
   dialog: null,
+  preview: false,
+  restyled: 0,
   target: null,
   way: "formula",
   jump: null,
@@ -230,7 +237,37 @@ async function reloadWorkspace(path: string | null) {
 /** Every change of the project goes through here so that it reaches the engine. */
 export function updateProject(changes: Partial<Project>) {
   set((s) => ({ project: { ...s.project, ...changes }, dirty: true }));
-  void attempt(() => call("project_set", get().project));
+  return attempt(() => call("project_set", get().project));
+}
+export const updateLayout = (changes: Partial<Layout>) => updateProject({ layout: { ...get().project.layout, ...changes } });
+
+/** Asks for pictures and stores them in the project. */
+export async function pickImages(): Promise<ImageInfo[]> {
+  const paths = await open({ multiple: true, title: t("Elegir imágenes"), filters: [{ name: t("Imágenes"), extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"] }] });
+  const added: ImageInfo[] = [];
+  for (const path of paths ?? []) added.push(await call<ImageInfo>("image_add", { path }));
+  return added;
+}
+
+/** Changes the look of a chart of a result, without computing it again. */
+export async function styleChart(id: string, chart: string, style: ChartStyle) {
+  const record = await call<ResultRecord>("chart_style", { id, chart, style });
+  set((s) => ({ records: { ...s.records, [id]: record }, dirty: true, restyled: s.restyled + 1 }));
+}
+
+/** Pixels per point of the exported pictures: 2880 pixels wide. */
+const PNG_SCALE = 4;
+export async function copyChart(id: string, chart: Chart) {
+  const image = call<{ data: string }>("chart_png", { id, chart: chart.id, scale: PNG_SCALE }).then(({ data }) => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" }));
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
+  toast({ tone: "ok", text: t("Gráfico copiado como imagen.") });
+}
+export async function saveChart(id: string, chart: Chart) {
+  let path = await save({ title: t("Guardar gráfico"), defaultPath: `${chart.style?.title ?? chart.title}.png`.replace(/[\\/:*?"<>|]/g, " "), filters: [{ name: "PNG", extensions: ["png"] }] });
+  if (!path) return;
+  if (!path.toLowerCase().endsWith(".png")) path += ".png";
+  await call("chart_png", { id, chart: chart.id, scale: PNG_SCALE, path });
+  toast({ tone: "ok", text: t("Exportado a {}.", fileName(path)) });
 }
 
 // ------------------------------------------------------------------ tables
@@ -460,7 +497,7 @@ export function pin(id: string) {
     toast({ tone: "info", text: t("Quitado del informe.") });
     return;
   }
-  updateProject({ report: [...project.report, { type: "result", id: newId("b"), result_id: id, comment: "" }] });
+  updateProject({ report: [...project.report, { type: "result", id: newId("b"), result_id: id, comment: "", parts: {} }] });
   toast({ tone: "ok", text: t("Añadido al informe."), action: { label: t("Ver informe"), run: () => goTo("informes") } });
 }
 
@@ -568,8 +605,8 @@ export async function discardWork(r: Recoverable) {
   });
 }
 
-export type ReportFormat = "html" | "markdown" | "json" | "xlsx";
-const formats = (): Record<ReportFormat, [string, string]> => ({ html: [t("Página HTML"), "html"], markdown: ["Markdown", "md"], json: [t("JSON reproducible"), "json"], xlsx: [t("Libro de Excel"), "xlsx"] });
+export type ReportFormat = "docx" | "html" | "markdown" | "json" | "xlsx";
+const formats = (): Record<ReportFormat, [string, string]> => ({ docx: [t("Documento de Word"), "docx"], html: [t("Página HTML"), "html"], markdown: ["Markdown", "md"], json: [t("JSON reproducible"), "json"], xlsx: [t("Libro de Excel"), "xlsx"] });
 
 /** Exports the report, or one result when its identifier is given. */
 export async function exportReport(format: ReportFormat, result?: ResultRecord) {

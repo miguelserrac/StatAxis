@@ -3,13 +3,13 @@ import { GridComponent, LegendComponent, LegendScrollComponent, MarkLineComponen
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import uPlot from "uplot";
 import { language, locale, t } from "../lib/i18n";
 import { auto, axis } from "../lib/format";
 import type { Chart, ChartData } from "../lib/types";
-import { heightOf, toOption } from "./options";
-import { alpha, FONT, MONO, seriesColor, usePalette } from "./theme";
+import { heightOf, styled, toOption } from "./options";
+import { alpha, FONT, MONO, restyled, seriesColor, usePalette } from "./theme";
 
 echarts.use([BarChart, BoxplotChart, CustomChart, GraphChart, HeatmapChart, LineChart, ScatterChart, GridComponent, LegendComponent, LegendScrollComponent, MarkLineComponent, TooltipComponent, VisualMapComponent, LabelLayout, CanvasRenderer]);
 const spanishDates = {
@@ -53,9 +53,10 @@ const names = { MMMM: MONTHS, MMM: MONTHS.map((m) => m.slice(0, 3)), WWWW: DAYS,
 type Line = Extract<ChartData, { type: "line" }>;
 
 /** Long time series: drag to zoom, double click to restore. */
-function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: number }) {
+function TimeChart({ chart: original, data, height }: { chart: Chart; data: Line; height: number }) {
   const ref = useRef<HTMLDivElement>(null);
-  const palette = usePalette();
+  const usual = usePalette();
+  const [chart, palette] = useMemo(() => [styled(original), restyled(usual, original.style)], [original, usual]);
   useEffect(() => {
     const el = ref.current!;
     const clean = (x: (number | null)[], ys: (number | null)[][]) => {
@@ -75,7 +76,7 @@ function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: 
       bands.push({ series: [k, k + 1], fill });
     });
     data.series.forEach((s) =>
-      series.push({ label: s.name || chart.y_label || t("Valor"), stroke: s.secondary ? palette.ink3 : seriesColor(palette, main.indexOf(s)), width: s.secondary ? 1.25 : 1.75, dash: s.style === "dashed" ? [6, 4] : undefined, value, points: { show: false } }),
+      series.push({ label: s.name || chart.y_label || t("Valor"), stroke: s.secondary ? palette.ink3 : seriesColor(palette, main.indexOf(s)), width: (s.secondary ? 1.25 : 1.75) * (palette.width ?? 1), dash: s.style === "dashed" ? [6, 4] : undefined, value, points: { show: false } }),
     );
     data.points.forEach((s, i) => series.push({ label: s.name, stroke: seriesColor(palette, main.length + i), paths: () => null, value, points: { show: true, size: 7, fill: palette.surface, width: 1.75 } }));
     const font = `11px ${MONO}`;
@@ -120,7 +121,7 @@ function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: 
         tzDate: (ts) => uPlot.tzDate(new Date(ts), "Etc/UTC"),
         fmtDate: (tpl) => (language() === "es" ? fmtDate(tpl, names) : fmtDate(tpl)),
         cursor: { points: { size: 7 }, focus: { prox: 30 } },
-        scales: { y: { range: (_, lo, hi) => { const pad = (hi - lo || Math.abs(hi) || 1) * 0.06; return [lo - pad, hi + pad]; } } },
+        scales: { y: { range: (_, lo, hi) => { const pad = (hi - lo || Math.abs(hi) || 1) * 0.06; const st = chart.style ?? {}; return [st.y_min ?? lo - pad, st.y_max ?? hi + pad]; } } },
         axes: [
           { stroke: palette.ink3, font, grid: { show: false }, ticks: { show: false }, size: 42, values: [[3.1536e10, "{YYYY}", null, null, null, null, null, null, 1], [2.4192e9, "{MMM}", "\n{YYYY}", null, null, null, null, null, 1], [8.64e7, "{D} {MMM}", "\n{YYYY}", null, null, null, null, null, 1], [3.6e6, "{HH}:{mm}", "\n{D} {MMM}", null, null, null, null, null, 1]] },
           { stroke: palette.ink3, font, grid, ticks: { show: false }, size: 62, values: (_, v) => v.map(axis) },
@@ -128,6 +129,9 @@ function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: 
       },
       joined, el,
     );
+    const { x_min, x_max } = chart.style ?? {};
+    const [first, last] = [u.scales.x.min, u.scales.x.max];
+    if ((x_min !== undefined || x_max !== undefined) && first !== undefined && last !== undefined) u.setScale("x", { min: x_min ?? first!, max: x_max ?? last! });
     const observer = new ResizeObserver(() => el.clientWidth && u.setSize({ width: el.clientWidth, height: height - 34 }));
     observer.observe(el);
     return () => {
@@ -135,7 +139,7 @@ function TimeChart({ chart, data, height }: { chart: Chart; data: Line; height: 
       u.destroy();
     };
   }, [chart, data, palette, height]);
-  return <div ref={ref} role="img" aria-label={chart.title} className="w-full overflow-hidden" style={{ minHeight: height }} title={t("Arrastra para ampliar; doble clic para restaurar")} />;
+  return <div ref={ref} role="img" aria-label={chart.title} className={`w-full overflow-hidden${chart.style?.background ? " rounded-md" : ""}`} style={{ minHeight: height, background: chart.style?.background }} title={t("Arrastra para ampliar; doble clic para restaurar")} />;
 }
 
 export function ChartView({ chart, height, onPick }: { chart: Chart; height?: number; onPick?: (x: number, y: number) => void }) {

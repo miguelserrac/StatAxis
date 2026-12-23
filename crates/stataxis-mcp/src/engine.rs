@@ -2,6 +2,7 @@
 
 pub mod design;
 mod recovery;
+mod report;
 mod tables;
 #[cfg(test)]
 #[path = "engine/tests.rs"]
@@ -110,12 +111,14 @@ pub struct ProjectState {
     #[serde(default)]
     pub report: Vec<ReportBlock>,
     #[serde(default)]
+    pub layout: stataxis_core::project::ReportLayout,
+    #[serde(default)]
     pub notes: String,
 }
 
 impl Default for ProjectState {
     fn default() -> Self {
-        Self { name: String::new(), seed: DEFAULT_SEED, models: vec![], report: vec![], notes: String::new() }
+        Self { name: String::new(), seed: DEFAULT_SEED, models: vec![], report: vec![], layout: Default::default(), notes: String::new() }
     }
 }
 
@@ -153,6 +156,7 @@ struct Inner {
     editing: Mutex<()>,
     /// Data of the tables that only exist in the project; never evicted.
     tables: Mutex<HashMap<String, DataFrame>>,
+    images: Mutex<Vec<Arc<stataxis_core::project::ImageEntry>>>,
     histories: Mutex<HashMap<String, tables::History>>,
     hashes: Mutex<HashMap<String, HashMap<String, u64>>>,
     revisions: AtomicU64,
@@ -204,6 +208,7 @@ impl Engine {
             datasets: Mutex::default(),
             editing: Mutex::default(),
             tables: Mutex::default(),
+            images: Mutex::default(),
             histories: Mutex::default(),
             hashes: Mutex::default(),
             revisions: AtomicU64::new(1),
@@ -669,7 +674,7 @@ impl Engine {
             self.pool().install(|| guarded(|| execute(&request.kind, &request.params, table.as_ref(), &payload, &ctx)))
         })();
         lock(&self.0.jobs).remove(&job);
-        let result = match outcome {
+        let mut result = match outcome {
             Ok(r) => r,
             Err(e) => {
                 self.log(if e == StatError::Cancelled { "warn" } else { "error" }, format!("{}: {e}", request.kind));
@@ -677,6 +682,9 @@ impl Engine {
             }
         };
         let replaced = request.replace.filter(|id| (in_place || !self.is_pinned(id)) && self.result(id).is_ok());
+        if let Some(old) = replaced.as_ref().and_then(|id| self.result(id).ok()) {
+            report::carry(&old, &mut result);
+        }
         let record = Arc::new(ResultRecord {
             id: replaced.unwrap_or_else(|| new_id("r")),
             kind: request.kind,
@@ -796,9 +804,11 @@ impl Engine {
             created_at,
             seed: p.seed,
             datasets: lock(&self.0.datasets).iter().map(|d| d.entry.clone()).collect(),
+            images: self.images_of(&p),
             models: p.models,
             results: kept,
             report: p.report,
+            layout: p.layout,
             notes: p.notes,
             ..ProjectManifest::new(p.name)
         }
@@ -860,7 +870,8 @@ impl Engine {
             lock(&self.0.datasets).push(d);
         }
         *lock(&self.0.results) = m.results.into_iter().map(Arc::new).collect();
-        let state = ProjectState { name: m.name, seed: m.seed, models: m.models, report: m.report, notes: m.notes };
+        let state = ProjectState { name: m.name, seed: m.seed, models: m.models, report: m.report, layout: m.layout, notes: m.notes };
+        *lock(&self.0.images) = m.images.into_iter().map(Arc::new).collect();
         *lock(&self.0.project) = (state.clone(), m.created_at);
         self.0.events.publish(AppEvent::DatasetsChanged);
         self.0.events.publish(AppEvent::ProjectChanged);
@@ -874,7 +885,7 @@ impl Engine {
         } else {
             let blocks = results
                 .iter()
-                .map(|id| Ok(stataxis_report::Block::Result { record: Box::new((*self.result(id)?).clone()), comment: String::new() }))
+                .map(|id| Ok(stataxis_report::Block::Result { record: Box::new((*self.result(id)?).clone()), comment: String::new(), parts: Default::default() }))
                 .collect::<Result<_>>()?;
             stataxis_report::Document::new(&Some(self.project().name).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| t!("Proyecto sin título").into()), blocks)
         };
@@ -980,7 +991,7 @@ mod tests {
 
         let filter = TransformStep::Filter { column: numeric[0].clone(), cmp: Comparison::NotNull, value: Value::Null };
         e.set_recipe(&d.id, vec![filter]).unwrap();
-        e.set_project(ProjectState { name: "Prueba".into(), seed: 5, report: vec![ReportBlock::Result { id: "b1".into(), result_id: r.id.clone(), comment: "c".into() }], ..Default::default() });
+        e.set_project(ProjectState { name: "Prueba".into(), seed: 5, report: vec![ReportBlock::Result { id: "b1".into(), result_id: r.id.clone(), comment: "c".into(), parts: Default::default() }], ..Default::default() });
         assert!(e.remove_result(&r.id).is_err());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p.stataxis");

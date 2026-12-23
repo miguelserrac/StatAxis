@@ -10,10 +10,15 @@ repository.workspace = true
 
 [dependencies]
 stataxis-core = { workspace = true }
+base64 = { workspace = true }
+fontdb = { workspace = true }
+image = { workspace = true }
+resvg = { workspace = true }
 rust_xlsxwriter = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
+zip = { workspace = true }
 
 [dev-dependencies]
 calamine = { workspace = true }

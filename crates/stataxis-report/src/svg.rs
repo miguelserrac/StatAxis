@@ -3,14 +3,20 @@
 
 use stataxis_core::format::{self, pct};
 use stataxis_core::i18n::local;
-use stataxis_core::t;
+use stataxis_core::{t, tf, Result, StatError};
 use stataxis_core::table::iso_date;
-use stataxis_core::{AxisKind, Band, BarSeries, Chart, ChartData, LineSeries, LineStyle, Marker, MarkerAxis, MeanSeries, PointSet, Tick};
+use stataxis_core::{AxisKind, Band, BarSeries, Chart, ChartData, ChartStyle, LineSeries, LineStyle, Marker, MarkerAxis, MeanSeries, PointSet, Tick};
 use std::fmt::Write;
 
 const W: f64 = 720.0;
 const MAX_POINTS: usize = 1_200;
 const COLORS: usize = 6;
+
+/// Colours of the documents, as CSS variables.
+pub const COLOR_VARS: [(&str, &str); 14] = [
+    ("bg", "#EFF1F4"), ("card", "#FFFFFF"), ("soft", "#F5F6F8"), ("border", "#DDE1E7"), ("text", "#161B22"), ("text2", "#4B5563"), ("muted", "#6B7280"), ("accent", "#0F5C75"),
+    ("s1", "#0B7BA1"), ("s2", "#C46A2B"), ("s3", "#3E57A6"), ("s4", "#2F8F6B"), ("s5", "#9A5BB0"), ("s6", "#B08A1E"),
+];
 
 pub fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -116,6 +122,13 @@ impl Plot {
     fn py(&self, v: f64) -> f64 {
         self.bottom - (v - self.y.0) / (self.y.1 - self.y.0) * (self.bottom - self.top)
     }
+    /// Positions that never leave the plot area.
+    fn bx(&self, v: f64) -> f64 {
+        self.px(v).clamp(self.left, self.right)
+    }
+    fn by(&self, v: f64) -> f64 {
+        self.py(v).clamp(self.top, self.bottom)
+    }
     fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, style: &str) {
         let _ = write!(self.out, r#"<path d="M{x1:.1} {y1:.1}L{x2:.1} {y2:.1}" {style}/>"#);
     }
@@ -177,7 +190,7 @@ impl Plot {
     }
     fn series(&mut self, s: &LineSeries, i: usize) {
         let dash = if s.style == LineStyle::Dashed { r#" stroke-dasharray="6 4""# } else { "" };
-        let style = format!(r#"stroke="{}" stroke-width="1.8" clip-path="url(#c)"{dash}"#, color(i));
+        let style = format!(r#"stroke="{}" stroke-width="@1.8" clip-path="url(#c)"{dash}"#, color(i));
         let (top, bottom) = (self.top, self.bottom);
         let mut pts: Vec<(f64, f64)> =
             s.x.iter().zip(&s.y).map(|(x, y)| (self.px(*x), if s.secondary { bottom - y * (bottom - top) } else { self.py(*y) })).collect();
@@ -259,17 +272,38 @@ impl Legend {
     }
 }
 
+/// Texts and lines that can be read over a dark background.
+const DARK: &str = "--text:#E8EBF0;--text2:#C3C9D2;--muted:#A3ABB8;--border:#4A5362;";
+
+fn is_dark(hex: &str) -> bool {
+    let n = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0xFFFFFF);
+    0.299 * f64::from(n >> 16) + 0.587 * f64::from((n >> 8) & 255) + 0.114 * f64::from(n & 255) <= 128.0
+}
+
+/// Gives the lines their final thickness.
+fn thicken(body: &str, factor: f64) -> String {
+    let mut parts = body.split(r#"stroke-width="@"#);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        let (value, rest) = p.split_once('"').unwrap_or((p, ""));
+        let _ = write!(out, r#"stroke-width="{:.2}"{rest}"#, value.parse::<f64>().unwrap_or(1.0) * factor);
+    }
+    out
+}
+
 /// Complete `<svg>` element, coloured through CSS variables of the document.
 pub fn render(c: &Chart) -> String {
+    let c = &c.styled();
+    let st = &c.style;
     let (body, height, legend) = match &c.data {
-        ChartData::Histogram { edges, counts, lines, markers } => histogram(edges, counts, lines, markers),
-        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks),
-        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks),
-        ChartData::Bar { categories, series, horizontal, stacked, markers, lines } => bars(categories, series, lines, markers, *horizontal, *stacked),
-        ChartData::Box { groups } => boxes(groups),
-        ChartData::Means { categories, series, .. } => means(categories, series),
+        ChartData::Histogram { edges, counts, lines, markers } => histogram(edges, counts, lines, markers, st),
+        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks, st),
+        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks, st),
+        ChartData::Bar { categories, series, horizontal, stacked, markers, lines } => bars(categories, series, lines, markers, *horizontal, *stacked, st),
+        ChartData::Box { groups } => boxes(groups, st),
+        ChartData::Means { categories, series, .. } => means(categories, series, st),
         ChartData::Heatmap { x, y, values, min, max } => heatmap(x, y, values, *min, *max),
-        ChartData::Dendrogram { labels, merges, cut } => dendrogram(labels, merges, *cut),
+        ChartData::Dendrogram { labels, merges, cut } => dendrogram(labels, merges, *cut, st),
         ChartData::Graph { nodes, edges } => graph(nodes, edges),
     };
     let (legend, extra) = Legend(legend).draw(height + 22.0);
@@ -285,24 +319,109 @@ pub fn render(c: &Chart) -> String {
     let total = height + if extra > 0.0 { extra + 10.0 } else { 0.0 };
     // Clip paths need an identifier that is unique in the whole document.
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let body = body.replace("url(#c)", &format!("url(#c{id})"));
+    let body = thicken(&body, st.width.unwrap_or(1.0)).replace("url(#c)", &format!("url(#c{id})"));
+    let mut own = String::new();
+    for (i, color) in st.colors.iter().enumerate().take(COLORS).filter(|(_, c)| !c.is_empty()) {
+        let _ = write!(own, "--s{}:{color};", i + 1);
+    }
+    if st.background.as_deref().is_some_and(is_dark) {
+        own.push_str(DARK);
+    }
+    let own = if own.is_empty() { own } else { format!(r#" style="{own}""#) };
+    // The title goes above the drawing, which keeps its coordinates.
+    let above = if st.show_title && !c.title.is_empty() { 26.0 } else { 0.0 };
+    let title = if above > 0.0 { format!(r#"<text x="{:.0}" y="-8" text-anchor="middle" class="t">{}</text>"#, W / 2.0, escape(&c.title)) } else { String::new() };
+    let paper = st.background.as_ref().map(|b| format!(r#"<rect x="0" y="{:.0}" width="{W}" height="{:.0}" fill="{b}"/>"#, -above, total + above)).unwrap_or_default();
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {total:.0}" role="img" aria-label="{}"><defs><clipPath id="c{id}"><rect x="64" y="8" width="{:.0}" height="{:.0}"/></clipPath></defs>{body}{labels}{legend}</svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {:.0} {W} {:.0}" role="img" aria-label="{}"{own}><defs><clipPath id="c{id}"><rect x="64" y="8" width="{:.0}" height="{:.0}"/></clipPath></defs>{paper}{title}{body}{labels}{legend}</svg>"#,
+        -above,
+        total + above,
         escape(&c.title),
         W - 80.0,
         (height - 44.0).max(1.0)
     )
 }
 
+/// Top, width and height of a drawing.
+fn view(s: &str) -> (f64, f64, f64) {
+    let v: Vec<f64> = s.split_once("viewBox=\"").and_then(|p| p.1.split('"').next()).unwrap_or_default().split(' ').filter_map(|n| n.parse().ok()).collect();
+    match v[..] {
+        [_, y, w, h] => (y, w, h),
+        _ => (0.0, W, 300.0),
+    }
+}
+
+/// Proportions of the drawing.
+pub(crate) fn size(c: &Chart) -> (u32, u32) {
+    let (_, w, h) = view(&render(c));
+    (w as u32, h as u32)
+}
+
+/// The drawing on its own, with its colours resolved and a white background.
+pub fn standalone(c: &Chart) -> String {
+    let mut s = render(c);
+    let (y, w, h) = view(&s);
+    let dark = c.style.background.as_deref().is_some_and(is_dark);
+    let mut css = "text{fill:var(--text2)}.v{fill:var(--text);font-size:10px}.t{fill:var(--text);font-size:14px;font-weight:bold}.grid{stroke:var(--border)}.axis{stroke:var(--muted)}".to_string();
+    for (i, (name, value)) in COLOR_VARS.iter().enumerate() {
+        let own = i.checked_sub(COLOR_VARS.len() - COLORS).and_then(|k| c.style.colors.get(k)).filter(|c| !c.is_empty());
+        let over = DARK.split(&format!("--{name}:")).nth(1).filter(|_| dark).and_then(|v| v.split(';').next());
+        let color = own.map(String::as_str).or(over).unwrap_or(value);
+        s = s.replace(&format!("var(--{name})"), color);
+        css = css.replace(&format!("var(--{name})"), color);
+    }
+    let head = format!(r##"<svg width="{w:.0}" height="{h:.0}" font-family="Segoe UI, Inter, Arial, DejaVu Sans, sans-serif" font-size="11" "##);
+    let paper = format!(r##"<style>{css}</style><rect x="0" y="{y:.0}" width="{w:.0}" height="{h:.0}" fill="#FFFFFF"/><defs>"##);
+    s.replacen("<svg ", &head, 1).replacen("<defs>", &paper, 1)
+}
+
+/// Fonts of the system, read once.
+fn fonts() -> &'static resvg::usvg::FontdbResolver {
+    static FONTS: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        resvg::usvg::FontdbResolver::new(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            let has = |name: &&&str| db.faces().any(|f| f.families.iter().any(|(n, _)| n == **name));
+            let known = ["Segoe UI", "Inter", "Arial", "Liberation Sans", "DejaVu Sans"].iter().find(has).map(|n| n.to_string());
+            if let Some(name) = known.or_else(|| db.faces().next().and_then(|f| f.families.first().map(|(n, _)| n.clone()))) {
+                db.set_sans_serif_family(name.clone());
+                db.set_serif_family(name);
+            }
+            db
+        })
+    })
+}
+
+/// PNG of the chart with its size in pixels; `scale` 1 is 720 pixels wide.
+pub fn png(c: &Chart, scale: f64) -> Result<(Vec<u8>, u32, u32)> {
+    use resvg::{tiny_skia, usvg};
+    let fail = |e: String| StatError::Internal(tf!("no se pudo dibujar el gráfico: {}", e));
+    let resolvers = usvg::Resolvers { font: fonts(), ..Default::default() };
+    let tree = usvg::Tree::from_str(&standalone(c), &usvg::Options::default(), &resolvers).map_err(|e| fail(e.to_string()))?;
+    let scale = scale.clamp(0.5, 8.0);
+    let (w, h) = ((f64::from(tree.size().width()) * scale).round() as u32, (f64::from(tree.size().height()) * scale).round() as u32);
+    let mut map = tiny_skia::Pixmap::new(w, h).ok_or_else(|| fail(format!("{w}×{h}")))?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale as f32, scale as f32), &mut map.as_mut());
+    Ok((map.encode_png().map_err(|e| fail(e.to_string()))?, w, h))
+}
+
 type Drawn = (String, f64, Vec<(String, String)>);
 
-fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Marker]) -> Drawn {
+fn x_range(st: &ChartStyle, usual: (f64, f64)) -> (f64, f64) {
+    ChartStyle::limits(st.x_min, st.x_max, usual)
+}
+fn y_range(st: &ChartStyle, usual: (f64, f64)) -> (f64, f64) {
+    ChartStyle::limits(st.y_min, st.y_max, usual)
+}
+
+fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Marker], st: &ChartStyle) -> Drawn {
     let mut x = Range::default();
     x.all(edges);
     let mut y = Range::default();
     y.all(counts);
     lines.iter().filter(|l| !l.secondary).for_each(|l| y.all(&l.y));
-    let mut p = Plot::new(x.padded(0.01), (0.0, y.hi.unwrap_or(1.0).max(1e-300) * 1.05), 300.0);
+    let mut p = Plot::new(x_range(st, x.padded(0.01)), y_range(st, (0.0, y.hi.unwrap_or(1.0).max(1e-300) * 1.05)), 300.0);
     if lines.iter().any(|l| l.secondary) {
         p.right -= 32.0;
         for i in 0..=4 {
@@ -315,7 +434,10 @@ fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Mar
     let step = counts.len().div_ceil(400).max(1);
     let mut d = String::new();
     for i in (0..counts.len().min(edges.len().saturating_sub(1))).step_by(step) {
-        let (a, b, t) = (p.px(edges[i]), p.px(edges[i + 1]), p.py(counts[i]));
+        let (a, b, t) = (p.bx(edges[i]), p.bx(edges[i + 1]), p.by(counts[i]));
+        if b <= a {
+            continue;
+        }
         let gap = ((b - a) * 0.08).min(1.0);
         let _ = write!(d, "M{:.1} {:.1}V{t:.1}H{:.1}V{:.1}Z", a + gap, p.bottom, b - gap, p.bottom);
     }
@@ -330,7 +452,7 @@ fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Mar
     (p.out, 300.0, legend)
 }
 
-fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick]) -> Drawn {
+fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick], st: &ChartStyle) -> Drawn {
     let (mut x, mut y) = (Range::default(), Range::default());
     for s in points.iter().chain(vectors) {
         x.all(&s.x);
@@ -348,7 +470,7 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
         y.all(&b.upper);
     }
     markers.iter().filter(|m| m.axis == MarkerAxis::Y).for_each(|m| y.add(m.value));
-    let mut p = Plot::new(x.padded(if points.is_empty() { 0.0 } else { 0.03 }), y.padded(0.05), 320.0);
+    let mut p = Plot::new(x_range(st, x.padded(if points.is_empty() { 0.0 } else { 0.03 })), y_range(st, y.padded(0.05)), 320.0);
     if y_marks.is_empty() {
         p.y_axis();
     } else {
@@ -376,7 +498,7 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     for v in vectors {
         if let (Some(a), Some(b)) = (v.x.last(), v.y.last()) {
             let (x0, y0, x1, y1) = (p.px(0.0), p.py(0.0), p.px(*a), p.py(*b));
-            p.line(x0, y0, x1, y1, r#"stroke="var(--text2)" stroke-width="1.2""#);
+            p.line(x0, y0, x1, y1, r#"stroke="var(--text2)" stroke-width="@1.2""#);
             p.text(x1, y1 - 4.0, "middle", &short(&v.name, 18));
         }
     }
@@ -387,7 +509,7 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     (p.out, 320.0, legend)
 }
 
-fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], markers: &[Marker], horizontal: bool, stacked: bool) -> Drawn {
+fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], markers: &[Marker], horizontal: bool, stacked: bool, st: &ChartStyle) -> Drawn {
     let n = categories.len().min(80);
     let mut v = Range::default();
     v.add(0.0);
@@ -408,6 +530,7 @@ fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], marker
     if v.hi == Some(0.0) && v.lo != Some(0.0) {
         hi = 0.0;
     }
+    let (lo, hi) = if horizontal { x_range(st, (lo, hi)) } else { y_range(st, (lo, hi)) };
     let mut legend: Vec<(String, String)> = series.iter().enumerate().map(|(i, s)| (s.name.clone(), color(i))).collect();
     legend.extend(lines.iter().enumerate().map(|(i, s)| (s.name.clone(), color(series.len() + i))));
     let groups = if stacked { 1 } else { series.len().max(1) } as f64;
@@ -446,9 +569,9 @@ fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], marker
                 (0.0, value, center + (k as f64 - groups / 2.0) * thick)
             };
             let _ = if horizontal {
-                write!(drawn[k], "M{:.1} {at:.1}H{:.1}v{:.1}H{:.1}Z", p.px(a), p.px(b), thick - 1.0, p.px(a))
+                write!(drawn[k], "M{:.1} {at:.1}H{:.1}v{:.1}H{:.1}Z", p.bx(a), p.bx(b), thick - 1.0, p.bx(a))
             } else {
-                write!(drawn[k], "M{at:.1} {:.1}V{:.1}h{:.1}V{:.1}Z", p.py(a), p.py(b), thick - 1.0, p.py(a))
+                write!(drawn[k], "M{at:.1} {:.1}V{:.1}h{:.1}V{:.1}Z", p.by(a), p.by(b), thick - 1.0, p.by(a))
             };
         }
         if horizontal {
@@ -463,34 +586,34 @@ fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], marker
     let left = p.left;
     for (k, l) in lines.iter().enumerate().filter(|_| !horizontal) {
         let pts: Vec<(f64, f64)> = l.values.iter().take(n).enumerate().map(|(i, v)| (left + (i as f64 + 0.5) * slot, p.py(*v))).collect();
-        p.path(pts.into_iter(), &format!(r#"stroke="{}" stroke-width="1.8""#, color(series.len() + k)));
+        p.path(pts.into_iter(), &format!(r#"stroke="{}" stroke-width="@1.8" clip-path="url(#c)""#, color(series.len() + k)));
     }
     if horizontal {
-        let zero = p.px(0.0);
+        let zero = p.bx(0.0);
         p.line(zero, p.top, zero, p.bottom, r#"class="axis""#);
     } else {
-        let zero = p.py(0.0);
+        let zero = p.by(0.0);
         p.line(p.left, zero, p.right, zero, r#"class="axis""#);
     }
     p.markers(markers);
     (p.out, height, legend)
 }
 
-fn boxes(groups: &[stataxis_core::BoxGroup]) -> Drawn {
+fn boxes(groups: &[stataxis_core::BoxGroup], st: &ChartStyle) -> Drawn {
     let groups = &groups[..groups.len().min(40)];
     let mut y = Range::default();
     for g in groups {
         [g.low, g.high].iter().chain(&g.outliers).for_each(|v| y.add(*v));
     }
-    let mut p = Plot::new((0.0, groups.len().max(1) as f64), y.padded(0.05), 300.0);
+    let mut p = Plot::new((0.0, groups.len().max(1) as f64), y_range(st, y.padded(0.05)), 300.0);
     p.y_axis();
     for (i, g) in groups.iter().enumerate() {
         let c = p.px(i as f64 + 0.5);
         let half = ((p.right - p.left) / groups.len() as f64 * 0.3).min(36.0);
-        let (l, a, m, b, h) = (p.py(g.low), p.py(g.q1), p.py(g.median), p.py(g.q3), p.py(g.high));
+        let (l, a, m, b, h) = (p.by(g.low), p.by(g.q1), p.by(g.median), p.by(g.q3), p.by(g.high));
         let _ = write!(
             p.out,
-            r#"<path d="M{c:.1} {l:.1}V{a:.1}M{c:.1} {b:.1}V{h:.1}M{:.1} {b:.1}H{:.1}V{a:.1}H{:.1}Z" fill="{}" fill-opacity=".22" stroke="{}" stroke-width="1.4"/><path d="M{:.1} {m:.1}H{:.1}" stroke="{}" stroke-width="2.4"/>"#,
+            r#"<path d="M{c:.1} {l:.1}V{a:.1}M{c:.1} {b:.1}V{h:.1}M{:.1} {b:.1}H{:.1}V{a:.1}H{:.1}Z" fill="{}" fill-opacity=".22" stroke="{}" stroke-width="@1.4"/><path d="M{:.1} {m:.1}H{:.1}" stroke="{}" stroke-width="@2.4"/>"#,
             c - half, c + half, c - half, color(0), color(0), c - half, c + half, color(0)
         );
         let x = i as f64 + 0.5;
@@ -502,13 +625,13 @@ fn boxes(groups: &[stataxis_core::BoxGroup]) -> Drawn {
 }
 
 /// Means joined by lines with their interval at every category.
-fn means(categories: &[String], series: &[MeanSeries]) -> Drawn {
+fn means(categories: &[String], series: &[MeanSeries], st: &ChartStyle) -> Drawn {
     let n = categories.len();
     let mut y = Range::default();
     for s in series {
         [&s.mean, &s.low, &s.high].into_iter().for_each(|v| y.all(v));
     }
-    let mut p = Plot::new((0.0, n.max(1) as f64), y.padded(0.05), 300.0);
+    let mut p = Plot::new((0.0, n.max(1) as f64), y_range(st, y.padded(0.05)), 300.0);
     p.y_axis();
     p.x_axis_line();
     let shown = &series[..series.len().min(12)];
@@ -518,13 +641,13 @@ fn means(categories: &[String], series: &[MeanSeries]) -> Drawn {
         let shift = (k as f64 - (shown.len() as f64 - 1.0) / 2.0) * gap;
         let at = |i: usize| i as f64 + 0.5 + shift;
         let line: Vec<(f64, f64)> = s.mean.iter().enumerate().map(|(i, m)| (p.px(at(i)), p.py(*m))).collect();
-        p.path(line.into_iter(), &format!(r#"stroke="{}" stroke-width="1.4""#, color(k)));
+        p.path(line.into_iter(), &format!(r#"stroke="{}" stroke-width="@1.4" clip-path="url(#c)""#, color(k)));
         let mut d = String::new();
         for i in (0..n).filter(|i| s.low[*i].is_finite() && s.high[*i].is_finite()) {
             let (x, a, b) = (p.px(at(i)), p.py(s.low[i]), p.py(s.high[i]));
             let _ = write!(d, "M{x:.1} {a:.1}V{b:.1}M{:.1} {a:.1}h8M{:.1} {b:.1}h8", x - 4.0, x - 4.0);
         }
-        let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="1.6"/>"#, color(k));
+        let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="@1.6" clip-path="url(#c)"/>"#, color(k));
         p.points(&PointSet { name: String::new(), x: (0..n).map(at).collect(), y: s.mean.clone(), labels: vec![] }, k, 3.2);
     }
     let every = n.div_ceil(16).max(1);
@@ -567,10 +690,10 @@ fn heatmap(x: &[String], y: &[String], values: &[Vec<f64>], min: f64, max: f64) 
     (out, base + 78.0, vec![])
 }
 
-fn dendrogram(labels: &[String], merges: &[stataxis_core::Merge], cut: f64) -> Drawn {
+fn dendrogram(labels: &[String], merges: &[stataxis_core::Merge], cut: f64, st: &ChartStyle) -> Drawn {
     let n = labels.len();
     let top = merges.iter().map(|m| m.height).fold(0.0, f64::max).max(1e-12) * 1.05;
-    let mut p = Plot::new((0.0, n.max(1) as f64), (0.0, top), 320.0);
+    let mut p = Plot::new((0.0, n.max(1) as f64), y_range(st, (0.0, top)), 320.0);
     p.y_axis();
     // Leaf order follows a depth-first walk of the tree.
     let mut order = Vec::with_capacity(n);
@@ -591,7 +714,7 @@ fn dendrogram(labels: &[String], merges: &[stataxis_core::Merge], cut: f64) -> D
         let _ = write!(d, "M{:.1} {:.1}V{:.1}H{:.1}V{:.1}", p.px(a.0), p.py(a.1), p.py(m.height), p.px(b.0), p.py(b.1));
         at[n + i] = ((a.0 + b.0) / 2.0, m.height);
     }
-    let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="1.2"/>"#, color(0));
+    let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="@1.2" clip-path="url(#c)"/>"#, color(0));
     if n <= 40 {
         for (i, k) in order.iter().enumerate() {
             p.text(p.px(i as f64 + 0.5), p.bottom + 14.0, "middle", &short(&labels[*k], (100 / n.max(1)).max(3)));

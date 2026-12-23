@@ -1,4 +1,4 @@
-import { Plus, RefreshCw, RotateCcw, Database, FileText, NotebookText, PanelLeftClose, PanelRightClose, Pin, Plug, Table2, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, RotateCcw, Database, FileText, Image as ImageIcon, NotebookText, PanelLeftClose, PanelRightClose, Pin, Plug, Table2, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { t } from "../lib/i18n";
 import { call } from "../lib/api";
@@ -72,7 +72,7 @@ export function Explorer() {
         <Panel title={t("Informe")}>
           <ul>
             {project.report.map((b) => (
-              <Row key={b.id} icon={b.type === "result" ? Pin : NotebookText} label={b.type === "result" ? title(b.result_id) : b.text || t("Nota")} onClick={() => goTo("informes")} onRemove={() => updateProject({ report: project.report.filter((x) => x.id !== b.id) })} />
+              <Row key={b.id} icon={b.type === "result" ? Pin : b.type === "image" ? ImageIcon : NotebookText} label={b.type === "result" ? title(b.result_id) : b.type === "image" ? b.title || t("Imagen") : b.text || t("Nota")} onClick={() => goTo("informes")} onRemove={() => updateProject({ report: project.report.filter((x) => x.id !== b.id) })} />
             ))}
           </ul>
           {!project.report.length && <Hint>{t("Fija resultados para componer el informe.")}</Hint>}

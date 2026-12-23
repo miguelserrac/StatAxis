@@ -156,6 +156,20 @@ export type ChartData =
   | { type: "heatmap"; x: string[]; y: string[]; values: Num[][]; min: number; max: number }
   | { type: "dendrogram"; labels: string[]; merges: { left: number; right: number; height: number; size: number }[]; cut: number }
   | { type: "graph"; nodes: { id: string; label: string; role: string; depth: number }[]; edges: [string, string][] };
+/** Look of a chart edited by hand; what is missing keeps its usual value. */
+export interface ChartStyle {
+  title?: string;
+  x_label?: string;
+  y_label?: string;
+  x_min?: number;
+  x_max?: number;
+  y_min?: number;
+  y_max?: number;
+  colors?: string[];
+  width?: number;
+  background?: string;
+  show_title?: boolean;
+}
 export interface Chart {
   id: string;
   title: string;
@@ -164,6 +178,7 @@ export interface Chart {
   y_label: string;
   /** Marks of the vertical axis when its scale is not linear. */
   y_ticks?: { value: number; label: string }[];
+  style?: ChartStyle;
   data: ChartData;
 }
 export interface ResultRecord {
@@ -210,14 +225,45 @@ export interface SavedModel {
   filter?: string;
 }
 export type ReportBlock =
-  | { type: "heading"; id: string; text: string }
+  | { type: "heading"; id: string; text: string; level: number }
   | { type: "note"; id: string; text: string }
-  | { type: "result"; id: string; result_id: string; comment: string };
+  | { type: "result"; id: string; result_id: string; comment: string; parts?: Record<string, Part> }
+  | { type: "image"; id: string; image_id: string; title: string; number?: string; width: number };
+/** Presence, number and title of one element of a result in the report. */
+export interface Part {
+  hidden?: boolean;
+  number?: string;
+  title?: string;
+}
+export interface Layout {
+  cover: boolean;
+  subtitle: string;
+  authors: string;
+  date: string;
+  logos: string[];
+  header: string;
+  page_numbers: boolean;
+  provenance: boolean;
+  datasets: boolean;
+}
+export interface Outline {
+  items: { block: string; key: string; kind: "table" | "figure"; number: string; auto: boolean; title: string }[];
+  sections: { title: string; level: number; words: number; tables: number }[];
+  words: number;
+  tables: number;
+}
+export interface ImageInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+}
 export interface Project {
   name: string;
   seed: number;
   models: SavedModel[];
   report: ReportBlock[];
+  layout: Layout;
   notes: string;
 }
 export interface Memory {

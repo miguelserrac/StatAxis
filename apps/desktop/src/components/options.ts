@@ -2,7 +2,7 @@ import type { EChartsCoreOption } from "echarts/core";
 import { locale, t } from "../lib/i18n";
 import { auto, axis, display, num } from "../lib/format";
 import type { BarSeries, Chart, ChartData, LineSeries, Marker, PointSet } from "../lib/types";
-import { alpha, FONT, MONO, seriesColor, type Palette } from "./theme";
+import { alpha, FONT, MONO, restyled, seriesColor, type Palette } from "./theme";
 
 type Data<T extends ChartData["type"]> = Extract<ChartData, { type: T }>;
 type Any = Record<string, any>;
@@ -186,7 +186,7 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
       ...(marks.length ? [{ type: "line", data: [], silent: true, markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, lineStyle: { color: p.line, type: "solid", width: 1 }, data: marks.map((m) => ({ yAxis: m.value })) } }] : []),
       ...d.bands.map((b) => bandOf(b, p.ink3, 0.18)),
       ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8, i > 0 && s.x.length <= 20 && Boolean(s.labels?.length)), ...(i === 0 ? markLines(p, d.markers) : {}) })),
-      ...d.lines.map((l, i) => ({ ...lineOf(l, d.points.length + i < 2 ? p.series[1] : p.ink2), tooltip: { show: false } })),
+      ...d.lines.map((l, i) => ({ ...lineOf(l, c.style?.colors?.[d.points.length + i] || (d.points.length + i < 2 ? p.series[1] : p.ink2)), tooltip: { show: false } })),
       ...(d.vectors.length
         ? [{
             type: "custom", name: t("Cargas"), silent: true, z: 5, data: tips,
@@ -239,8 +239,8 @@ function box(c: Chart, d: Data<"box">, p: Palette): Any {
     ...base(p), xAxis: categoryAxis(p, d.groups.map((g) => g.name), { name: c.x_label, nameLocation: "middle", nameGap: 26, nameTextStyle: { color: p.ink3, fontSize: 11 } }), yAxis: valueAxis(p, c.y_label, true),
     series: [
       { type: "boxplot", name: t("Caja"), boxWidth: [12, 54], data: d.groups.map((g) => [g.low, g.q1, g.median, g.q3, g.high]), itemStyle: { color: alpha(color, 0.18), borderColor: color, borderWidth: 1.5 } },
-      { type: "scatter", name: t("Atípicos"), data: d.groups.flatMap((g, i) => g.outliers.map((v) => [i, v])), symbolSize: 5, itemStyle: { color: "transparent", borderColor: p.ink2, borderWidth: 1 } },
-      { type: "scatter", name: t("Media"), data: d.groups.map((g, i) => [i, g.mean]), symbol: "diamond", symbolSize: 8, itemStyle: { color: p.series[1], borderColor: p.surface, borderWidth: 1 } },
+      { type: "scatter", name: t("Atípicos"), data: d.groups.flatMap((g, i) => g.outliers.map((v) => [i, v])), symbolSize: 5, itemStyle: { color: "transparent", borderColor: c.style?.colors?.[1] || p.ink2, borderWidth: 1 } },
+      { type: "scatter", name: t("Media"), data: d.groups.map((g, i) => [i, g.mean]), symbol: "diamond", symbolSize: 8, itemStyle: { color: c.style?.colors?.[2] || p.series[1], borderColor: p.surface, borderWidth: 1 } },
     ],
   } as Any;
   o.tooltip = {
@@ -270,10 +270,10 @@ function means(c: Chart, d: Data<"means">, p: Palette): Any {
     series: d.series.flatMap((s, k) => [
       { type: "line", name: s.name, data: s.mean.map((m, i) => [at(i, k), m]), symbol: "circle", symbolSize: 7, showSymbol: true, itemStyle: { color: seriesColor(p, k) }, lineStyle: { color: seriesColor(p, k), width: 1.75 }, z: 4 },
       {
-        type: "custom", name: s.name, silent: true, z: 3, itemStyle: { color: seriesColor(p, k) }, data: s.mean.map((_, i) => [at(i, k), s.low[i], s.high[i]]).filter((v) => v[1] !== null && v[2] !== null), encode: { x: 0, y: [1, 2] },
+        type: "custom", name: s.name, silent: true, clip: true, z: 3, itemStyle: { color: seriesColor(p, k) }, data: s.mean.map((_, i) => [at(i, k), s.low[i], s.high[i]]).filter((v) => v[1] !== null && v[2] !== null), encode: { x: 0, y: [1, 2] },
         renderItem: (_: unknown, api: Any) => {
           const a = api.coord([api.value(0), api.value(1)]), b = api.coord([api.value(0), api.value(2)]);
-          const line = (x1: number, y1: number, x2: number, y2: number) => ({ type: "line", shape: { x1, y1, x2, y2 }, style: { stroke: seriesColor(p, k), lineWidth: 1.5 } });
+          const line = (x1: number, y1: number, x2: number, y2: number) => ({ type: "line", shape: { x1, y1, x2, y2 }, style: { stroke: seriesColor(p, k), lineWidth: 1.5 * (p.width ?? 1) } });
           return { type: "group", children: [line(a[0], a[1], b[0], b[1]), line(a[0] - 4, a[1], a[0] + 4, a[1]), line(b[0] - 4, b[1], b[0] + 4, b[1])] };
         },
       },
@@ -339,7 +339,7 @@ function dendrogram(c: Chart, d: Data<"dendrogram">, p: Palette): Any {
         type: "custom", data: segments, encode: { x: [0, 2], y: 4 }, clip: true, tooltip: { formatter: (e: Any) => row(t("Distancia"), auto(e.value[4])) },
         renderItem: (_: unknown, api: Any) => {
           const [a, b, t1, t2] = [api.coord([api.value(0), api.value(1)]), api.coord([api.value(2), api.value(3)]), api.coord([api.value(0), api.value(4)]), api.coord([api.value(2), api.value(4)])];
-          return { type: "polyline", shape: { points: [a, t1, t2, b] }, style: { stroke: api.value(4) > d.cut ? p.ink3 : p.series[0], lineWidth: 1.25, fill: "none" } };
+          return { type: "polyline", shape: { points: [a, t1, t2, b] }, style: { stroke: api.value(4) > d.cut ? p.ink3 : p.series[0], lineWidth: 1.25 * (p.width ?? 1), fill: "none" } };
         },
       },
       { type: "line", data: [], ...markLines(p, [{ axis: "y", value: d.cut, label: t("Corte") }]) },
@@ -369,7 +369,35 @@ function graph(d: Data<"graph">, p: Palette): Any {
   return o;
 }
 
-export function toOption(c: Chart, p: Palette): EChartsCoreOption {
+/** The chart with the texts edited by hand. */
+export function styled(c: Chart): Chart {
+  const s = c.style ?? {};
+  return { ...c, title: s.title ?? c.title, x_label: s.x_label ?? c.x_label, y_label: s.y_label ?? c.y_label };
+}
+
+/** Limits, thickness and background chosen by hand, over the usual option. */
+export function toOption(chart: Chart, palette: Palette): EChartsCoreOption {
+  const c = styled(chart), s = c.style;
+  const o = usual(c, restyled(palette, s)) as Any;
+  if (!s) return o;
+  if (s.background) o.backgroundColor = s.background;
+  const bound = (a: Any | undefined, min?: number, max?: number) => {
+    if (!a || a.type !== "value" || (min === undefined && max === undefined)) return;
+    const { interval: _, ...rest } = a;
+    Object.assign(a, rest, { min: min ?? a.min, max: max ?? a.max, interval: undefined });
+  };
+  const list = (a: Any | Any[]) => (Array.isArray(a) ? a : [a]);
+  if (c.data.type !== "means") list(o.xAxis).forEach((a) => bound(a, s.x_min, s.x_max));
+  bound(list(o.yAxis)[0], s.y_min, s.y_max);
+  const f = s.width ?? 1;
+  if (f !== 1) for (const line of o.series as Any[]) {
+    if (line.lineStyle?.width) line.lineStyle = { ...line.lineStyle, width: line.lineStyle.width * f };
+    if (line.type === "boxplot") line.itemStyle = { ...line.itemStyle, borderWidth: line.itemStyle.borderWidth * f };
+  }
+  return o;
+}
+
+function usual(c: Chart, p: Palette): EChartsCoreOption {
   const d = c.data;
   switch (d.type) {
     case "histogram":

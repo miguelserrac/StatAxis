@@ -1,5 +1,6 @@
 //! Commands of the desktop interface, independent of any window toolkit.
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use stataxis_core::{t, tf};
 use crate::engine::design::DesignSpec;
 use crate::engine::{Engine, ProjectState, RunRequest};
@@ -404,6 +405,57 @@ pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
         "recovery_discard" => {
             engine.discard_recovery(&parse::<Id>(args)?.id)?;
             Ok(Value::Null)
+        }
+        "report_outline" => out(engine.outline()?),
+        "image_add" => {
+            #[derive(Deserialize)]
+            struct A {
+                #[serde(default)]
+                path: Option<String>,
+                /// Base 64 of a pasted picture.
+                #[serde(default)]
+                data: String,
+                #[serde(default)]
+                name: String,
+            }
+            let a: A = parse(args)?;
+            match a.path {
+                Some(path) => out(engine.add_image_file(Path::new(&path))?),
+                None => {
+                    let bytes = BASE64.decode(a.data).map_err(|e| StatError::Parse(e.to_string()))?;
+                    out(engine.add_image(&a.name, &bytes)?)
+                }
+            }
+        }
+        "image" => out(stataxis_report::data_url(engine.image(&parse::<Id>(args)?.id)?.as_ref())),
+        "chart_style" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                chart: String,
+                #[serde(default)]
+                style: stataxis_core::ChartStyle,
+            }
+            let a: A = parse(args)?;
+            out(engine.style_chart(&a.id, &a.chart, a.style)?.as_ref())
+        }
+        "chart_png" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                chart: String,
+                scale: f64,
+                #[serde(default)]
+                path: Option<String>,
+            }
+            let a: A = parse(args)?;
+            match a.path {
+                Some(path) => {
+                    engine.save_chart_png(&a.id, &a.chart, a.scale, Path::new(&path))?;
+                    Ok(Value::Null)
+                }
+                None => out(engine.chart_png(&a.id, &a.chart, a.scale)?),
+            }
         }
         "report_html" => {
             let bytes = stataxis_report::render(&engine.document(&[], None)?, stataxis_report::Format::Html)?;

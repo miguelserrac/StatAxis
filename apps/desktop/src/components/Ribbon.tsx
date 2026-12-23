@@ -1,5 +1,5 @@
 import {
-  ArrowDownAZ, BookmarkPlus, Columns2, CopyMinus, CopyPlus, Dices, Filter, Replace, Rows3, Search, Sigma, SquareFunction, TableProperties, ChevronDown, ChevronUp, Combine, FileDown, FileInput, FilePlus, FileSpreadsheet, FileText, FlaskConical, FolderOpen, Heading, ListPlus, Pin, PinOff, Play, Printer,
+  ArrowDownAZ, BookmarkPlus, Columns2, CopyMinus, CopyPlus, Dices, Filter, Replace, Rows3, Search, Sigma, SquareFunction, TableProperties, ChevronDown, ChevronUp, Combine, FileDown, FileInput, FilePlus, FileSpreadsheet, FileText, FileType, FlaskConical, Eye, ImagePlus, FolderOpen, Heading, ListPlus, Pin, PinOff, Play, Printer,
   Redo2, RefreshCw, RotateCcw, Save, StickyNote, Table2, Undo2, type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -8,7 +8,7 @@ import { COMPARABLE, FAMILIES, KIND_LABEL, METHODS } from "../lib/methods";
 import {
   activeDataset, attempt, choose, currentRecord, emptyLinear, emptyRisk, exportReport, keep, kindOf, loadDataset, newProject, newTable, openProject, patch, pin, printReport, redoEdit, replaceDraft, run, saveProject, selectDataset, undoEdit, useStore, editColumn, exportTable, type Dialog, type ReportFormat,
 } from "../lib/store";
-import { addHeading, addNote } from "../modules/Informes";
+import { addHeading, addImages, addNote } from "../modules/Informes";
 import { importModel, openTemplate } from "../modules/Solver";
 import { Button, Check, cx, IconButton, Popover } from "./ui";
 
@@ -66,7 +66,7 @@ function Templates() {
 
 function ExportMenu({ record }: { record: ReturnType<typeof currentRecord> }) {
   const [open, setOpen] = useState(false);
-  const items: [ReportFormat, string][] = [["html", t("HTML imprimible")], ["markdown", "Markdown"], ["json", t("JSON reproducible")], ["xlsx", "Excel (XLSX)"]];
+  const items: [ReportFormat, string][] = [["docx", "Word (DOCX)"], ["html", t("HTML imprimible")], ["markdown", "Markdown"], ["json", t("JSON reproducible")], ["xlsx", "Excel (XLSX)"]];
   return (
     <div className="relative">
       <Item compact icon={FileDown} label={t("Exportar")} disabled={!record} active={open} onClick={() => setOpen(!open)} />
@@ -151,6 +151,7 @@ export function Ribbon() {
   const datasets = useStore((s) => s.datasets.length);
   const dataset = useStore(activeDataset);
   const blocks = useStore((s) => s.project.report.length);
+  const preview = useStore((s) => s.preview);
   const busy = useStore((s) => Boolean(s.job));
   const dialog = (d: Dialog) => () => useStore.setState({ dialog: d });
   const analysis = ["estadistica", "experimentos", "modelos", "riesgo", "solver"].includes(module);
@@ -217,9 +218,14 @@ export function Ribbon() {
           <Group label={t("Añadir")}>
             <Item icon={Heading} label={t("Apartado")} onClick={addHeading} />
             <Item icon={StickyNote} label={t("Nota")} onClick={addNote} />
+            <Item icon={ImagePlus} label={t("Imagen")} onClick={() => void attempt(addImages)} />
+          </Group>
+          <Group label={t("Ver")}>
+            <Item icon={Eye} label={t("Vista previa")} active={preview} disabled={!blocks} onClick={() => useStore.setState({ preview: !preview })} />
           </Group>
           <Group label={t("Exportar")}>
             <Item icon={Printer} label={t("Imprimir o PDF")} disabled={!blocks} onClick={() => void attempt(printReport)} />
+            <Item icon={FileType} label="Word" disabled={!blocks} onClick={() => void attempt(() => exportReport("docx"))} />
             <Item icon={FileText} label="HTML" disabled={!blocks} onClick={() => void attempt(() => exportReport("html"))} />
             <Item icon={FileText} label="Markdown" disabled={!blocks} onClick={() => void attempt(() => exportReport("markdown"))} />
             <Item icon={FileText} label="JSON" disabled={!blocks} onClick={() => void attempt(() => exportReport("json"))} />

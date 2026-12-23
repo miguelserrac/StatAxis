@@ -1,12 +1,25 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { language, t } from "../lib/i18n";
 import { display, num } from "../lib/format";
 import type { Cell, NumberFormat, ResultTable } from "../lib/types";
-import { cx } from "./ui";
+import { attempt, toast } from "../lib/store";
+import { cx, IconButton } from "./ui";
 
 const isNumber = (f: NumberFormat, rows: Cell[][], i: number) => f !== "auto" || rows.some((r) => typeof r[i] === "number");
+
+const escape = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
+/** Copies the table with its format for a text document, and as plain cells for a sheet. */
+export async function copyTable(table: ResultTable, rows: Cell[][], numeric: boolean[]) {
+  const cell = (tag: string, v: string, i: number, border: string) => `<${tag} style="padding:2pt 5pt;text-align:${numeric[i] ? "right" : "left"};${border}">${escape(v)}</${tag}>`;
+  const head = table.columns.map((c, i) => cell("th", c.label, i, "border-top:1pt solid #4B5563;border-bottom:1pt solid #4B5563;background:#F5F6F8")).join("");
+  const body = rows.map((r, k) => `<tr>${r.map((v, i) => cell("td", display(v, table.columns[i].format), i, `border-bottom:${k === rows.length - 1 ? "1pt solid #4B5563" : "0.5pt solid #DDE1E7"}`)).join("")}</tr>`).join("");
+  const html = `<table style="border-collapse:collapse;width:100%;font-family:Calibri,sans-serif;font-size:9pt"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  const text = [table.columns.map((c) => c.label), ...rows.map((r) => r.map((v, i) => (typeof v === "number" ? String(v).replace(".", language() === "es" ? "," : ".") : v === null ? "" : display(v, table.columns[i].format))))].map((r) => r.join("\t")).join("\r\n");
+  await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
+  toast({ tone: "ok", text: t("Tabla copiada.") });
+}
 
 /** Result table: sortable, and virtual when it has many rows. */
 export function TableView({ table, compact }: { table: ResultTable; compact?: boolean }) {
@@ -28,9 +41,12 @@ export function TableView({ table, compact }: { table: ResultTable; compact?: bo
   const after = virtual.getTotalSize() - (items[items.length - 1]?.end ?? 0);
   return (
     <section className={cx("card overflow-hidden", !compact && "mb-3")}>
-      <h3 className="flex h-8 items-center justify-between border-b border-line px-3 text-[12.5px] font-semibold">
+      <h3 className="flex h-8 items-center justify-between border-b border-line pl-3 pr-1.5 text-[12.5px] font-semibold">
         <span className="truncate">{table.title}</span>
-        <span className="num text-[11px] font-normal text-ink-3">{t("{} filas", num(rows.length, 0))}</span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <span className="num text-[11px] font-normal text-ink-3">{t("{} filas", num(rows.length, 0))}</span>
+          <IconButton icon={Copy} size={13} label={t("Copiar tabla para pegarla en Word o Excel")} onClick={() => void attempt(() => copyTable(table, rows, numeric))} />
+        </span>
       </h3>
       <div ref={box} className="max-h-[420px] overflow-auto">
         <table className="w-full border-collapse text-left">
