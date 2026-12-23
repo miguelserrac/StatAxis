@@ -33,6 +33,13 @@ pub fn t_two_sided(t: f64, df: f64) -> f64 {
 }
 
 pub fn t_quantile(p: f64, df: f64) -> f64 {
+    // The iterative inverse loses precision with many degrees of freedom, and
+    // there the expansion around the normal quantile is exact to 11 digits.
+    if df > 1e4 && p > 0.0 && p < 1.0 {
+        let z = norm_quantile(p);
+        let z2 = z * z;
+        return z * (1.0 + (z2 + 1.0) / (4.0 * df) + ((5.0 * z2 + 16.0) * z2 + 3.0) / (96.0 * df * df));
+    }
     StudentsT::new(0.0, 1.0, df).map_or(f64::NAN, |d| d.inverse_cdf(p))
 }
 

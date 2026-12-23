@@ -70,7 +70,7 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 - [x] 5. Fiabilidad: Weibull de 2 y 3 parámetros, exponencial, lognormal y log-logística con censura, Kaplan-Meier, log-rank, MTBF y percentiles de vida
 - [x] 6. Multivariante: análisis factorial, discriminante, correspondencias (simple y múltiple), correlación canónica y PLS
 - [x] 7. Series y econometría: paseo aleatorio, tendencia, medias móviles, Holt, Holt-Winters y comparación automática de 13 modelos; White, Breusch-Godfrey, RESET, CUSUM, Chow, Granger, cointegración (Engle-Granger y Johansen) y VAR
-- [ ] 8. Tamaño de muestra y potencia
+- [x] 8. Tamaño de muestra y potencia: observaciones, potencia o efecto mínimo para medias, ANOVA, proporciones, tasas, desviaciones típicas, correlación y regresión, y tamaño para un margen de error con población finita
 
 ## Cierre
 

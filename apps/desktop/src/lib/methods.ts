@@ -141,6 +141,8 @@ const anovaStart = (d: DatasetInfo | null): Json => {
   return { response, factors, order: 2, excluded: [], simplify: false, transform: "none", lambda: null, confidence: 0.95, comparison: "lsd", goal: "max", swapped: [], id };
 };
 
+const ofMeans = (p: Json) => ["one_mean", "two_means", "anova"].includes(p.test);
+const ofCounts = (p: Json) => /_(proportions?|rates?)$/.test(String(p.test));
 const alternative = (): Field => ({ key: "alternative", label: t("Hipótesis alternativa"), type: "select", options: [["two_sided", t("Distinto de (≠)")], ["less", t("Menor que (<)")], ["greater", t("Mayor que (>)")]] });
 const pairLevels = (when?: (p: Json) => boolean): Field => ({ key: "levels", label: t("Grupos que se comparan"), type: "levels", when, help: t("Solo si el factor tiene más de dos niveles.") });
 /** Response against the first measures and, if asked, the first factor. */
@@ -300,6 +302,44 @@ localized(() => {
         const column = columnsOf(d, "text")[0] ?? null;
         return { column, success: null, group: null, levels: [], successes: column ? [] : [15, 30], sizes: column ? [] : [100, 110], proportion: 0.5, alternative: "two_sided", confidence: 0.95 };
       },
+    },
+    "stats.power": {
+      kind: "stats.power",
+      fields: [
+        { key: "solve", label: t("Calcular"), type: "select", options: [["size", t("Observaciones necesarias")], ["power", t("Potencia de una muestra")], ["effect", t("Efecto mínimo detectable")]] },
+        { key: "test", label: t("Contraste"), type: "select", options: [["one_mean", t("Una media o pares")], ["two_means", t("Dos medias")], ["anova", t("Varias medias (ANOVA)")], ["one_proportion", t("Una proporción")], ["two_proportions", t("Dos proporciones")], ["one_rate", t("Una tasa (Poisson)")], ["two_rates", t("Dos tasas (Poisson)")], ["one_sigma", t("Una desviación típica")], ["two_sigmas", t("Dos desviaciones típicas")], ["correlation", t("Correlación")], ["regression", t("Regresión lineal")]] },
+        { key: "difference", label: t("Diferencia que se quiere detectar"), type: "number", when: (p) => p.solve !== "effect" && ["one_mean", "two_means"].includes(p.test) },
+        { key: "means", label: t("Medias previstas de los grupos"), type: "values", placeholder: "10; 12; 15", when: (p) => p.solve !== "effect" && p.test === "anova" },
+        { key: "groups", label: t("Número de grupos"), type: "number", integer: true, min: 2, max: 100, when: (p) => p.solve === "effect" && p.test === "anova" },
+        { key: "column", label: t("Desviación típica de una columna"), type: "column", accept: "number", optional: true, placeholder: t("Escribirla"), when: (p) => ofMeans(p) },
+        { key: "sd", label: t("Desviación típica"), type: "number", min: 0, when: (p) => ofMeans(p) && !p.column },
+        { key: "reference", label: t("Valor de referencia o del primer grupo"), type: "number", min: 0, help: t("Proporción entre 0 y 1, o tasa por unidad."), when: (p) => ofCounts(p) },
+        { key: "expected", label: t("Valor que se quiere detectar"), type: "number", min: 0, when: (p) => p.solve !== "effect" && ofCounts(p) },
+        { key: "sigma_ratio", label: t("Razón de desviaciones típicas"), type: "number", min: 0, when: (p) => p.solve !== "effect" && ["one_sigma", "two_sigmas"].includes(p.test) },
+        { key: "correlation", label: t("Correlación que se quiere detectar"), type: "number", min: -0.9999, max: 0.9999, when: (p) => p.solve !== "effect" && p.test === "correlation" },
+        { key: "r2", label: t("R² que se quiere detectar"), type: "number", min: 0.0001, max: 0.9999, when: (p) => p.solve !== "effect" && p.test === "regression" },
+        { key: "predictors", label: t("Regresores"), type: "number", integer: true, min: 1, when: (p) => p.test === "regression" },
+        { key: "n", label: t("Observaciones de cada grupo"), type: "number", integer: true, min: 2, when: (p) => p.solve !== "size" },
+        { key: "power", label: t("Potencia deseada"), type: "select", numeric: true, options: [["0.8", "80 %"], ["0.9", "90 %"], ["0.95", "95 %"], ["0.99", "99 %"]], when: (p) => p.solve !== "power" },
+        { key: "ratio", label: t("Tamaño del segundo grupo respecto al primero"), type: "number", min: 0.01, max: 100, when: (p) => String(p.test).startsWith("two_") },
+        { key: "one_sided", label: t("Contraste de un solo lado"), type: "toggle", when: (p) => !["anova", "regression"].includes(p.test) },
+        confidence(),
+      ],
+      defaults: () => ({ solve: "size", test: "two_means", difference: 5, means: [10, 12, 15], groups: 3, column: null, sd: 10, reference: 0.5, expected: 0.6, sigma_ratio: 1.5, correlation: 0.3, r2: 0.13, predictors: 3, n: 30, power: 0.8, ratio: 1, one_sided: false, confidence: 0.95 }),
+    },
+    "stats.precision": {
+      kind: "stats.precision",
+      fields: [
+        { key: "estimate", label: t("Qué se estima"), type: "select", options: [["mean", t("Una media")], ["proportion", t("Una proporción")]] },
+        { key: "margin", label: t("Margen de error"), type: "number", min: 0, help: t("Mitad del intervalo. En una proporción, 0,05 son 5 puntos."), when: (p) => !p.n },
+        { key: "n", label: t("O margen de una muestra de"), type: "number", integer: true, min: 2, optional: true, placeholder: t("Calcular el tamaño") },
+        { key: "column", label: t("Desviación típica de una columna"), type: "column", accept: "number", optional: true, placeholder: t("Escribirla"), when: (p) => p.estimate === "mean" },
+        { key: "sd", label: t("Desviación típica"), type: "number", min: 0, when: (p) => p.estimate === "mean" && !p.column },
+        { key: "proportion", label: t("Proporción prevista"), type: "number", min: 0.0001, max: 0.9999, help: t("0,5 es el caso más desfavorable."), when: (p) => p.estimate === "proportion" },
+        { key: "population", label: t("Tamaño de la población"), type: "number", integer: true, min: 3, optional: true, placeholder: t("Muy grande") },
+        confidence(),
+      ],
+      defaults: () => ({ estimate: "proportion", margin: 0.05, n: null, column: null, sd: 1, proportion: 0.5, population: null, confidence: 0.95 }),
     },
     "stats.tabulation": {
       kind: "stats.tabulation",
@@ -851,6 +891,13 @@ localized(() => {
               { label: t("Proporciones"), icon: PieChart, kind: "stats.proportions" },
             ],
           },
+          {
+            label: t("Tamaño de muestra"), icon: Target, kind: "stats.power",
+            menu: [
+              { label: t("Para un contraste (potencia)"), icon: Target, kind: "stats.power" },
+              { label: t("Para estimar con un margen de error"), icon: Spline, kind: "stats.precision" },
+            ],
+          },
         ],
       },
       {
@@ -1084,6 +1131,8 @@ localized(() => {
     "stats.one_sample": t("Contrastes de una muestra"),
     "stats.two_sample": t("Comparación de dos muestras"),
     "stats.proportions": t("Contrastes de proporciones"),
+    "stats.power": t("Tamaño de muestra y potencia"),
+    "stats.precision": t("Tamaño de muestra para estimar"),
     "stats.tabulation": t("Tablas de frecuencias"),
     "stats.intervals": t("Intervalos de confianza"),
     "stats.distribution": t("Calculadora de distribuciones"),
@@ -1141,4 +1190,4 @@ localized(() => {
 });
 /** Results that hold a model the comparison understands. */
 export const COMPARABLE = ["models.anova", "models.regression", "models.selection", "models.simple", "models.polynomial", "models.nonlinear", "models.general", "models.surface", "models.mixture"];
-export const NEEDS_DATA = (kind: string) => ["stats", "models", "business", "quality"].includes(kind.split(".")[0]) && !["quality.acceptance", "stats.distribution", "stats.proportions", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);
+export const NEEDS_DATA = (kind: string) => ["stats", "models", "business", "quality"].includes(kind.split(".")[0]) && !["quality.acceptance", "stats.distribution", "stats.proportions", "stats.power", "stats.precision", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);

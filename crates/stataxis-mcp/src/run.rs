@@ -7,7 +7,7 @@ use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError,
 use stataxis_models::{analysis as models, anova as factorial, curve, doe, eco_analysis as eco, general, glm, multivariate, selection, subsets, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
-use stataxis_stats::{analysis as stats, inference, pivot, plot, quality, samples, tabulation};
+use stataxis_stats::{analysis as stats, inference, pivot, plot, power, quality, samples, tabulation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Data {
@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 61] = [
+pub const KINDS: [(&str, Data); 63] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -26,6 +26,8 @@ pub const KINDS: [(&str, Data); 61] = [
     ("stats.one_sample", Data::Required),
     ("stats.two_sample", Data::Required),
     ("stats.proportions", Data::Optional),
+    ("stats.power", Data::Optional),
+    ("stats.precision", Data::Optional),
     ("stats.tabulation", Data::Required),
     ("stats.intervals", Data::Required),
     ("stats.distribution", Data::None),
@@ -200,6 +202,8 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "stats.one_sample" => samples::one_sample(t()?, &parse(params)?),
         "stats.two_sample" => samples::two_sample(t()?, &parse(params)?),
         "stats.proportions" => samples::proportions(table, &parse(params)?),
+        "stats.power" => power::power(table, &parse(params)?),
+        "stats.precision" => power::precision(table, &parse(params)?),
         "stats.tabulation" => tabulation::tabulation(t()?, &parse(params)?),
         "business.pivot" => pivot::pivot(t()?, &parse(params)?, ctx),
         "business.chart" => plot::plot(t()?, &parse(params)?, ctx),

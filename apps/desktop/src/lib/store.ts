@@ -394,7 +394,7 @@ export async function run(kind = kindOf(get()), extra?: Json) {
   if (!kind || get().job) return;
   if (extra) patch(kind, extra);
   const s = get();
-  const linked = kind === "optim.portfolio" || (kind === "stats.proportions" && Boolean(draft(kind).column)) || Boolean(draft("optim.linear").table && kind.startsWith("optim."));
+  const linked = kind === "optim.portfolio" || (["stats.proportions", "stats.power", "stats.precision"].includes(kind) && Boolean(draft(kind).column)) || Boolean(draft("optim.linear").table && kind.startsWith("optim."));
   const dataset = NEEDS_DATA(kind) || linked ? s.active : null;
   if (NEEDS_DATA(kind) && !dataset) {
     toast({ tone: "error", text: t("Carga un conjunto de datos antes de ejecutar."), action: { label: t("Importar datos"), run: () => set({ dialog: "import" }) } });
