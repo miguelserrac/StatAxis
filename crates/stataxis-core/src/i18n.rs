@@ -386,7 +386,8 @@ mod tests {
             if f.ends_with("i18n.rs") || f.ends_with("tests.rs") {
                 continue;
             }
-            for (before, text) in literals(&std::fs::read_to_string(f).unwrap()) {
+            // Git may check the sources out with Windows line ends.
+            for (before, text) in literals(&std::fs::read_to_string(f).unwrap().replace("\r\n", "\n")) {
                 let before = before.trim_end();
                 let name = f.file_name().unwrap().to_string_lossy();
                 let wrapped = ["t!(", "tf!("].iter().any(|m| before.strip_suffix(m).is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || c == '_')));
