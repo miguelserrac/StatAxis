@@ -17,7 +17,7 @@ pub struct SampleInfo {
     pub description: &'static str,
 }
 
-pub const SAMPLES: [SampleInfo; 11] = [
+pub const SAMPLES: [SampleInfo; 12] = [
     SampleInfo {
         name: "ventas_retail",
         title: t!("Ventas retail"),
@@ -32,6 +32,11 @@ pub const SAMPLES: [SampleInfo; 11] = [
         name: "demanda_estacional",
         title: t!("Demanda estacional"),
         description: t!("Tres años de demanda diaria con tendencia, doble estacionalidad y picos: series temporales."),
+    },
+    SampleInfo {
+        name: "economia_trimestral",
+        title: t!("Economía trimestral"),
+        description: t!("Cuarenta años de PIB, consumo, inversión y tipo de interés de un país simulado: contrastes de la regresión, Granger, cointegración y VAR."),
     },
     SampleInfo {
         name: "dcf_proyecto_industrial",
@@ -108,6 +113,7 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "reaccion_quimica" => reaction(&mut seeded_rng(seed, 13)),
         "mezcla_adhesivo" => adhesive(&mut seeded_rng(seed, 14)),
         "vida_rodamientos" => bearings(&mut seeded_rng(seed, 12)),
+        "economia_trimestral" => economy(&mut seeded_rng(seed, 16)),
         "encuesta_clientes" => survey(&mut seeded_rng(seed, 13)),
         _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
     };
@@ -219,6 +225,41 @@ fn survey(r: &mut StatRng) -> Table {
     cols.extend(ASKED.iter().zip(asked).map(|((n, _, _), v)| Column::numeric(*n, v)));
     cols.extend([Column::numeric("visitas_mes", visits), Column::numeric("recomendacion", recommends), Column::numeric("gasto_anual", spent)]);
     Table::new(cols)
+}
+
+/// Consumption follows output in the long run, interest rates slow output
+/// and investment down, and from 2008 on households save more.
+fn economy(r: &mut StatRng) -> Table {
+    let (mut days, mut output, mut consumption, mut investment, mut rate) = (vec![], vec![], vec![], vec![], vec![]);
+    let (mut y, mut c, mut i, mut k) = (420.0f64.ln(), 255.0f64.ln(), 84.0f64.ln(), 6.0);
+    let (mut dy, mut dc, mut di) = (0.0055, 0.0055, 0.0055);
+    for q in 0..160i64 {
+        let late = q >= 112;
+        // Households keep their consumption at a fixed share of output.
+        let gap = c - y + if late { 0.512 } else { 0.5 };
+        let shock = 0.0050 * z(r);
+        let slow = 0.0009 * (k - if late { 1.5 } else { 5.0 });
+        let ny = 0.0032 + 0.25 * dy + 0.2 * dc - slow + shock;
+        let nc = 0.0040 + 0.3 * dy - 0.3 * gap + 0.35 * shock + 0.0034 * z(r);
+        let ni = -0.0030 + 1.3 * dy + 0.15 * di - 2.2 * slow + 1.6 * shock - 0.05 * (i - y + 1.6) + 0.011 * z(r);
+        k = (0.9 * k + 0.1 * if late { 1.5 } else { 5.0 } + 28.0 * (dy - 0.0055) + 0.32 * z(r)).max(0.05);
+        (dy, dc, di) = (ny, nc, ni);
+        y += dy;
+        c += dc;
+        i += di;
+        days.push(epoch_ms(1980 + q / 4, 3 * (q % 4) + 1, 1));
+        output.push(round(y.exp(), 1));
+        consumption.push(round(c.exp(), 1));
+        investment.push(round(i.exp(), 1));
+        rate.push(round(k, 2));
+    }
+    Table::new(vec![
+        date("fecha", days),
+        Column::numeric("pib", output),
+        Column::numeric("consumo", consumption),
+        Column::numeric("inversion", investment),
+        Column::numeric("tipo_interes", rate),
+    ])
 }
 
 fn retail(r: &mut StatRng) -> Table {

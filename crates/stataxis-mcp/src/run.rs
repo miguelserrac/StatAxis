@@ -4,7 +4,7 @@ use stataxis_core::{t, tf};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
-use stataxis_models::{analysis as models, anova as factorial, curve, doe, general, glm, multivariate, selection, subsets, ts_analysis as series};
+use stataxis_models::{analysis as models, anova as factorial, curve, doe, eco_analysis as eco, general, glm, multivariate, selection, subsets, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
 use stataxis_stats::{analysis as stats, inference, pivot, plot, quality, samples, tabulation};
@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 56] = [
+pub const KINDS: [(&str, Data); 61] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -65,6 +65,11 @@ pub const KINDS: [(&str, Data); 56] = [
     ("models.cluster", Data::Required),
     ("models.decompose", Data::Required),
     ("models.forecast", Data::Required),
+    ("models.smoothing", Data::Required),
+    ("models.regression_tests", Data::Required),
+    ("models.granger", Data::Required),
+    ("models.cointegration", Data::Required),
+    ("models.var", Data::Required),
     ("models.garch", Data::Required),
     ("risk.monte_carlo", Data::None),
     ("business.pivot", Data::Required),
@@ -185,6 +190,11 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "models.cluster" => models::clustering(t()?, &parse(params)?, ctx),
         "models.decompose" => series::decomposition(t()?, &parse(params)?, ctx),
         "models.forecast" => series::forecast(t()?, &parse(params)?, ctx),
+        "models.smoothing" => series::smooth(t()?, &parse(params)?, ctx),
+        "models.regression_tests" => eco::regression_tests(t()?, &parse(params)?, ctx),
+        "models.granger" => eco::granger(t()?, &parse(params)?, ctx),
+        "models.cointegration" => eco::cointegration(t()?, &parse(params)?, ctx),
+        "models.var" => eco::vector_autoregression(t()?, &parse(params)?, ctx),
         "models.garch" => series::volatility(t()?, &parse(params)?, ctx),
         "risk.monte_carlo" => risk::monte_carlo(&parse(params)?, ctx),
         "stats.one_sample" => samples::one_sample(t()?, &parse(params)?),

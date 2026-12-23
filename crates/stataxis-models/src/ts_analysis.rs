@@ -4,6 +4,7 @@ use stataxis_core::{t, tf};
 use crate::analysis::check;
 use crate::arima::{self, Order};
 use crate::decompose::{self, smoothing_forecast};
+use crate::smoothing::{self, Classic};
 use crate::{garch, tsa};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,16 +21,16 @@ use stataxis_stats::normality::{qq_plot, recommended};
 const DAY: i64 = 86_400_000;
 
 /// Ordered series with its time axis.
-struct Series {
+pub(crate) struct Series {
     /// Epoch milliseconds, or the position when there is no time column.
-    x: Vec<f64>,
-    y: Vec<f64>,
-    exog: Vec<Vec<f64>>,
-    axis: AxisKind,
-    notes: Vec<String>,
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    pub exog: Vec<Vec<f64>>,
+    pub axis: AxisKind,
+    pub notes: Vec<String>,
 }
 
-fn load(t: &Table, time: Option<&String>, value: &str, exog: &[String]) -> Result<Series> {
+pub(crate) fn load(t: &Table, time: Option<&String>, value: &str, exog: &[String]) -> Result<Series> {
     let y = t.numeric(value)?;
     let xs: Vec<&[f64]> = exog.iter().map(|e| t.numeric(e)).collect::<Result<_>>()?;
     let n = y.len();
@@ -105,7 +106,7 @@ fn load(t: &Table, time: Option<&String>, value: &str, exog: &[String]) -> Resul
 }
 
 /// Linear interpolation; edges repeat the closest value.
-fn interpolate(v: &mut [f64]) {
+pub(crate) fn interpolate(v: &mut [f64]) {
     let known: Vec<usize> = (0..v.len()).filter(|i| v[*i].is_finite()).collect();
     let (Some(first), Some(last)) = (known.first().copied(), known.last().copied()) else { return };
     let (a, b) = (v[first], v[last]);
@@ -127,7 +128,7 @@ fn civil(ms: i64) -> (i64, i64, i64) {
 }
 
 /// Continues the axis with the usual step, honouring calendar months.
-fn future_axis(x: &[f64], axis: AxisKind, h: usize) -> Vec<f64> {
+pub(crate) fn future_axis(x: &[f64], axis: AxisKind, h: usize) -> Vec<f64> {
     let mut steps: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
     steps.sort_by(f64::total_cmp);
     let step = steps.get(steps.len() / 2).copied().unwrap_or(1.0);
@@ -165,18 +166,18 @@ fn future_axis(x: &[f64], axis: AxisKind, h: usize) -> Vec<f64> {
         .collect()
 }
 
-fn stamp(x: f64, axis: AxisKind) -> Cell {
+pub(crate) fn stamp(x: f64, axis: AxisKind) -> Cell {
     match axis {
         AxisKind::Time => iso_date(x as i64).into(),
         AxisKind::Value => x.into(),
     }
 }
 
-fn line(id: &str, title: &str, axis: AxisKind, series: Vec<LineSeries>, bands: Vec<Band>, points: Vec<PointSet>, markers: Vec<Marker>) -> Chart {
+pub(crate) fn line(id: &str, title: &str, axis: AxisKind, series: Vec<LineSeries>, bands: Vec<Band>, points: Vec<PointSet>, markers: Vec<Marker>) -> Chart {
     Chart::new(id, title, ChartData::Line { series, bands, points, markers, x_axis: axis }).labels(if axis == AxisKind::Time { t!("Fecha") } else { t!("Periodo") }, "")
 }
 
-fn correlogram(id: &str, title: &str, r: &[f64], n: usize) -> Chart {
+pub(crate) fn correlogram(id: &str, title: &str, r: &[f64], n: usize) -> Chart {
     let bound = 1.96 / (n as f64).sqrt();
     Chart::new(
         id,
@@ -375,6 +376,26 @@ pub enum ForecastMethod {
     Ets,
     /// Descomposición MSTL con ETS sobre la serie desestacionalizada.
     MstlEts,
+    /// Media constante de toda la serie.
+    Mean,
+    /// Paseo aleatorio: se repite el último valor.
+    RandomWalk,
+    /// Paseo aleatorio con deriva.
+    Drift,
+    /// Se repite el último ciclo estacional.
+    SeasonalNaive,
+    /// Tendencia lineal.
+    Trend,
+    /// Media de las últimas observaciones (`window`).
+    MovingAverage,
+    /// Suavizado exponencial simple.
+    Exponential,
+    /// Holt: nivel y tendencia.
+    Holt,
+    /// Holt-Winters con estacionalidad aditiva.
+    HoltWinters,
+    /// Holt-Winters con estacionalidad multiplicativa.
+    HoltWintersMultiplicative,
 }
 
 impl ForecastMethod {
@@ -384,7 +405,35 @@ impl ForecastMethod {
             Self::Arima => "ARIMA",
             Self::Ets => "ETS",
             Self::MstlEts => "MSTL + ETS",
+            Self::Mean => t!("Media constante"),
+            Self::RandomWalk => t!("Paseo aleatorio"),
+            Self::Drift => t!("Paseo aleatorio con deriva"),
+            Self::SeasonalNaive => t!("Paseo aleatorio estacional"),
+            Self::Trend => t!("Tendencia lineal"),
+            Self::MovingAverage => t!("Media móvil"),
+            Self::Exponential => t!("Suavizado exponencial simple"),
+            Self::Holt => t!("Holt (nivel y tendencia)"),
+            Self::HoltWinters => t!("Holt-Winters aditivo"),
+            Self::HoltWintersMultiplicative => t!("Holt-Winters multiplicativo"),
         }
+    }
+
+    /// The classic method behind this choice, when it is one of them.
+    fn classic(self, period: Option<usize>, window: Option<usize>) -> Result<Option<Classic>> {
+        let seasonal = || period.ok_or_else(|| StatError::invalid(tf!("{} necesita un periodo estacional; indícalo en los periodos estacionales.", self.label())));
+        Ok(Some(match self {
+            Self::Auto | Self::Arima | Self::Ets | Self::MstlEts => return Ok(None),
+            Self::Mean => Classic::Mean,
+            Self::RandomWalk => Classic::RandomWalk,
+            Self::Drift => Classic::Drift,
+            Self::SeasonalNaive => Classic::SeasonalNaive(seasonal()?),
+            Self::Trend => Classic::Trend,
+            Self::MovingAverage => Classic::MovingAverage(window.or(period).unwrap_or(3)),
+            Self::Exponential => Classic::Exponential,
+            Self::Holt => Classic::Holt,
+            Self::HoltWinters => Classic::HoltWinters { period: seasonal()?, multiplicative: false },
+            Self::HoltWintersMultiplicative => Classic::HoltWinters { period: seasonal()?, multiplicative: true },
+        }))
     }
 }
 
@@ -413,6 +462,9 @@ pub struct ForecastParams {
     /// Órdenes ARIMA; vacío para elegirlos por AICc.
     #[serde(default)]
     pub order: Option<Order>,
+    /// Observaciones de la media móvil; vacío para usar un ciclo completo (o 3).
+    #[serde(default)]
+    pub window: Option<usize>,
     /// Variables explicativas (solo ARIMAX).
     #[serde(default)]
     pub exog: Vec<String>,
@@ -429,6 +481,9 @@ struct Path {
     i95: (Vec<f64>, Vec<f64>),
     arima: Option<arima::ArimaFit>,
     aicc: Option<f64>,
+    parameters: Vec<(&'static str, f64)>,
+    /// Estimated quantities.
+    count: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -451,11 +506,42 @@ fn accuracy(actual: &[f64], predicted: &[f64]) -> Accuracy {
     }
 }
 
+/// One-step errors of a method on the series it was fitted to.
+struct InSample {
+    label: String,
+    count: usize,
+    rmse: f64,
+    mae: f64,
+    mape: f64,
+    /// `ln(MSE) + 2k/n`, comparable between methods that start at different
+    /// observations.
+    aic: f64,
+    bic: f64,
+    whiteness: f64,
+}
+
+fn in_sample(y: &[f64], path: &Path) -> InSample {
+    let (actual, fitted): (Vec<f64>, Vec<f64>) = y.iter().zip(&path.fitted).filter(|(_, f)| f.is_finite()).unzip();
+    let a = accuracy(&actual, &fitted);
+    let e: Vec<f64> = actual.iter().zip(&fitted).map(|(a, b)| a - b).collect();
+    let (n, k) = (e.len() as f64, path.count as f64);
+    let base = 2.0 * a.rmse.ln();
+    let whiteness = if e.len() < 12 { f64::NAN } else { tsa::ljung_box(&e, 10.min(e.len() / 5), 0).p_value };
+    InSample { label: path.label.clone(), count: path.count, rmse: a.rmse, mae: a.mae, mape: a.mape, aic: base + 2.0 * k / n, bic: base + k * n.ln() / n, whiteness }
+}
+
 struct Setup<'a> {
     params: &'a ForecastParams,
     periods: Vec<usize>,
     strength: f64,
     ctx: &'a RunContext,
+}
+
+impl Setup<'_> {
+    /// Cycle used by the methods with a single seasonal pattern.
+    fn cycle(&self) -> Option<usize> {
+        self.periods.iter().copied().filter(|p| *p <= 60).max()
+    }
 }
 
 fn run_method(m: ForecastMethod, y: &[f64], exog: &[Vec<f64>], future: &[Vec<f64>], h: usize, order: Option<Order>, s: &Setup) -> Result<Path> {
@@ -464,7 +550,7 @@ fn run_method(m: ForecastMethod, y: &[f64], exog: &[Vec<f64>], future: &[Vec<f64
             let names = &s.params.exog;
             let fit = match order {
                 Some(o) => arima::fit(y, exog, names, o, o.d + o.sd == 1, s.ctx)?,
-                None => arima::auto(y, exog, names, s.periods.iter().copied().filter(|p| *p <= 60).max().unwrap_or(1), s.strength, s.ctx)?,
+                None => arima::auto(y, exog, names, s.cycle().unwrap_or(1), s.strength, s.ctx)?,
             };
             let f = fit.forecast(h, future)?;
             Ok(Path {
@@ -474,6 +560,8 @@ fn run_method(m: ForecastMethod, y: &[f64], exog: &[Vec<f64>], future: &[Vec<f64
                 i95: f.interval(0.95),
                 mean: f.mean,
                 aicc: Some(fit.aicc),
+                parameters: vec![],
+                count: fit.parameters.len(),
                 arima: Some(fit),
             })
         }
@@ -483,7 +571,12 @@ fn run_method(m: ForecastMethod, y: &[f64], exog: &[Vec<f64>], future: &[Vec<f64
                 return Err(StatError::invalid(t!("MSTL + ETS necesita un periodo estacional; indícalo o usa ETS.")));
             }
             let f = smoothing_forecast(y, &periods, h)?;
-            Ok(Path { label: f.label, fitted: f.fitted, mean: f.mean, i80: (f.low80, f.high80), i95: (f.low95, f.high95), arima: None, aicc: f.aicc })
+            Ok(Path { label: f.label, fitted: f.fitted, mean: f.mean, i80: (f.low80, f.high80), i95: (f.low95, f.high95), arima: None, aicc: f.aicc, parameters: vec![], count: f.count })
+        }
+        m => {
+            let how = m.classic(s.cycle(), s.params.window)?.unwrap_or(Classic::RandomWalk);
+            let f = smoothing::project(y, how, h)?;
+            Ok(Path { label: smoothing::label(how), i80: f.interval(0.80), i95: f.interval(0.95), fitted: f.fitted, mean: f.mean, arima: None, aicc: None, parameters: f.parameters, count: f.count })
         }
     }
 }
@@ -493,6 +586,9 @@ pub fn forecast(t: &Table, p: &ForecastParams, ctx: &RunContext) -> Result<Analy
     let n = s.y.len();
     if p.horizon == 0 || p.horizon > 5_000 {
         return Err(StatError::invalid(t!("El horizonte debe estar entre 1 y 5.000 periodos.")));
+    }
+    if p.window.is_some_and(|w| w == 0 || w > n / 2) {
+        return Err(StatError::invalid(tf!("La media móvil debe usar entre 1 y {} observaciones.", n / 2)));
     }
     if !p.exog.is_empty() && !matches!(p.method, ForecastMethod::Auto | ForecastMethod::Arima) {
         return Err(StatError::invalid(t!("Las variables explicativas solo se admiten con ARIMA (ARIMAX).")));
@@ -513,8 +609,20 @@ pub fn forecast(t: &Table, p: &ForecastParams, ctx: &RunContext) -> Result<Analy
     let cut = |from: usize, to: usize| s.exog.iter().map(|e| e[from..to].to_vec()).collect::<Vec<_>>();
     let candidates = match p.method {
         ForecastMethod::Auto if !p.exog.is_empty() => vec![ForecastMethod::Arima],
-        ForecastMethod::Auto if periods.is_empty() => vec![ForecastMethod::Ets, ForecastMethod::Arima],
-        ForecastMethod::Auto => vec![ForecastMethod::MstlEts, ForecastMethod::Arima, ForecastMethod::Ets],
+        ForecastMethod::Auto => {
+            use ForecastMethod::{Arima, Drift, Ets, Exponential, Holt, HoltWinters, HoltWintersMultiplicative, Mean, MovingAverage, MstlEts, RandomWalk, SeasonalNaive, Trend};
+            let mut all = vec![Ets, Arima, Mean, RandomWalk, Drift, Trend, MovingAverage, Exponential, Holt];
+            if !periods.is_empty() {
+                all.push(MstlEts);
+            }
+            if setup.cycle().is_some() {
+                all.extend([SeasonalNaive, HoltWinters]);
+                if s.y.iter().all(|v| *v > 0.0) {
+                    all.push(HoltWintersMultiplicative);
+                }
+            }
+            all
+        }
         m => vec![m],
     };
     let mut scored: Vec<(ForecastMethod, Path, Accuracy)> = Vec::new();
@@ -535,7 +643,23 @@ pub fn forecast(t: &Table, p: &ForecastParams, ctx: &RunContext) -> Result<Analy
         }
         scored.sort_by(|a, b| a.2.rmse.total_cmp(&b.2.rmse));
     }
-    let method = scored.first().map_or(candidates[0], |b| b.0);
+    // Every method on the whole series, with the ARIMA orders already chosen.
+    let chosen = p.order.or_else(|| scored.iter().find_map(|b| b.1.arima.as_ref()).map(|a| a.order));
+    let mut whole: Vec<(ForecastMethod, InSample)> = Vec::new();
+    if candidates.len() > 1 {
+        ctx.progress(0.7, t!("Comparando métodos"));
+        for m in &candidates {
+            ctx.check()?;
+            match run_method(*m, &s.y, &s.exog, &[], 1, chosen, &setup) {
+                Ok(path) => whole.push((*m, in_sample(&s.y, &path))),
+                Err(StatError::Cancelled) => return Err(StatError::Cancelled),
+                Err(e) if holdout == 0 => failures.push(format!("{}: {e}", m.label())),
+                Err(_) => {}
+            }
+        }
+        whole.sort_by(|a, b| a.1.aic.total_cmp(&b.1.aic));
+    }
+    let method = scored.first().map(|b| b.0).or(whole.first().map(|b| b.0)).unwrap_or(candidates[0]);
     let mut warned = None;
     let future = if p.exog.is_empty() {
         vec![]
@@ -606,6 +730,26 @@ pub fn forecast(t: &Table, p: &ForecastParams, ctx: &RunContext) -> Result<Analy
         table.push(vec!["σ²".into(), a.sigma2.into(), Cell::Null, Cell::Null, Cell::Null]);
         out.tables.push(table);
     }
+    if !f.parameters.is_empty() {
+        let mut table = ResultTable::new("parameters", t!("Parámetros del modelo"), &[(t!("Parámetro"), Nf::Auto), (t!("Estimación"), Nf::Auto)]);
+        f.parameters.iter().for_each(|(name, v)| table.push(vec![(*name).into(), (*v).into()]));
+        out.tables.push(table);
+    }
+    if !whole.is_empty() {
+        let mut table = ResultTable::new(
+            "comparison",
+            t!("Comparación de modelos con toda la serie (previsiones a un periodo)"),
+            &[(t!("Método"), Nf::Auto), ("RMSE", Nf::Auto), ("MAE", Nf::Auto), ("MAPE", Nf::Percent), (t!("Parámetros"), Nf::Integer), ("AIC", Nf::Auto), ("BIC", Nf::Auto), (t!("p de Ljung-Box"), Nf::PValue)],
+        )
+        .section(Section::Validation);
+        for (i, (m, a)) in whole.iter().enumerate() {
+            if *m == method {
+                table.strong.push(i);
+            }
+            table.push(vec![a.label.as_str().into(), a.rmse.into(), a.mae.into(), a.mape.into(), a.count.into(), a.aic.into(), a.bic.into(), a.whiteness.into()]);
+        }
+        out.tables.push(table);
+    }
     if !scored.is_empty() {
         let mut table = ResultTable::new(
             "accuracy",
@@ -659,6 +803,13 @@ pub fn forecast(t: &Table, p: &ForecastParams, ctx: &RunContext) -> Result<Analy
     residual_diagnostics(&mut out, &residuals, f.arima.as_ref().map_or(0, |a| a.order.p + a.order.q + a.order.sp + a.order.sq), periods.first().copied().unwrap_or(1));
     let (a, b) = (f.mean[0], f.mean[p.horizon - 1]);
     out.interpretation.push(tf!("{} pronostica {} para el primer periodo y {} para el último del horizonte (intervalo del 95 %: de {} a {}).", f.label, auto(a), auto(b), auto(f.i95.0[p.horizon - 1]), auto(f.i95.1[p.horizon - 1])));
+    if whole.len() > 1 {
+        out.interpretation.push(if scored.is_empty() {
+            tf!("Se han comparado {} métodos y se ha elegido el de menor AIC.", whole.len())
+        } else {
+            tf!("Se han comparado {} métodos y se ha elegido el de menor RMSE en las observaciones reservadas.", scored.len())
+        });
+    }
     if let Some((_, _, a)) = scored.first() {
         out.interpretation.push(tf!("En las {} observaciones reservadas el error medio absoluto fue {}{}.", holdout, auto(a.mae), if a.mape.is_finite() { tf!(" ({} en términos relativos)", pct(a.mape, 1)) } else { String::new() }));
     }
@@ -674,7 +825,128 @@ pub fn forecast(t: &Table, p: &ForecastParams, ctx: &RunContext) -> Result<Analy
     Ok(out)
 }
 
-fn join_x(last: f64, fx: &[f64]) -> Vec<f64> {
+// ------------------------------------------------------------------ smooth
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Smoother {
+    /// Media de las observaciones de alrededor.
+    #[default]
+    Centred,
+    /// Media de las últimas observaciones.
+    Trailing,
+    /// Media de las últimas observaciones, con más peso a las recientes.
+    Weighted,
+    /// Media ponderada exponencialmente (`alpha`).
+    Exponential,
+    /// Mediana de las observaciones de alrededor: resiste los atípicos.
+    Median,
+    /// Media de Spencer de 15 puntos.
+    Spencer,
+}
+
+fn default_window() -> usize {
+    5
+}
+
+fn default_smoothing() -> f64 {
+    0.3
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SmoothParams {
+    /// Columna de fecha u orden; vacía para usar el orden de las filas.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// Columna numérica de la serie.
+    pub value: String,
+    #[serde(default)]
+    pub method: Smoother,
+    /// Observaciones de cada media.
+    #[serde(default = "default_window")]
+    pub window: usize,
+    /// Peso de la última observación en la media exponencial.
+    #[serde(default = "default_smoothing")]
+    pub alpha: f64,
+}
+
+pub fn smooth(t: &Table, p: &SmoothParams, _ctx: &RunContext) -> Result<AnalysisResult> {
+    let s = load(t, p.time.as_ref(), &p.value, &[])?;
+    let n = s.y.len();
+    let k = p.window;
+    let windowed = !matches!(p.method, Smoother::Exponential | Smoother::Spencer);
+    if windowed && !(2..=n / 2).contains(&k) {
+        return Err(StatError::invalid(tf!("La media móvil debe usar entre 2 y {} observaciones.", n / 2)));
+    }
+    if p.method == Smoother::Median && k % 2 == 0 {
+        return Err(StatError::invalid(t!("La mediana móvil necesita un número impar de observaciones.")));
+    }
+    if p.method == Smoother::Exponential && !(p.alpha > 0.0 && p.alpha <= 1.0) {
+        return Err(StatError::invalid(t!("El peso de la última observación debe ser mayor que 0 y no pasar de 1.")));
+    }
+    if p.method == Smoother::Spencer && n < 20 {
+        return Err(StatError::insufficient(t!("la media de Spencer"), 20, n));
+    }
+    let (name, v) = match p.method {
+        Smoother::Centred => (tf!("Media móvil centrada de {}", k), smoothing::centred(&s.y, k)),
+        Smoother::Trailing => (tf!("Media de las últimas {} observaciones", k), smoothing::trailing(&s.y, &vec![1.0; k])),
+        Smoother::Weighted => (tf!("Media ponderada de las últimas {} observaciones", k), smoothing::trailing(&s.y, &(1..=k).map(|i| i as f64).collect::<Vec<_>>())),
+        Smoother::Exponential => (tf!("Media exponencial con peso {}", num(p.alpha, 2)), smoothing::exponential(&s.y, p.alpha)),
+        Smoother::Median => (tf!("Mediana móvil de {}", k), smoothing::medians(&s.y, k)),
+        Smoother::Spencer => (t!("Media de Spencer de 15 puntos").to_string(), smoothing::weighted(&s.y, &smoothing::SPENCER)),
+    };
+    let kept: Vec<usize> = (0..n).filter(|i| v[*i].is_finite()).collect();
+    let pick = |v: &[f64]| kept.iter().map(|i| v[*i]).collect::<Vec<f64>>();
+    let (x, y, line_y) = (pick(&s.x), pick(&s.y), pick(&v));
+    let rest: Vec<f64> = y.iter().zip(&line_y).map(|(a, b)| a - b).collect();
+    // Size of the steps between neighbours, before and after.
+    let rough = |v: &[f64]| std_dev(&v.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>());
+    let calmer = 1.0 - rough(&line_y) / rough(&y);
+    let mut out = AnalysisResult::new(Module::Models, tf!("Suavizado de {}", p.value));
+    out.subtitle = name.clone();
+    out.metrics = vec![
+        Metric::new("last", t!("Último valor suavizado"), line_y[line_y.len() - 1]),
+        Metric::new("calmer", t!("Reducción de los saltos"), calmer).format(Nf::Percent),
+        Metric::new("rest", t!("Desviación alrededor de la línea"), std_dev(&rest)),
+        Metric::new("n", t!("Observaciones"), n).format(Nf::Integer),
+    ];
+    out.charts.push(line("smooth", t!("Serie y línea suavizada"), s.axis, vec![LineSeries::new(t!("Observado"), &s.x, &s.y), LineSeries::new(&name, &x, &line_y)], vec![], vec![], vec![]));
+    out.charts.push(line("rest", t!("Diferencia entre la serie y la línea"), s.axis, vec![LineSeries::new(t!("Diferencia"), &x, &rest)], vec![], vec![], vec![Marker::y(0.0, "")]));
+    let mut table = ResultTable::new("values", t!("Valores suavizados"), &[(t!("Momento"), Nf::Auto), (t!("Observado"), Nf::Auto), (t!("Suavizado"), Nf::Auto), (t!("Diferencia"), Nf::Auto)]);
+    for i in 0..x.len().min(1_000) {
+        table.push(vec![stamp(x[i], s.axis), y[i].into(), line_y[i].into(), rest[i].into()]);
+    }
+    out.tables.push(table);
+    let period = decompose::detect_periods(&s.y).into_iter().filter(|p| *p <= 60).max();
+    if let (Some(m), true) = (period, matches!(p.method, Smoother::Centred | Smoother::Trailing)) {
+        let whole = k % m == 0;
+        out.assumptions.push(check(
+            "cycle",
+            t!("Ciclos completos en la ventana"),
+            if whole { Status::Ok } else { Status::Warn },
+            if whole {
+                tf!("La ventana cubre ciclos completos de {}, así que la estacionalidad no deforma la línea.", m)
+            } else {
+                tf!("La serie tiene un ciclo de {}: con una ventana múltiplo de {} la línea dejaría de seguir la estacionalidad.", m, m)
+            },
+        ));
+    }
+    out.interpretation.push(if calmer > 0.0 {
+        tf!("La línea reduce un {} los saltos entre observaciones consecutivas.", pct(calmer, 0))
+    } else {
+        t!("La línea no es más suave que la serie: usa una ventana mayor.").to_string()
+    });
+    let (first, last) = (line_y[0], line_y[line_y.len() - 1]);
+    out.interpretation.push(tf!("Va de {} al principio a {} al final.", auto(first), auto(last)));
+    if matches!(p.method, Smoother::Trailing | Smoother::Weighted | Smoother::Exponential) {
+        out.interpretation.push(t!("Solo usa el pasado, así que va con retraso respecto a los cambios de la serie.").into());
+    }
+    out.interpretation.extend(s.notes);
+    out.payload = json!({ "method": p.method, "last": last });
+    Ok(out)
+}
+
+pub(crate) fn join_x(last: f64, fx: &[f64]) -> Vec<f64> {
     std::iter::once(last).chain(fx.iter().copied()).collect()
 }
 
@@ -878,7 +1150,7 @@ mod tests {
     }
 
     fn params(method: ForecastMethod) -> ForecastParams {
-        ForecastParams { time: Some("fecha".into()), value: "y".into(), method, horizon: 12, holdout: Some(12), periods: vec![12], order: None, exog: vec![], future_exog: vec![] }
+        ForecastParams { time: Some("fecha".into()), value: "y".into(), method, horizon: 12, holdout: Some(12), periods: vec![12], order: None, window: None, exog: vec![], future_exog: vec![] }
     }
 
     #[test]

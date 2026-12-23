@@ -95,7 +95,7 @@ struct Regression {
 
 /// `Δy_t` on `y_{t-1}`, `lags` lagged differences and deterministic terms,
 /// skipping the first `skip` differences.
-fn adf_regression(y: &[f64], lags: usize, skip: usize, trend: bool) -> Result<Regression> {
+fn adf_regression(y: &[f64], lags: usize, skip: usize, terms: usize) -> Result<Regression> {
     let dy: Vec<f64> = y.windows(2).map(|w| w[1] - w[0]).collect();
     let target = &dy[skip..];
     let n = target.len();
@@ -103,8 +103,10 @@ fn adf_regression(y: &[f64], lags: usize, skip: usize, trend: bool) -> Result<Re
     for l in 1..=lags {
         cols.push(dy[skip - l..dy.len() - l].to_vec());
     }
-    cols.push(vec![1.0; n]);
-    if trend {
+    if terms > 0 {
+        cols.push(vec![1.0; n]);
+    }
+    if terms > 1 {
         cols.push((1..=n).map(|i| i as f64).collect());
     }
     let x = from_columns(&cols);
@@ -119,6 +121,63 @@ fn adf_regression(y: &[f64], lags: usize, skip: usize, trend: bool) -> Result<Re
     })
 }
 
+/// Dickey-Fuller statistic with the lag chosen by AIC, with `terms`
+/// deterministic terms (0: none, 1: constant, 2: constant and trend).
+fn adf_statistic(y: &[f64], terms: usize) -> Result<(f64, usize)> {
+    let n = y.len();
+    let max = ((12.0 * (n as f64 / 100.0).powf(0.25)).ceil() as usize).min(n / 2 - terms - 1);
+    let mut best = (0, f64::INFINITY);
+    for l in 0..=max {
+        let r = adf_regression(y, l, max, terms)?;
+        if r.aic < best.1 {
+            best = (l, r.aic);
+        }
+    }
+    Ok((adf_regression(y, best.0, best.0, terms)?.t, best.0))
+}
+
+/// Engle-Granger test: unit root in the residuals `e` of the long-run
+/// regression between `series` variables (2 to 6), with a constant.
+/// Null hypothesis: there is no cointegration.
+pub fn engle_granger(e: &[f64], series: usize) -> Result<UnitRoot> {
+    const MAX: [f64; 5] = [0.92, 0.55, 0.61, 0.79, 1.0];
+    const MIN: [f64; 5] = [-18.86, -23.48, -28.07, -25.96, -23.27];
+    const STAR: [f64; 5] = [-2.62, -3.13, -3.47, -3.78, -3.93];
+    const SMALL: [[f64; 3]; 5] = [[2.92, 1.5012, 0.039796], [3.4699, 1.4856, 0.03164], [3.9673, 1.4777, 0.026315], [4.5509, 1.5338, 0.029545], [5.1399, 1.6036, 0.034445]];
+    const LARGE: [[f64; 4]; 5] = [
+        [2.1945, 0.64695, -0.29198, -0.042377],
+        [2.5893, 0.45168, -0.36529, -0.050074],
+        [3.0387, 0.45452, -0.33666, -0.041921],
+        [3.5049, 0.52098, -0.29158, -0.033468],
+        [3.9489, 0.58933, -0.25359, -0.02721],
+    ];
+    // MacKinnon (2010), 1 %, 5 % and 10 %.
+    const CRITICAL: [[[f64; 4]; 3]; 5] = [
+        [[-3.89644, -10.9519, -33.527, 0.0], [-3.33613, -6.1101, -6.823, 0.0], [-3.04445, -4.2412, -2.72, 0.0]],
+        [[-4.29374, -14.4354, -33.195, 47.433], [-3.74066, -8.5632, -10.852, 27.982], [-3.45218, -6.2143, -3.718, 0.0]],
+        [[-4.64332, -18.1031, -37.972, 0.0], [-4.096, -11.2349, -11.175, 0.0], [-3.8102, -8.3931, -4.137, 0.0]],
+        [[-4.95756, -21.8883, -45.142, 0.0], [-4.41519, -14.0405, -12.575, 0.0], [-4.13157, -10.7417, -3.784, 0.0]],
+        [[-5.24568, -25.6688, -57.737, 88.639], [-4.70693, -16.9178, -17.492, 60.007], [-4.42501, -13.1875, -5.104, 27.877]],
+    ];
+    if !(2..=6).contains(&series) {
+        return Err(StatError::invalid(t!("El contraste de cointegración admite entre 2 y 6 series.")));
+    }
+    if e.len() < 20 {
+        return Err(StatError::insufficient(t!("el contraste de cointegración"), 20, e.len()));
+    }
+    let k = series - 2;
+    let (tau, lags) = adf_statistic(e, 0)?;
+    let p_value = if tau > MAX[k] {
+        1.0
+    } else if tau < MIN[k] {
+        0.0
+    } else {
+        norm_cdf(if tau <= STAR[k] { horner(&SMALL[k], tau) } else { horner(&LARGE[k], tau) })
+    };
+    let nobs = (e.len() - 1) as f64;
+    Ok(UnitRoot { statistic: tau, p_value, lags, critical: CRITICAL[k].map(|c| horner(&c, 1.0 / nobs)) })
+}
+
 /// Augmented Dickey-Fuller test with the lag chosen by AIC.
 /// Null hypothesis: the series has a unit root.
 pub fn adf(y: &[f64], trend: bool) -> Result<UnitRoot> {
@@ -127,25 +186,17 @@ pub fn adf(y: &[f64], trend: bool) -> Result<UnitRoot> {
         return Err(StatError::insufficient(t!("el test ADF"), 12, n));
     }
     let terms = 1 + usize::from(trend);
-    let max = ((12.0 * (n as f64 / 100.0).powf(0.25)).ceil() as usize).min(n / 2 - terms - 1);
-    let mut best = (0, f64::INFINITY);
-    for l in 0..=max {
-        let r = adf_regression(y, l, max, trend)?;
-        if r.aic < best.1 {
-            best = (l, r.aic);
-        }
-    }
-    let r = adf_regression(y, best.0, best.0, trend)?;
-    let nobs = (n - 1 - best.0) as f64;
+    let (r, lags) = adf_statistic(y, terms)?;
+    let nobs = (n - 1 - lags) as f64;
     let table: [[f64; 4]; 3] = if trend {
         [[-3.95877, -9.0531, -28.428, -134.155], [-3.41049, -4.3904, -9.036, -45.374], [-3.12705, -2.5856, -3.925, -22.380]]
     } else {
         [[-3.43035, -6.5393, -16.786, -79.433], [-2.86154, -2.8903, -4.234, -40.040], [-2.56677, -1.5384, -2.809, 0.0]]
     };
     Ok(UnitRoot {
-        statistic: r.t,
-        p_value: mackinnon_p(r.t, trend),
-        lags: best.0,
+        statistic: r,
+        p_value: mackinnon_p(r, trend),
+        lags,
         critical: table.map(|c| horner(&c, 1.0 / nobs)),
     })
 }

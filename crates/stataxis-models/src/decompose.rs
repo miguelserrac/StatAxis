@@ -29,6 +29,8 @@ pub struct SmoothingForecast {
     pub low95: Vec<f64>,
     pub high95: Vec<f64>,
     pub aicc: Option<f64>,
+    /// Estimated quantities.
+    pub count: usize,
 }
 
 fn model_err(context: &'static str) -> impl Fn(String) -> StatError {
@@ -92,7 +94,7 @@ pub fn smoothing_forecast(y: &[f64], periods: &[usize], horizon: usize) -> Resul
     // Additive errors allow any affine rescaling.
     let z: Vec<f64> = y.iter().map(|v| (v - level) / scale).collect();
     let ets = || AutoETS::new(1, "AZN").map_err(|e| model_err("ETS")(e.to_string()));
-    let collect = |f80: augurs::Forecast, f95: augurs::Forecast, fitted: augurs::Forecast, label: String, aicc: Option<f64>| {
+    let collect = |f80: augurs::Forecast, f95: augurs::Forecast, fitted: augurs::Forecast, label: String, aicc: Option<f64>, count: usize| {
         let back = |v: &[f64]| v.iter().map(|x| level + scale * x).collect::<Vec<_>>();
         let (Some(i80), Some(i95)) = (&f80.intervals, &f95.intervals) else {
             return Err(StatError::Internal(t!("ETS no devolvió intervalos").into()));
@@ -106,6 +108,7 @@ pub fn smoothing_forecast(y: &[f64], periods: &[usize], horizon: usize) -> Resul
             low95: back(&i95.lower),
             high95: back(&i95.upper),
             aicc,
+            count,
         })
     };
     if periods.is_empty() {
@@ -113,16 +116,20 @@ pub fn smoothing_forecast(y: &[f64], periods: &[usize], horizon: usize) -> Resul
         let p = |l| fit.predict(horizon, l).map_err(|e| model_err("ETS")(e.to_string()));
         let inside = fit.predict_in_sample(None).map_err(|e| model_err("ETS")(e.to_string()))?;
         let damped = if fit.model().damped() { t!(" con tendencia amortiguada") } else { "" };
-        let trend = if fit.model().model_type().trend.included() { "A" } else { "N" };
-        collect(p(0.80)?, p(0.95)?, inside, format!("ETS(A,{trend},N){damped}"), Some(fit.model().aicc()))
+        let sloped = fit.model().model_type().trend.included();
+        let trend = if sloped { "A" } else { "N" };
+        let count = 2 + 2 * usize::from(sloped) + usize::from(fit.model().damped());
+        collect(p(0.80)?, p(0.95)?, inside, format!("ETS(A,{trend},N){damped}"), Some(fit.model().aicc()), count)
     } else {
         let label = tf!("MSTL + ETS (periodos {})", periods.iter().map(usize::to_string).collect::<Vec<_>>().join(", "));
+        // A level and a slope with their weights, and one value per season.
+        let count = 4 + periods.iter().map(|p| p - 1).sum::<usize>();
         let fit = MSTLModel::new(periods, ets()?.into_trend_model())
             .fit(&z)
             .map_err(|e| model_err("MSTL + ETS")(e.to_string()))?;
         let p = |l| fit.predict(horizon, l).map_err(|e| model_err("MSTL + ETS")(e.to_string()));
         let inside = fit.predict_in_sample(None).map_err(|e| model_err("MSTL + ETS")(e.to_string()))?;
-        collect(p(0.80)?, p(0.95)?, inside, label, None)
+        collect(p(0.80)?, p(0.95)?, inside, label, None, count)
     }
 }
 

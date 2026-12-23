@@ -79,6 +79,15 @@ const dateOf = (d: DatasetInfo | null) => d?.columns.find((c) => c.kind === "dat
 
 const alpha = (): Field => ({ key: "alpha", label: t("Significación (α)"), type: "number", min: 0.001, max: 0.5, step: 0.01 });
 const group = (): Field => ({ key: "group", label: t("Agrupar por"), type: "column", accept: "any", optional: true });
+const changeOf = (): Field => ({ key: "change", label: t("Usar las series"), type: "select", options: [["none", t("Tal como están")], ["diff", t("En diferencias")], ["log_diff", t("En crecimiento relativo")]], help: t("Las series con tendencia necesitan diferencias.") });
+const lagsOf = (): Field => ({ key: "lags", label: t("Retardos"), type: "number", integer: true, min: 1, max: 24, optional: true, placeholder: t("Los de menor AIC") });
+/** Consumption explained by the rest when the names say so; otherwise the last measure. */
+const econ = (d: DatasetInfo | null) => {
+  const all = quantities(d);
+  const y = all.find((n) => /^(consumo|consumption|ventas|sales|y$)/i.test(n)) ?? all.at(-1);
+  return y ? [y, ...all.filter((n) => n !== y)] : [];
+};
+const seriesOf = (d: DatasetInfo | null, most: number) => quantities(d).slice(0, most);
 const time = (): Field => ({ key: "time", label: t("Fecha u orden"), type: "column", accept: "date", optional: true, help: t("Vacío: se usa el orden de las filas.") });
 
 const colour = (): Field => ({ key: "group", label: t("Colorear por"), type: "column", accept: "any", optional: true });
@@ -712,14 +721,66 @@ localized(() => {
       fields: [
         { key: "value", label: t("Serie"), type: "column", accept: "number" },
         time(),
-        { key: "method", label: t("Método"), type: "select", options: [["auto", t("Mejor en validación")], ["arima", "ARIMA / SARIMA"], ["ets", t("Suavizado exponencial (ETS)")], ["mstl_ets", "MSTL + ETS"]] },
+        { key: "method", label: t("Método"), type: "select", options: [["auto", t("Mejor en validación")], ["arima", "ARIMA / SARIMA"], ["ets", t("Suavizado exponencial (ETS)")], ["mstl_ets", "MSTL + ETS"], ["random_walk", t("Paseo aleatorio")], ["drift", t("Paseo aleatorio con deriva")], ["seasonal_naive", t("Paseo aleatorio estacional")], ["mean", t("Media constante")], ["trend", t("Tendencia lineal")], ["moving_average", t("Media móvil")], ["exponential", t("Suavizado exponencial simple")], ["holt", t("Holt (nivel y tendencia)")], ["holt_winters", t("Holt-Winters aditivo")], ["holt_winters_multiplicative", t("Holt-Winters multiplicativo")]] },
+        { key: "window", label: t("Observaciones de la media"), type: "number", integer: true, min: 1, optional: true, placeholder: t("Un ciclo, o 3"), when: (p) => ["auto", "moving_average"].includes(p.method) },
         { key: "horizon", label: t("Periodos futuros"), type: "number", integer: true, min: 1, max: 1000 },
         { key: "holdout", label: t("Reservar para validar"), type: "number", integer: true, min: 0, max: 365, slider: true, optional: true, placeholder: t("Automático") },
         { key: "periods", label: t("Periodos estacionales"), type: "numbers", placeholder: t("Detectar") },
         { key: "order", label: t("Órdenes ARIMA"), type: "order", when: (p) => p.method === "arima" },
         { key: "exog", label: t("Variables explicativas (ARIMAX)"), type: "columns", accept: "number", when: (p) => p.method === "arima" },
       ],
-      defaults: (d) => ({ value: measures(d)[0] ?? "", time: dateOf(d), method: "auto", horizon: 30, holdout: null, periods: [], order: null, exog: [], future_exog: [] }),
+      defaults: (d) => ({ value: measures(d)[0] ?? "", time: dateOf(d), method: "auto", window: null, horizon: 30, holdout: null, periods: [], order: null, exog: [], future_exog: [] }),
+    },
+    "models.smoothing": {
+      kind: "models.smoothing",
+      fields: [
+        { key: "value", label: t("Serie"), type: "column", accept: "number" },
+        time(),
+        { key: "method", label: t("Media"), type: "select", options: [["centred", t("Centrada")], ["trailing", t("De las últimas observaciones")], ["weighted", t("Ponderada, con más peso a las recientes")], ["exponential", t("Exponencial")], ["median", t("Mediana (resiste atípicos)")], ["spencer", t("Spencer de 15 puntos")]] },
+        { key: "window", label: t("Observaciones de la media"), type: "number", integer: true, min: 2, when: (p) => !["exponential", "spencer"].includes(p.method) },
+        { key: "alpha", label: t("Peso de la última observación"), type: "number", min: 0.01, max: 1, step: 0.01, slider: true, when: (p) => p.method === "exponential" },
+      ],
+      defaults: (d) => ({ value: measures(d)[0] ?? "", time: dateOf(d), method: "centred", window: 5, alpha: 0.3 }),
+    },
+    "models.regression_tests": {
+      kind: "models.regression_tests",
+      fields: [
+        { key: "formula", label: t("Fórmula"), type: "formula" },
+        time(),
+        { key: "lags", label: t("Retardos de la autocorrelación"), type: "number", integer: true, min: 1, optional: true, placeholder: t("Automático") },
+        { key: "break_at", label: t("Posible ruptura (Chow)"), type: "text", optional: true, placeholder: "2008-01-01", help: t("Primer momento de la segunda parte: una fecha, un valor de la columna de orden o una posición.") },
+        { key: "group", label: t("O comparar dos grupos (Chow)"), type: "column", accept: "any", optional: true, when: (p) => !p.break_at },
+      ],
+      defaults: (d) => {
+        const [y, ...x] = econ(d);
+        return { formula: y ? `${quoted(y)} ~ ${x.slice(0, 3).map(quoted).join(" + ") || "1"}` : "", time: dateOf(d), lags: null, break_at: null, group: null };
+      },
+    },
+    "models.granger": {
+      kind: "models.granger",
+      fields: [{ key: "columns", label: t("Series"), type: "columns", accept: "number" }, time(), changeOf(), lagsOf()],
+      defaults: (d) => ({ columns: seriesOf(d, 4), time: dateOf(d), change: "diff", lags: null }),
+    },
+    "models.cointegration": {
+      kind: "models.cointegration",
+      fields: [
+        { key: "columns", label: t("Series"), type: "columns", accept: "number", help: t("La primera es la que se explica a largo plazo.") },
+        time(),
+        { key: "log", label: t("Usar logaritmos"), type: "toggle", ribbon: true, help: t("Los coeficientes pasan a ser elasticidades.") },
+        lagsOf(),
+      ],
+      defaults: (d) => ({ columns: seriesOf(d, 2), time: dateOf(d), log: false, lags: null }),
+    },
+    "models.var": {
+      kind: "models.var",
+      fields: [
+        { key: "columns", label: t("Series"), type: "columns", accept: "number", help: t("En orden: primero las que reaccionan más despacio.") },
+        time(),
+        changeOf(),
+        lagsOf(),
+        { key: "horizon", label: t("Periodos futuros"), type: "number", integer: true, min: 1, max: 60 },
+      ],
+      defaults: (d) => ({ columns: seriesOf(d, 3), time: dateOf(d), change: "diff", lags: null, horizon: 12 }),
     },
     "models.garch": {
       kind: "models.garch",
@@ -962,9 +1023,24 @@ localized(() => {
       {
         label: t("Series temporales"),
         items: [
-          { label: t("Descomponer"), icon: Layers, kind: "models.decompose" },
+          {
+            label: t("Explorar"), icon: Layers, kind: "models.decompose",
+            menu: [
+              { label: t("Descomponer"), icon: Layers, kind: "models.decompose" },
+              { label: t("Medias móviles"), icon: Spline, kind: "models.smoothing" },
+            ],
+          },
           { label: t("Pronóstico"), icon: LineChart, kind: "models.forecast" },
           { label: t("Volatilidad"), icon: Waves, kind: "models.garch" },
+          {
+            label: t("Econometría"), icon: Network, kind: "models.regression_tests",
+            menu: [
+              { label: t("Contrastes (White, Chow, RESET)"), icon: ListChecks, kind: "models.regression_tests" },
+              { label: t("Causalidad de Granger"), icon: Network, kind: "models.granger" },
+              { label: t("Cointegración"), icon: Link2, kind: "models.cointegration" },
+              { label: t("Varias series (VAR)"), icon: Waves, kind: "models.var" },
+            ],
+          },
         ],
       },
     ],
@@ -1052,6 +1128,11 @@ localized(() => {
     "business.goal_seek": t("Buscar objetivo"),
     "business.sensitivity": t("Tabla de sensibilidad"),
     "models.garch": t("Volatilidad GARCH"),
+    "models.smoothing": t("Medias móviles"),
+    "models.regression_tests": t("Contrastes de la regresión"),
+    "models.granger": t("Causalidad de Granger"),
+    "models.cointegration": t("Cointegración"),
+    "models.var": t("Modelo VAR"),
     "risk.monte_carlo": t("Simulación de Monte Carlo"),
     "optim.linear": t("Modelo lineal y entero"),
     "optim.scenarios": t("Escenarios"),

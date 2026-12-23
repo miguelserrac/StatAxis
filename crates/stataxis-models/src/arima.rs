@@ -97,6 +97,8 @@ pub struct ArimaFit {
     ar: Vec<f64>,
     ma: Vec<f64>,
     state: Vec<f64>,
+    /// Some root is practically on the unit circle.
+    edge: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -119,6 +121,9 @@ impl ForecastPath {
 fn stationary(u: &[f64]) -> Vec<f64> {
     let mut phi: Vec<f64> = Vec::with_capacity(u.len());
     for v in u {
+        // A root on the unit circle would send the value to infinity and the
+        // search would follow it for ever: 1000 already means 0.9999995.
+        let v = v.clamp(-1e3, 1e3);
         let r = v / (1.0 + v * v).sqrt();
         let prev = phi.clone();
         let m = prev.len();
@@ -128,6 +133,17 @@ fn stationary(u: &[f64]) -> Vec<f64> {
         phi.push(r);
     }
     phi
+}
+
+/// Added to the criterion of the models that are the last resort.
+const LAST: f64 = 1e9;
+
+/// Whether some root is practically on the unit circle. Such models are
+/// usually redundant (an AR and a MA factor that cancel out), so the
+/// automatic choice only takes them when there is nothing else.
+fn on_the_edge(u: &[f64]) -> bool {
+    // Partial autocorrelation above 0.995.
+    u.iter().any(|v| v.abs() > 10.0)
 }
 
 /// Step-down recursion: true when all partial autocorrelations are below one.
@@ -485,6 +501,7 @@ fn fit_with(
         return Err(StatError::NotConverged(order.label()));
     }
     let u = best.x;
+    let edge = on_the_edge(&u);
     let v = natural(&order, &u);
     let e = evaluate(&order, &v, &cols).ok_or_else(|| StatError::NotConverged(order.label()))?;
     let nw = w.len() as f64;
@@ -540,6 +557,7 @@ fn fit_with(
         ar: model.ar,
         ma: model.ma,
         state,
+        edge,
     })
 }
 
@@ -656,7 +674,7 @@ pub fn auto(y: &[f64], exog: &[Vec<f64>], names: &[String], period: usize, seaso
             .map(|o| {
                 let p = Prepared::new(y, exog, o, drift)?;
                 let r = p.conditional(o, ctx).ok_or_else(|| StatError::NotConverged(o.label()))?;
-                Ok(p.aicc(-r.value * p.w.len() as f64))
+                Ok(p.aicc(-r.value * p.w.len() as f64) + if on_the_edge(&r.x) { LAST } else { 0.0 })
             })
             .collect();
         ctx.check()?;
@@ -685,12 +703,13 @@ pub fn auto(y: &[f64], exog: &[Vec<f64>], names: &[String], period: usize, seaso
         }
     }
     // The finalists are compared with the exact likelihood.
-    let finalists: Vec<Result<ArimaFit>> = scores.par_iter().take(3).map(|(o, _)| fit_with(y, exog, names, *o, drift, 300, false, ctx)).collect();
+    let finalists: Vec<Result<ArimaFit>> = scores.par_iter().take(4).map(|(o, _)| fit_with(y, exog, names, *o, drift, 300, false, ctx)).collect();
     ctx.check()?;
+    let rank = |f: &ArimaFit| f.aicc + if f.edge { LAST } else { 0.0 };
     let mut best: Option<ArimaFit> = None;
     for f in finalists {
         match f {
-            Ok(f) if f.aicc.is_finite() && best.as_ref().is_none_or(|b| f.aicc < b.aicc - 1e-6) => best = Some(f),
+            Ok(f) if f.aicc.is_finite() && best.as_ref().is_none_or(|b| rank(&f) < rank(b) - 1e-6) => best = Some(f),
             Ok(_) => {}
             Err(e) => last_error = Some(e),
         }
