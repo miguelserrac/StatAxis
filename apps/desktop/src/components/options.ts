@@ -166,9 +166,9 @@ function padX(d: Data<"line">): Any {
   return e && e[0] < e[1] ? { min: e[0], max: e[1], ...INNER } : {};
 }
 
-function scatterOf(p: Palette, s: PointSet, color: string, size: number): Any {
+function scatterOf(p: Palette, s: PointSet, color: string, size: number, named = false): Any {
   const n = s.x.length;
-  return { type: "scatter", name: s.name, data: pairs(s), symbolSize: n > 1500 ? 4 : size, large: n > 3000, largeThreshold: 3000, itemStyle: { color, opacity: n > 400 ? 0.55 : 0.85, borderColor: p.surface, borderWidth: n > 400 ? 0 : 0.75 }, z: 3 };
+  return { type: "scatter", name: s.name, label: { show: named, position: "right", distance: 4, color: p.ink2, fontSize: 10.5, formatter: (e: Any) => s.labels?.[e.dataIndex] ?? "" }, labelLayout: { hideOverlap: true }, data: pairs(s), symbolSize: n > 1500 ? 4 : size, large: n > 3000, largeThreshold: 3000, itemStyle: { color, opacity: n > 400 ? 0.55 : 0.85, borderColor: p.surface, borderWidth: n > 400 ? 0 : 0.75 }, z: 3 };
 }
 function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
   const pointsX = extent(d.points.flatMap((s) => s.x)), pointsY = extent(d.points.flatMap((s) => s.y));
@@ -176,12 +176,16 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
   const longest = Math.max(1e-12, ...d.vectors.flatMap((v) => v.x.map((x, i) => Math.hypot(x ?? 0, v.y[i] ?? 0))));
   const tips = d.vectors.map((v) => [((v.x[v.x.length - 1] ?? 0) / longest) * reach, ((v.y[v.y.length - 1] ?? 0) / longest) * reach]);
   const all = (k: "x" | "y") => padded(extent([...d.points.flatMap((s) => s[k]), ...d.lines.flatMap((s) => s[k]), ...tips.map((t) => t[k === "x" ? 0 : 1]), ...d.markers.filter((m) => m.axis === k).map((m) => m.value)]));
+  // Scales that are not linear bring their own marks.
+  const marks = c.y_ticks ?? [];
+  const y = marks.length ? { min: Math.min(marks[0].value, pointsY?.[0] ?? 0) - 0.1, max: Math.max(marks[marks.length - 1].value, pointsY?.[1] ?? 0) + 0.1, splitLine: { show: false }, axisLabel: { color: p.ink3, fontSize: 10.5, fontFamily: MONO, customValues: marks.map((m) => m.value), formatter: (v: number) => marks.find((m) => Math.abs(m.value - v) < 1e-9)?.label ?? "" } } : all("y");
   const o = {
     ...base(p), ...legend(p, [...d.points.map((s) => s.name), ...d.lines.map((l) => l.name), ...d.bands.map((b) => b.name)]),
-    xAxis: valueAxis(p, c.x_label, false, all("x")), yAxis: valueAxis(p, c.y_label, true, all("y")),
+    xAxis: valueAxis(p, c.x_label, false, all("x")), yAxis: valueAxis(p, c.y_label, true, y),
     series: [
+      ...(marks.length ? [{ type: "line", data: [], silent: true, markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, lineStyle: { color: p.line, type: "solid", width: 1 }, data: marks.map((m) => ({ yAxis: m.value })) } }] : []),
       ...d.bands.map((b) => bandOf(b, p.ink3, 0.18)),
-      ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8), ...(i === 0 ? markLines(p, d.markers) : {}) })),
+      ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8, i > 0 && s.x.length <= 20 && Boolean(s.labels?.length)), ...(i === 0 ? markLines(p, d.markers) : {}) })),
       ...d.lines.map((l, i) => ({ ...lineOf(l, d.points.length + i < 2 ? p.series[1] : p.ink2), tooltip: { show: false } })),
       ...(d.vectors.length
         ? [{
@@ -200,7 +204,12 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
         : []),
     ],
   } as Any;
-  o.tooltip = { ...o.tooltip, trigger: "item", formatter: (e: Any) => (e.seriesType === "scatter" ? (e.seriesName && d.points.length > 1 ? `<b>${escape(e.seriesName)}</b>` : "") + row(c.x_label || "x", auto(e.value[0])) + row(c.y_label || "y", auto(e.value[1])) : "") };
+  o.tooltip = { ...o.tooltip, trigger: "item", formatter: (e: Any) => {
+    if (e.seriesType !== "scatter") return "";
+    const name = d.points.find((s) => s.name === e.seriesName)?.labels?.[e.dataIndex];
+    const head = [d.points.length > 1 ? e.seriesName : "", name].filter(Boolean).join(" · ");
+    return (head ? `<b>${escape(head)}</b>` : "") + row(c.x_label || "x", auto(e.value[0])) + (marks.length ? "" : row(c.y_label || "y", auto(e.value[1])));
+  } };
   return o;
 }
 
@@ -240,6 +249,42 @@ function box(c: Chart, d: Data<"box">, p: Palette): Any {
       const g = d.groups[e.seriesType === "boxplot" ? e.dataIndex : e.value[0]];
       if (e.seriesName === t("Atípicos")) return row(t("Atípico"), auto(e.value[1]));
       return `<b>${escape(g.name)}</b>` + ([[t("Media"), g.mean], [t("Bigote superior"), g.high], ["Q3", g.q3], [t("Mediana"), g.median], ["Q1", g.q1], [t("Bigote inferior"), g.low]] as [string, number][]).map(([k, v]) => row(k, auto(v))).join("");
+    },
+  };
+  return o;
+}
+
+/** Means with their intervals; the series are set apart within each category. */
+function means(c: Chart, d: Data<"means">, p: Palette): Any {
+  const n = d.categories.length;
+  const gap = Math.min(0.5 / Math.max(1, d.series.length), 0.08);
+  const at = (i: number, k: number) => i + (k - (d.series.length - 1) / 2) * gap;
+  const names = d.series.map((s) => s.name);
+  const o = {
+    ...base(p), ...legend(p, names),
+    xAxis: {
+      ...valueAxis(p, c.x_label, false, { min: -0.5, max: n - 0.5 }), splitLine: { show: false },
+      axisLabel: { color: p.ink2, fontSize: 11, hideOverlap: true, width: 130, overflow: "truncate", customValues: d.categories.map((_, i) => i), formatter: (v: number) => d.categories[Math.round(v)] ?? "" },
+    },
+    yAxis: valueAxis(p, c.y_label, true, padded(extent(d.series.flatMap((s) => [...s.mean, ...s.low, ...s.high])))),
+    series: d.series.flatMap((s, k) => [
+      { type: "line", name: s.name, data: s.mean.map((m, i) => [at(i, k), m]), symbol: "circle", symbolSize: 7, showSymbol: true, itemStyle: { color: seriesColor(p, k) }, lineStyle: { color: seriesColor(p, k), width: 1.75 }, z: 4 },
+      {
+        type: "custom", name: s.name, silent: true, z: 3, itemStyle: { color: seriesColor(p, k) }, data: s.mean.map((_, i) => [at(i, k), s.low[i], s.high[i]]).filter((v) => v[1] !== null && v[2] !== null), encode: { x: 0, y: [1, 2] },
+        renderItem: (_: unknown, api: Any) => {
+          const a = api.coord([api.value(0), api.value(1)]), b = api.coord([api.value(0), api.value(2)]);
+          const line = (x1: number, y1: number, x2: number, y2: number) => ({ type: "line", shape: { x1, y1, x2, y2 }, style: { stroke: seriesColor(p, k), lineWidth: 1.5 } });
+          return { type: "group", children: [line(a[0], a[1], b[0], b[1]), line(a[0] - 4, a[1], a[0] + 4, a[1]), line(b[0] - 4, b[1], b[0] + 4, b[1])] };
+        },
+      },
+    ]),
+  } as Any;
+  o.tooltip = {
+    ...o.tooltip, trigger: "item",
+    formatter: (e: Any) => {
+      if (e.seriesType !== "line") return "";
+      const s = d.series[Math.floor(e.seriesIndex / 2)], i = e.dataIndex;
+      return `<b>${escape([d.categories[i], s.name && (d.legend ? `${d.legend} = ${s.name}` : s.name)].filter(Boolean).join(" · "))}</b>` + row(t("Media"), auto(s.mean[i] ?? NaN)) + (s.low[i] === null ? "" : row(t("Intervalo"), t("{} a {}", auto(s.low[i]!), auto(s.high[i] ?? NaN))));
     },
   };
   return o;
@@ -337,6 +382,8 @@ export function toOption(c: Chart, p: Palette): EChartsCoreOption {
       return withHeader(bars(c, d, p), d.markers);
     case "box":
       return box(c, d, p);
+    case "means":
+      return withHeader(means(c, d, p));
     case "heatmap":
       return heatmap(d, p);
     case "dendrogram":

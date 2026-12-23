@@ -1,6 +1,6 @@
 //! Tail probabilities and quantiles of the reference distributions.
 
-use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, StudentsT};
+use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Gamma, StudentsT};
 use statrs::function::erf::{erfc, erfc_inv};
 use std::f64::consts::{PI, SQRT_2};
 
@@ -48,6 +48,15 @@ pub fn chi2_sf(x: f64, df: f64) -> f64 {
         return f64::NAN;
     }
     ChiSquared::new(df).map_or(f64::NAN, |d| d.sf(x.max(0.0)))
+}
+
+pub fn chi2_quantile(p: f64, df: f64) -> f64 {
+    Gamma::new(df / 2.0, 1.0).map_or(f64::NAN, |g| 2.0 * g.inverse_cdf(p))
+}
+
+/// Value exceeded with probability `alpha`.
+pub fn f_critical(alpha: f64, d1: f64, d2: f64) -> f64 {
+    crate::fit::Distribution::F { df1: d1, df2: d2 }.quantile(1.0 - alpha)
 }
 
 /// Asymptotic Kolmogorov distribution with Stephens' small-sample correction.

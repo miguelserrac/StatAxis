@@ -5,7 +5,7 @@ use stataxis_core::format::{self, pct};
 use stataxis_core::i18n::local;
 use stataxis_core::t;
 use stataxis_core::table::iso_date;
-use stataxis_core::{AxisKind, Band, BarSeries, Chart, ChartData, LineSeries, LineStyle, Marker, MarkerAxis, PointSet};
+use stataxis_core::{AxisKind, Band, BarSeries, Chart, ChartData, LineSeries, LineStyle, Marker, MarkerAxis, MeanSeries, PointSet, Tick};
 use std::fmt::Write;
 
 const W: f64 = 720.0;
@@ -129,9 +129,21 @@ impl Plot {
             self.text(self.left - 6.0, y + 3.5, "end", &tick_label(t));
         }
     }
+    /// Written marks instead of round values, as in probability paper.
+    fn y_marks(&mut self, marks: &[Tick]) {
+        let (lo, hi) = self.y;
+        for t in marks.iter().filter(|t| t.value >= lo && t.value <= hi) {
+            let y = self.py(t.value);
+            self.line(self.left, y, self.right, y, r#"class="grid""#);
+            self.text(self.left - 6.0, y + 3.5, "end", &t.label);
+        }
+    }
+    fn x_axis_line(&mut self) {
+        self.line(self.left, self.bottom, self.right, self.bottom, r#"class="axis""#);
+    }
     fn x_axis(&mut self, kind: AxisKind) {
         let base = self.bottom;
-        self.line(self.left, base, self.right, base, r#"class="axis""#);
+        self.x_axis_line();
         let marks = match kind {
             AxisKind::Value => ticks(self.x.0, self.x.1, 7),
             AxisKind::Time => (0..6).map(|i| self.x.0 + (self.x.1 - self.x.0) * (i as f64 + 0.5) / 6.0).collect(),
@@ -251,10 +263,11 @@ impl Legend {
 pub fn render(c: &Chart) -> String {
     let (body, height, legend) = match &c.data {
         ChartData::Histogram { edges, counts, lines, markers } => histogram(edges, counts, lines, markers),
-        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis),
-        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value),
+        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks),
+        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks),
         ChartData::Bar { categories, series, horizontal, stacked, markers, lines } => bars(categories, series, lines, markers, *horizontal, *stacked),
         ChartData::Box { groups } => boxes(groups),
+        ChartData::Means { categories, series, .. } => means(categories, series),
         ChartData::Heatmap { x, y, values, min, max } => heatmap(x, y, values, *min, *max),
         ChartData::Dendrogram { labels, merges, cut } => dendrogram(labels, merges, *cut),
         ChartData::Graph { nodes, edges } => graph(nodes, edges),
@@ -317,7 +330,7 @@ fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Mar
     (p.out, 300.0, legend)
 }
 
-fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind) -> Drawn {
+fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick]) -> Drawn {
     let (mut x, mut y) = (Range::default(), Range::default());
     for s in points.iter().chain(vectors) {
         x.all(&s.x);
@@ -336,7 +349,11 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     }
     markers.iter().filter(|m| m.axis == MarkerAxis::Y).for_each(|m| y.add(m.value));
     let mut p = Plot::new(x.padded(if points.is_empty() { 0.0 } else { 0.03 }), y.padded(0.05), 320.0);
-    p.y_axis();
+    if y_marks.is_empty() {
+        p.y_axis();
+    } else {
+        p.y_marks(y_marks);
+    }
     for (i, b) in bands.iter().enumerate() {
         p.band(b, i);
     }
@@ -344,6 +361,14 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     let line_color = |i: usize| if points.is_empty() { i } else { first_line + i };
     for (i, s) in points.iter().enumerate() {
         p.points(s, i, if s.x.len() == 1 { 5.0 } else { 2.6 });
+        // Only the few points that were singled out carry their name.
+        if i > 0 && s.x.len() <= 20 {
+            for ((x, y), name) in s.x.iter().zip(&s.y).zip(&s.labels) {
+                let (px, py) = (p.px(*x), p.py(*y));
+                let (anchor, dx) = if px > W * 0.75 { ("end", -6.0) } else { ("start", 6.0) };
+                p.text(px + dx, py + 3.5, anchor, &short(name, 16));
+            }
+        }
     }
     for (i, s) in lines.iter().enumerate() {
         p.series(s, line_color(i));
@@ -469,11 +494,44 @@ fn boxes(groups: &[stataxis_core::BoxGroup]) -> Drawn {
             c - half, c + half, c - half, color(0), color(0), c - half, c + half, color(0)
         );
         let x = i as f64 + 0.5;
-        p.points(&PointSet { name: String::new(), x: vec![x; g.outliers.len()], y: g.outliers.clone() }, 1, 2.2);
-        p.points(&PointSet { name: String::new(), x: vec![x], y: vec![g.mean] }, 2, 3.0);
+        p.points(&PointSet { name: String::new(), x: vec![x; g.outliers.len()], y: g.outliers.clone(), labels: vec![] }, 1, 2.2);
+        p.points(&PointSet { name: String::new(), x: vec![x], y: vec![g.mean], labels: vec![] }, 2, 3.0);
         p.text(c, p.bottom + 15.0, "middle", &short(&g.name, (110 / groups.len().max(1)).max(4)));
     }
     (p.out, 300.0, vec![(t!("Mediana y cuartiles").into(), color(0)), (t!("Atípicos").into(), color(1)), (t!("Media").into(), color(2))])
+}
+
+/// Means joined by lines with their interval at every category.
+fn means(categories: &[String], series: &[MeanSeries]) -> Drawn {
+    let n = categories.len();
+    let mut y = Range::default();
+    for s in series {
+        [&s.mean, &s.low, &s.high].into_iter().for_each(|v| y.all(v));
+    }
+    let mut p = Plot::new((0.0, n.max(1) as f64), y.padded(0.05), 300.0);
+    p.y_axis();
+    p.x_axis_line();
+    let shown = &series[..series.len().min(12)];
+    // Series sharing a category are set apart so that their bars do not overlap.
+    let gap = (0.5 / shown.len().max(1) as f64).min(0.08);
+    for (k, s) in shown.iter().enumerate() {
+        let shift = (k as f64 - (shown.len() as f64 - 1.0) / 2.0) * gap;
+        let at = |i: usize| i as f64 + 0.5 + shift;
+        let line: Vec<(f64, f64)> = s.mean.iter().enumerate().map(|(i, m)| (p.px(at(i)), p.py(*m))).collect();
+        p.path(line.into_iter(), &format!(r#"stroke="{}" stroke-width="1.4""#, color(k)));
+        let mut d = String::new();
+        for i in (0..n).filter(|i| s.low[*i].is_finite() && s.high[*i].is_finite()) {
+            let (x, a, b) = (p.px(at(i)), p.py(s.low[i]), p.py(s.high[i]));
+            let _ = write!(d, "M{x:.1} {a:.1}V{b:.1}M{:.1} {a:.1}h8M{:.1} {b:.1}h8", x - 4.0, x - 4.0);
+        }
+        let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="1.6"/>"#, color(k));
+        p.points(&PointSet { name: String::new(), x: (0..n).map(at).collect(), y: s.mean.clone(), labels: vec![] }, k, 3.2);
+    }
+    let every = n.div_ceil(16).max(1);
+    for (i, c) in categories.iter().enumerate().step_by(every) {
+        p.text(p.px(i as f64 + 0.5), p.bottom + 15.0, "middle", &short(c, (110 * every / n.max(1)).clamp(4, 30)));
+    }
+    (p.out, 300.0, shown.iter().enumerate().map(|(i, s)| (s.name.clone(), color(i))).collect())
 }
 
 fn heatmap(x: &[String], y: &[String], values: &[Vec<f64>], min: f64, max: f64) -> Drawn {

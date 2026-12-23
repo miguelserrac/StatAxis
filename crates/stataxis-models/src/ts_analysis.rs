@@ -851,7 +851,7 @@ pub fn volatility(t: &Table, p: &GarchParams, _ctx: &RunContext) -> Result<Analy
     ));
     if p.transform == ReturnsTransform::None && r.iter().all(|v| *v > 0.0) {
         let mut c = check("returns", t!("Tipo de dato"), Status::Violated, tf!("Todos los valores de «{}» son positivos: parece una serie de precios, no de rentabilidades.", p.value));
-        c.action = Some(QuickAction { label: t!("Usar rentabilidades logarítmicas").into(), kind: "models.garch".into(), params: json!({ "transform": "log" }) });
+        c.action = Some(QuickAction { label: t!("Usar rentabilidades logarítmicas").into(), kind: "models.garch".into(), params: json!({ "transform": "log" }), filter: None });
         out.assumptions.push(c);
     }
     let sd = std_dev(&r) * annual;

@@ -4,7 +4,7 @@ use stataxis_core::{t, tf};
 use crate::convert::from_table;
 use polars::prelude::DataFrame;
 use serde::Serialize;
-use stataxis_core::rng::{open_uniform, seeded_rng, StatRng};
+use stataxis_core::rng::{open_uniform, seeded_rng, shuffle, StatRng};
 use stataxis_core::table::{epoch_ms, Column, ColumnData, Table};
 use stataxis_core::{Result, StatError, DEFAULT_SEED};
 use stataxis_stats::dist::norm_quantile;
@@ -17,7 +17,7 @@ pub struct SampleInfo {
     pub description: &'static str,
 }
 
-pub const SAMPLES: [SampleInfo; 5] = [
+pub const SAMPLES: [SampleInfo; 6] = [
     SampleInfo {
         name: "ventas_retail",
         title: t!("Ventas retail"),
@@ -42,6 +42,11 @@ pub const SAMPLES: [SampleInfo; 5] = [
         name: "activos_cartera",
         title: t!("Activos de cartera"),
         description: t!("Rentabilidades diarias de seis activos con volatilidad agrupada: Markowitz y GARCH."),
+    },
+    SampleInfo {
+        name: "experimento_monedas",
+        title: t!("Experimento de las monedas"),
+        description: t!("Diseño factorial completo de 72 lanzamientos con cinco factores, una interacción y dos anómalos: ANOVA y condiciones óptimas."),
     },
 ];
 
@@ -73,6 +78,7 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "demanda_estacional" => demand(&mut seeded_rng(seed, 3)),
         "dcf_proyecto_industrial" => project(&mut seeded_rng(seed, 4)),
         "activos_cartera" => assets(&mut seeded_rng(seed, 5)),
+        "experimento_monedas" => coins(&mut seeded_rng(seed, 9)),
         _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
     };
     from_table(&table)
@@ -259,6 +265,55 @@ fn assets(r: &mut StatRng) -> Table {
     Table::new(cols)
 }
 
+/// Distance at which a coin stops: a 2³·3² design with an interaction between
+/// the angle and the height, mild skewness and two failed throws.
+fn coins(r: &mut StatRng) -> Table {
+    let coins = [("2 €", 0.0), ("20 c", 0.05), ("2 c", -0.42)];
+    let hands = [("derecha", 0.19), ("izquierda", -0.19)];
+    let students = [("al_1", 0.0), ("al_2", 0.03)];
+    let heights = ["20 cm", "brazo_H", "brazo_V"];
+    // Distance in metres by angle and height.
+    let base = [[1.75, 2.35, 2.6], [1.85, 3.3, 2.75]];
+    let mut runs = Vec::with_capacity(72);
+    for (coin, a) in coins {
+        for (hand, b) in hands {
+            for angle in 0..2 {
+                for (student, c) in students {
+                    for (h, height) in heights.into_iter().enumerate() {
+                        runs.push((coin, hand, angle, student, height, base[angle][h] + a + b + c));
+                    }
+                }
+            }
+        }
+    }
+    shuffle(&mut runs, r);
+    let y = runs
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            // The coin slipped in one throw and rolled away in another.
+            let slip = match i {
+                26 => -1.2,
+                53 => 1.35,
+                _ => 0.0,
+            };
+            // Long throws spread a little more than short ones.
+            let noise = ((0.3 * z(r)).exp() - 1.0) / 0.3;
+            round(x.5 + 0.2 * noise + slip, 2)
+        })
+        .collect();
+    let column = |f: &dyn Fn(&(&'static str, &'static str, usize, &'static str, &'static str, f64)) -> &'static str| runs.iter().map(f).collect::<Vec<_>>();
+    Table::new(vec![
+        Column::numeric("orden", (1..=72).map(f64::from).collect()),
+        text("moneda", &column(&|x| x.0)),
+        text("mano", &column(&|x| x.1)),
+        Column::numeric("angulo", runs.iter().map(|x| 45.0 * x.2 as f64).collect()),
+        text("alumno", &column(&|x| x.3)),
+        text("altura", &column(&|x| x.4)),
+        Column::numeric("distancia", y),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,7 +326,7 @@ mod tests {
             let a = generate(s.name, None).unwrap();
             assert!(a.equals_missing(&generate(s.name, None).unwrap()), "{}", s.name);
             assert!(!a.equals_missing(&generate(s.name, Some(1)).unwrap()), "{}", s.name);
-            assert!(a.height() >= 100);
+            assert!(a.height() >= 72);
         }
         assert!(generate("otro", None).is_err());
     }

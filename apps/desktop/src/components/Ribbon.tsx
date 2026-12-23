@@ -1,25 +1,25 @@
 import {
-  ArrowDownAZ, BookmarkPlus, Columns2, CopyMinus, Filter, Replace, Rows3, Search, Sigma, SquareFunction, TableProperties, ChevronDown, ChevronUp, Combine, FileDown, FileInput, FilePlus, FileSpreadsheet, FileText, FlaskConical, FolderOpen, Heading, ListPlus, Pin, PinOff, Play, Printer,
+  ArrowDownAZ, BookmarkPlus, Columns2, CopyMinus, CopyPlus, Dices, Filter, Replace, Rows3, Search, Sigma, SquareFunction, TableProperties, ChevronDown, ChevronUp, Combine, FileDown, FileInput, FilePlus, FileSpreadsheet, FileText, FlaskConical, FolderOpen, Heading, ListPlus, Pin, PinOff, Play, Printer,
   Redo2, RefreshCw, RotateCcw, Save, StickyNote, Table2, Undo2, type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { t } from "../lib/i18n";
-import { FAMILIES, KIND_LABEL, METHODS } from "../lib/methods";
+import { COMPARABLE, FAMILIES, KIND_LABEL, METHODS } from "../lib/methods";
 import {
-  activeDataset, attempt, choose, currentRecord, emptyLinear, emptyRisk, exportReport, kindOf, loadDataset, newProject, newTable, openProject, patch, pin, printReport, redoEdit, replaceDraft, run, saveProject, selectDataset, undoEdit, useStore, editColumn, exportTable, type Dialog, type ReportFormat,
+  activeDataset, attempt, choose, currentRecord, emptyLinear, emptyRisk, exportReport, keep, kindOf, loadDataset, newProject, newTable, openProject, patch, pin, printReport, redoEdit, replaceDraft, run, saveProject, selectDataset, undoEdit, useStore, editColumn, exportTable, type Dialog, type ReportFormat,
 } from "../lib/store";
 import { addHeading, addNote } from "../modules/Informes";
 import { importModel, openTemplate } from "../modules/Solver";
 import { Button, Check, cx, IconButton, Popover } from "./ui";
 
 /** `compact` buttons keep only their icon in narrow windows. */
-function Item({ icon: Icon, label, onClick, active, disabled, compact }: { icon: LucideIcon; label: string; onClick: () => void; active?: boolean; disabled?: boolean; compact?: boolean }) {
+function Item({ icon: Icon, label, title, onClick, active, disabled, compact }: { icon: LucideIcon; label: string; title?: string; onClick: () => void; active?: boolean; disabled?: boolean; compact?: boolean }) {
   return (
     <button
       type="button"
       disabled={disabled}
       aria-pressed={active}
-      title={compact ? label : undefined}
+      title={title ?? (compact ? label : undefined)}
       className={cx("flex h-[50px] min-w-[62px] flex-col items-center justify-center gap-1 rounded-md px-2 text-[11.5px] enabled:hover:bg-hover disabled:opacity-40 max-[1440px]:min-w-0 max-[1440px]:px-1.5", active && "bg-accent-soft")}
       onClick={onClick}
     >
@@ -105,7 +105,7 @@ function Analysis() {
       {FAMILIES[s.module]?.map((f) => (
         <Group key={f.label} label={f.label}>
           {f.items.map((i) => (
-            <Item key={i.label} icon={i.icon} label={i.label} active={kind === i.kind && matches(i.preset)} onClick={() => choose(i.kind, i.preset)} />
+            <Item key={i.label} icon={i.icon} label={i.label} active={!i.dialog && kind === i.kind && matches(i.preset)} onClick={() => (i.dialog ? useStore.setState({ dialog: i.dialog }) : choose(i.kind, i.preset))} />
           ))}
         </Group>
       ))}
@@ -137,7 +137,8 @@ function Analysis() {
       <Group label={t("Resultado")}>
         <Item compact icon={pinned ? PinOff : Pin} label={pinned ? t("Desfijar") : t("Fijar en informe")} active={pinned} disabled={!record} onClick={() => pin(record!.id)} />
         <ExportMenu record={record} />
-        {["models.regression", "models.logistic"].includes(kind) && <Item compact icon={TableProperties} label={t("Guardar en la tabla")} disabled={!record} onClick={() => useStore.setState({ dialog: "save_columns" })} />}
+        {COMPARABLE.includes(kind) && <Item compact icon={CopyPlus} label={t("Conservar")} title={t("La próxima ejecución crea otro resultado y no sustituye a este")} active={Boolean(record && s.kept.includes(record.id))} disabled={!record} onClick={() => keep(record!.id)} />}
+        {["models.regression", "models.logistic", "models.anova"].includes(kind) && <Item compact icon={TableProperties} label={t("Guardar en la tabla")} disabled={!record} onClick={() => useStore.setState({ dialog: "save_columns" })} />}
         <Item compact icon={BookmarkPlus} label={t("Guardar análisis")} onClick={() => useStore.setState({ dialog: "save_model" })} />
       </Group>
     </>
@@ -152,7 +153,7 @@ export function Ribbon() {
   const blocks = useStore((s) => s.project.report.length);
   const busy = useStore((s) => Boolean(s.job));
   const dialog = (d: Dialog) => () => useStore.setState({ dialog: d });
-  const analysis = ["estadistica", "modelos", "riesgo", "solver"].includes(module);
+  const analysis = ["estadistica", "experimentos", "modelos", "riesgo", "solver"].includes(module);
   const toggle = <IconButton icon={open ? ChevronUp : ChevronDown} label={open ? t("Contraer cinta") : t("Mostrar cinta")} className="ml-auto mr-2 self-end" onClick={() => useStore.setState({ ribbon: !open })} />;
   if (!open)
     return (
@@ -194,6 +195,7 @@ export function Ribbon() {
           <Item icon={Sigma} label={t("Transformar")} onClick={() => editColumn("transform")} />
           <Item icon={Replace} label={t("Recodificar")} onClick={() => editColumn("recode")} />
           <Item icon={Columns2} label={t("Dividir")} onClick={() => editColumn("split")} />
+          <Item icon={Dices} label={t("Aleatoria")} onClick={dialog("random")} />
         </Group>
       )}
       {module === "datos" && dataset && (

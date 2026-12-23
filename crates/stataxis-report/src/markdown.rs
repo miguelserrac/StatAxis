@@ -66,6 +66,9 @@ fn result(o: &mut String, r: &ResultRecord, comment: &str) {
             let _ = writeln!(o, "| {} | {} |", text(&m.label), text(&m.value.display(m.format)));
         }
     }
+    if !a.equation.is_empty() {
+        let _ = write!(o, "\n**{}**\n\n`{}`\n", t!("Ecuación"), stataxis_core::i18n::local(&a.equation));
+    }
     if !a.interpretation.is_empty() {
         let _ = write!(o, "\n**{}**\n\n", t!("Interpretación"));
         a.interpretation.iter().for_each(|t| {

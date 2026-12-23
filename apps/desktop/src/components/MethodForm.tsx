@@ -1,11 +1,36 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../lib/i18n";
 import { call } from "../lib/api";
-import { num, parseNumber, quoted } from "../lib/format";
-import { columnsOf, METHODS, type Field } from "../lib/methods";
+import { editable, num, parseNumber, quoted } from "../lib/format";
+import { COMPARABLE, columnsOf, KIND_LABEL, METHODS, type Field } from "../lib/methods";
 import { activeDataset, patch, useStore } from "../lib/store";
 import type { ColumnProfile, DatasetInfo, Json } from "../lib/types";
-import { Check, cx, Labeled, MultiPick, NumberInput, Select, Slider, TextInput } from "./ui";
+import { DistributionEditor } from "./DistributionEditor";
+import { Button, Check, cx, Labeled, MultiPick, NumberInput, Select, Slider, TextInput } from "./ui";
+
+/** Terms of a formula, split at the plus signs outside parentheses and quotes. */
+function termsOf(right: string): string[] {
+  const out = [""];
+  let depth = 0, quote = false;
+  for (const c of right) {
+    if (c === "`") quote = !quote;
+    if (!quote) depth += c === "(" ? 1 : c === ")" ? -1 : 0;
+    if (c === "+" && !depth && !quote) out.push("");
+    else out[out.length - 1] += c;
+  }
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+/** Adds the squares or the products of the numeric predictors already written. */
+function extended(formula: string, numeric: string[], what: "squares" | "products"): string {
+  const at = formula.indexOf("~");
+  if (at < 0) return formula;
+  const terms = termsOf(formula.slice(at + 1));
+  const plain = terms.filter((x) => numeric.map(quoted).includes(x));
+  const made = what === "squares" ? plain.map((x) => `I(${x}^2)`) : plain.flatMap((a, i) => plain.slice(i + 1).map((b) => `${a}:${b}`));
+  const squash = (s: string) => s.replace(/\s+/g, "");
+  const present = new Set(terms.map(squash));
+  return `${formula.slice(0, at).trim()} ~ ${[...terms, ...made.filter((m) => !present.has(squash(m)) && !present.has(m.split(":").reverse().join(":")))].join(" + ")}`;
+}
 
 function FormulaField({ value, dataset, onChange }: { value: string; dataset: DatasetInfo | null; onChange: (v: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -32,6 +57,10 @@ function FormulaField({ value, dataset, onChange }: { value: string; dataset: Da
             {c.name}
           </button>
         ))}
+      </div>
+      <div className="mt-1.5 flex gap-1.5">
+        <Button disabled={!value.includes("~")} title={t("Añade el cuadrado de cada variable numérica de la fórmula")} onClick={() => onChange(extended(value, columnsOf(dataset, "number"), "squares"))}>{t("+ Cuadrados")}</Button>
+        <Button disabled={!value.includes("~")} title={t("Añade el producto de cada par de variables numéricas de la fórmula")} onClick={() => onChange(extended(value, columnsOf(dataset, "number"), "products"))}>{t("+ Interacciones")}</Button>
       </div>
       <p className="mt-1.5 text-[11px] leading-snug text-ink-3">
         {t("a:b interacción, C(x) categórica, I(x^2) y log(x) transformaciones, - 1 sin constante.")}</p>
@@ -82,6 +111,54 @@ function OrderField({ value, onChange }: { value: Json | null; onChange: (v: Jso
   );
 }
 
+/** Multiple choice whose options have a name of their own. */
+function Choices({ options, value, onChange }: { options: [string, string][]; value: string[]; onChange: (v: string[]) => void }) {
+  const label = (id: string) => options.find(([o]) => o === id)?.[1] ?? id;
+  const id = (l: string) => options.find(([, o]) => o === l)?.[0] ?? l;
+  return <MultiPick options={options.map(([, l]) => l)} value={value.map(label)} onChange={(v) => onChange(v.map(id))} />;
+}
+
+/** Effects of a factorial model; those switched off leave it. */
+function Effects({ params, value, onChange }: { params: Json; value: string[]; onChange: (v: string[]) => void }) {
+  const factors = (params.factors as string[]).filter((f) => f !== params.split);
+  const all: string[][] = factors.map((f) => [f]);
+  for (let order = 2; order <= params.order; order++) all.push(...all.filter((e) => e.length === order - 1).flatMap((e) => factors.slice(factors.indexOf(e[e.length - 1]) + 1).map((f) => [...e, f])));
+  if (!all.length) return <p className="text-[11.5px] text-ink-3">{t("Elige antes los factores.")}</p>;
+  const out = value.map((e) => e.split(":"));
+  return (
+    <div className="max-h-44 space-y-1 overflow-y-auto rounded-sm border border-line-strong bg-surface px-2 py-1.5">
+      {all.map((e) => {
+        const name = e.join(":");
+        const inherited = out.some((o) => o.length < e.length && o.every((f) => e.includes(f)));
+        return (
+          <Check key={name} disabled={inherited} checked={!inherited && !value.includes(name)} onChange={(on) => onChange(on ? value.filter((v) => v !== name) : [...value, name])}>
+            {e.join(" \u00d7 ")}
+          </Check>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Results of the project that can be compared as models. */
+function Results({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const results = useStore((s) => s.results).filter((r) => COMPARABLE.includes(r.kind));
+  if (results.length < 2) return <p className="text-[11.5px] text-ink-3">{t("Hacen falta dos modelos. Ejecuta uno, pulsa «Conservar» en la cinta y ejecuta otro.")}</p>;
+  return (
+    <div className="max-h-72 space-y-1.5 overflow-y-auto rounded-sm border border-line-strong bg-surface px-2 py-1.5">
+      {results.map((r) => (
+        <label key={r.id} className="flex items-start gap-2">
+          <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" checked={value.includes(r.id)} onChange={(e) => onChange(e.target.checked ? [...value, r.id] : value.filter((v) => v !== r.id))} />
+          <span className="min-w-0">
+            <span className="block truncate" title={r.title}>{r.title}</span>
+            <span className="block truncate text-[11px] text-ink-3" title={r.subtitle}>{`${KIND_LABEL[r.kind]} · ${r.subtitle}`}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function ListField({ value, onChange, numbers, placeholder, label }: { value: (number | string)[]; onChange: (v: (number | string)[]) => void; numbers: boolean; placeholder?: string; label: string }) {
   if (numbers)
     return (
@@ -98,23 +175,33 @@ function ListField({ value, onChange, numbers, placeholder, label }: { value: (n
 
 export function FieldInput({ kind, field: f, params, dataset }: { kind: string; field: Field; params: Json; dataset: DatasetInfo | null }) {
   const value = params[f.key];
-  const set = (v: unknown) => patch(kind, { [f.key]: v });
+  const set = (v: unknown) => {
+    const changes: Json = { [f.key]: v };
+    // Effects and factors that no longer make sense go away with the change.
+    if (f.key === "response" && params.factors?.includes(v)) changes.factors = params.factors.filter((x: string) => x !== v);
+    const factors = (changes.factors ?? params.factors) as string[] | undefined;
+    for (const k of ["excluded", "swapped"]) if (factors && params[k] && f.key !== k) changes[k] = params[k].filter((e: string) => e.split(":").every((x) => factors.includes(x)));
+    patch(kind, changes);
+  };
   if (f.type === "toggle")
     return (
-      <Check checked={Boolean(value)} onChange={set}>
-        {f.label}
-      </Check>
+      <div>
+        <Check checked={Boolean(value)} onChange={set}>
+          {f.label}
+        </Check>
+        {f.help && <span className="mt-0.5 block pl-[22px] text-[11px] leading-snug text-ink-3">{f.help}</span>}
+      </div>
     );
   const input = () => {
     switch (f.type) {
       case "column": {
         const names = columnsOf(dataset, f.accept ?? "any").map((c): [string, string] => [c, c]);
-        return <Select label={f.label} value={value ?? ""} options={f.optional ? [["", t("Ninguna")], ...names] : names} onChange={(v) => set(v || null)} />;
+        return <Select label={f.label} value={value ?? ""} options={f.optional ? [["", f.placeholder ?? t("Ninguna")], ...names] : names} onChange={(v) => set(v || null)} />;
       }
       case "columns":
         return <MultiPick options={columnsOf(dataset, f.accept ?? "any")} value={value ?? []} onChange={set} />;
       case "select":
-        return <Select label={f.label} value={value} options={f.options!} onChange={set} />;
+        return <Select label={f.label} value={String(value)} options={f.options!} onChange={(v) => set(f.numeric ? Number(v) : v)} />;
       case "number":
         return (
           <div className="flex items-center gap-2">
@@ -126,6 +213,16 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
         return <FormulaField value={value ?? ""} dataset={dataset} onChange={set} />;
       case "levels":
         return <Levels params={params} dataset={dataset} value={value ?? []} onChange={set} />;
+      case "choices":
+        return <Choices options={f.options!} value={value ?? []} onChange={set} />;
+      case "effects":
+        return <Effects params={params} value={value ?? []} onChange={set} />;
+      case "results":
+        return <Results value={value ?? []} onChange={set} />;
+      case "distribution":
+        return <DistributionEditor value={value} onChange={set} />;
+      case "values":
+        return <TextInput mono label={f.label} placeholder={f.placeholder} value={(value ?? []).map(editable).join("; ")} onChange={(v) => set(v.split(/[;\s]+/).map(parseNumber).filter((x) => x !== null))} />;
       case "order":
         return <OrderField value={value} onChange={set} />;
       default:
@@ -133,7 +230,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
     }
   };
   // A label element would steal the clicks of composed controls.
-  const composed = ["columns", "formula", "levels", "order"].includes(f.type) || f.slider;
+  const composed = ["columns", "formula", "levels", "order", "choices", "effects", "results", "distribution"].includes(f.type) || f.slider;
   if (composed)
     return (
       <div>

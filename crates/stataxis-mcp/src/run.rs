@@ -4,10 +4,10 @@ use stataxis_core::{t, tf};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
-use stataxis_models::{analysis as models, ts_analysis as series};
+use stataxis_models::{analysis as models, anova as factorial, selection, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::analysis as risk;
-use stataxis_stats::analysis as stats;
+use stataxis_stats::{analysis as stats, inference};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Data {
@@ -17,12 +17,20 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 16] = [
+pub const KINDS: [(&str, Data); 24] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
     ("stats.hypothesis_test", Data::Required),
     ("stats.correlation", Data::Required),
+    ("stats.intervals", Data::Required),
+    ("stats.distribution", Data::None),
+    ("models.balance", Data::Required),
+    ("models.anova", Data::Required),
+    ("models.transformations", Data::Required),
+    ("models.anova_halves", Data::Required),
+    ("models.selection", Data::Required),
+    ("models.compare", Data::None),
     ("models.regression", Data::Required),
     ("models.logistic", Data::Required),
     ("models.pca", Data::Required),
@@ -71,6 +79,7 @@ pub fn savable(r: &ResultRecord) -> Vec<(&'static str, &'static str)> {
     let penalised = r.params.get("method").and_then(Value::as_str).is_some_and(|m| !matches!(m, "ols" | "wls"));
     match r.kind.as_str() {
         "models.regression" if !penalised => RESIDUALS.to_vec(),
+        "models.anova" => RESIDUALS.to_vec(),
         "models.logistic" => vec![("fitted", t!("PROBABILIDAD"))],
         _ => vec![],
     }
@@ -85,6 +94,7 @@ pub fn columns(r: &ResultRecord, table: &Table, ctx: &RunContext) -> Result<(Vec
             let (d, f) = models::linear_fit(table, &parse(&r.params)?)?;
             (d.rows, vec![f.residuals, f.fitted, f.studentized, f.leverage, f.cooks_distance])
         }
+        "models.anova" => factorial::fitted(table, &parse(&r.params)?)?,
         "models.logistic" => {
             let (rows, p) = models::logistic_probabilities(table, &parse(&r.params)?)?;
             (rows, vec![p])
@@ -105,6 +115,14 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "stats.fit_distribution" => stats::fit_distribution(t()?, &parse(params)?),
         "stats.hypothesis_test" => stats::hypothesis_test(t()?, &parse(params)?),
         "stats.correlation" => stats::correlation(t()?, &parse(params)?),
+        "stats.intervals" => inference::intervals(t()?, &parse(params)?),
+        "stats.distribution" => inference::distribution(&parse(params)?),
+        "models.balance" => factorial::balance(t()?, &parse(params)?),
+        "models.anova" => factorial::anova(t()?, &parse(params)?, ctx),
+        "models.transformations" => factorial::transformations(t()?, &parse(params)?, ctx),
+        "models.anova_halves" => factorial::halves(t()?, &parse(params)?, ctx),
+        "models.selection" => selection::selection(t()?, &parse(params)?, ctx),
+        "models.compare" => selection::compare(&parse(params)?, payload_of),
         "models.regression" => models::regression(t()?, &parse(params)?, ctx),
         "models.logistic" => models::logistic(t()?, &parse(params)?, ctx),
         "models.pca" => models::principal_components(t()?, &parse(params)?, ctx),

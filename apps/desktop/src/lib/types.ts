@@ -90,6 +90,8 @@ export interface QuickAction {
   label: string;
   kind: string;
   params: Json;
+  /** Condition added to the selection of rows. */
+  filter?: string;
 }
 export interface Assumption {
   key: string;
@@ -126,6 +128,8 @@ export interface PointSet {
   name: string;
   x: Num[];
   y: Num[];
+  /** What identifies each point. */
+  labels?: string[];
 }
 export interface Marker {
   axis: "x" | "y";
@@ -136,12 +140,19 @@ export interface BarSeries {
   name: string;
   values: Num[];
 }
+export interface MeanSeries {
+  name: string;
+  mean: Num[];
+  low: Num[];
+  high: Num[];
+}
 export type ChartData =
   | { type: "histogram"; edges: number[]; counts: number[]; lines: LineSeries[]; markers: Marker[] }
   | { type: "line"; series: LineSeries[]; bands: Band[]; points: PointSet[]; markers: Marker[]; x_axis: "value" | "time" }
   | { type: "scatter"; points: PointSet[]; lines: LineSeries[]; bands: Band[]; markers: Marker[]; vectors: PointSet[] }
   | { type: "bar"; categories: string[]; series: BarSeries[]; horizontal: boolean; stacked: boolean; markers: Marker[]; lines: BarSeries[] }
   | { type: "box"; groups: { name: string; low: number; q1: number; median: number; q3: number; high: number; mean: number; outliers: number[] }[] }
+  | { type: "means"; categories: string[]; series: MeanSeries[]; legend: string }
   | { type: "heatmap"; x: string[]; y: string[]; values: Num[][]; min: number; max: number }
   | { type: "dendrogram"; labels: string[]; merges: { left: number; right: number; height: number; size: number }[]; cut: number }
   | { type: "graph"; nodes: { id: string; label: string; role: string; depth: number }[]; edges: [string, string][] };
@@ -151,6 +162,8 @@ export interface Chart {
   section: Section;
   x_label: string;
   y_label: string;
+  /** Marks of the vertical axis when its scale is not linear. */
+  y_ticks?: { value: number; label: string }[];
   data: ChartData;
 }
 export interface ResultRecord {
@@ -170,6 +183,8 @@ export interface ResultRecord {
   subtitle: string;
   metrics: Metric[];
   assumptions: Assumption[];
+  /** Fitted model written with its numbers. */
+  equation?: string;
   interpretation: string[];
   tables: ResultTable[];
   charts: Chart[];

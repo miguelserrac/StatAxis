@@ -341,7 +341,7 @@ fn diagnostics(out: &mut AnalysisResult, spec: &LinearParams, p: &Problem, s: &S
     out.assumptions.push(c);
     if p.is_integer() {
         let mut c = check("sensitivity", t!("Análisis de sensibilidad"), Status::Warn, t!("Los modelos con variables enteras no tienen precios sombra. La relajación continua da una aproximación."));
-        c.action = Some(QuickAction { label: t!("Resolver la relajación continua").into(), kind: "optim.linear".into(), params: json!({ "relax": true }) });
+        c.action = Some(QuickAction { label: t!("Resolver la relajación continua").into(), kind: "optim.linear".into(), params: json!({ "relax": true }), filter: None });
         out.assumptions.push(c);
     } else if let Some(r) = sens {
         let degenerate = r.rhs_ranges.iter().any(|r| r.0 == 0.0 || r.1 == 0.0);

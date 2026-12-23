@@ -29,22 +29,22 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 
 ## Etapa 3: experimento factorial
 
-- [ ] 1. Diseño factorial completo con órdenes aleatorios y comprobación de balance
-- [ ] 2. Descriptiva con estadísticos a elegir
-- [ ] 3. Histograma con caja y papel probabilístico normal
-- [ ] 4. Ajuste de 20 familias de distribuciones
-- [ ] 5. Intervalos para media, varianza y desviación con la fórmula sustituida
-- [ ] 6. Calculadora de distribuciones
-- [ ] 7. ANOVA multifactorial con sumas de cuadrados tipo III
-- [ ] 8. Simplificación automática
-- [ ] 9. Medias, intervalos LSD e interacciones
-- [ ] 10. Residuos, anómalos y transformaciones
-- [ ] 11. Homocedasticidad
-- [ ] 12. Condiciones óptimas
-- [ ] 13. Análisis por mitades
-- [ ] 14. Regresión con selección de variables y óptimo cuadrático
-- [ ] 15. Comparador de modelos
-- [ ] Muestra `experimento_monedas` y prueba de los puntos 1 a 15
+- [x] 1. Diseño factorial completo con órdenes aleatorios y comprobación de balance
+- [x] 2. Descriptiva con estadísticos a elegir
+- [x] 3. Histograma con caja y papel probabilístico normal
+- [x] 4. Ajuste de 21 familias de distribuciones
+- [x] 5. Intervalos para media, varianza y desviación con la fórmula sustituida
+- [x] 6. Calculadora de distribuciones
+- [x] 7. ANOVA multifactorial con sumas de cuadrados tipo III
+- [x] 8. Simplificación automática
+- [x] 9. Medias, intervalos LSD e interacciones
+- [x] 10. Residuos, anómalos y transformaciones
+- [x] 11. Homocedasticidad
+- [x] 12. Condiciones óptimas
+- [x] 13. Análisis por mitades
+- [x] 14. Regresión con selección de variables y óptimo cuadrático
+- [x] 15. Comparador de modelos
+- [x] Muestra `experimento_monedas` y prueba de los puntos 1 a 15
 
 ## Etapa 4: informes
 

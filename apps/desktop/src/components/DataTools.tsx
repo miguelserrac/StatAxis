@@ -1,13 +1,15 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check as Tick, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { asError, call } from "../lib/api";
 import { num, parseNumber } from "../lib/format";
 import { localized, t } from "../lib/i18n";
+import { firstOf } from "../lib/distributions";
 import { columnsOf } from "../lib/methods";
-import { activeDataset, attempt, currentRecord, deriveColumn, editTable, freezeColumn, reshapeTable, saveColumns, toast, useStore } from "../lib/store";
+import { activeDataset, attempt, createDesign, currentRecord, deriveColumn, editTable, freezeColumn, randomColumn, reshapeTable, saveColumns, toast, useStore } from "../lib/store";
 import type { DatasetInfo } from "../lib/types";
+import { DistributionEditor } from "./DistributionEditor";
 import { columnRef, ConditionInput, fn, FormulaInput, FormulaPreview, literal } from "./FormulaInput";
-import { Button, Check, IconButton, Labeled, Modal, MultiPick, NumberInput, Select, Tabs, TextInput } from "./ui";
+import { Button, Check, cx, IconButton, Labeled, Modal, MultiPick, NumberInput, Select, Tabs, TextInput } from "./ui";
 
 const close = () => useStore.setState({ dialog: null, target: null });
 const pairs = (names: string[]): [string, string][] => names.map((n) => [n, n]);
@@ -390,6 +392,130 @@ function ReshapeDialog({ dataset }: { dataset: DatasetInfo }) {
   );
 }
 
+// ------------------------------------------- random values and experiments
+
+function RandomDialog({ dataset }: { dataset: DatasetInfo }) {
+  const taken = new Set(dataset.columns.map((c) => c.name));
+  const first = () => {
+    for (let i = 1; ; i++) if (!taken.has(`${t("aleatoria")}_${i}`)) return `${t("aleatoria")}_${i}`;
+  };
+  const [name, setName] = useState(first);
+  const [distribution, setDistribution] = useState(() => firstOf("normal"));
+  const [seed, setSeed] = useState<number | null>(useStore.getState().project.seed);
+  return (
+    <Tool title={t("Columna aleatoria")} width={420} action={t("Crear columna")} ready={Boolean(name.trim()) && seed !== null} onApply={() => randomColumn(dataset.id, name.trim(), distribution, seed!)}>
+      <div className="grid grid-cols-2 gap-2">
+        <Labeled label={t("Nombre")}><TextInput live data-autofocus value={name} onChange={setName} /></Labeled>
+        <Labeled label={t("Semilla aleatoria")}><NumberInput integer min={0} value={seed} onChange={setSeed} /></Labeled>
+      </div>
+      <DistributionEditor value={distribution} onChange={setDistribution} />
+      <p className="text-ink-3">{t("Un valor por fila. La misma semilla da siempre los mismos números.")}</p>
+    </Tool>
+  );
+}
+
+interface Preview {
+  runs: number;
+  factors: string[];
+  orders: string[];
+  p_values: (number | null)[][];
+  best: number | null;
+}
+function DesignDialog() {
+  const [factors, setFactors] = useState([{ name: "", levels: "" }, { name: "", levels: "" }]);
+  const [name, setName] = useState("");
+  const [response, setResponse] = useState("");
+  const [replicates, setReplicates] = useState<number | null>(1);
+  const [orders, setOrders] = useState<number | null>(3);
+  const [seed, setSeed] = useState<number | null>(useStore.getState().project.seed);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const set = (i: number, c: object) => setFactors(factors.map((f, j) => (j === i ? { ...f, ...c } : f)));
+  const written = factors.filter((f) => f.name.trim() || f.levels.trim());
+  const spec = {
+    factors: written.map((f) => ({ name: f.name.trim(), levels: f.levels.split(";").map((l) => l.trim()).filter(Boolean) })),
+    replicates: replicates ?? 1, orders: orders ?? 1, seed: seed ?? 0, response: response.trim() || null, order_name: t("orden"),
+  };
+  const complete = spec.factors.length > 0 && spec.factors.every((f) => f.name && f.levels.length > 1);
+  const key = JSON.stringify(spec);
+  useEffect(() => {
+    setError(null);
+    if (!complete) return setPreview(null);
+    let live = true;
+    const timer = setTimeout(() => {
+      call<Preview>("design_preview", { spec }).then((p) => live && setPreview(p), (e) => {
+        if (!live) return;
+        setPreview(null);
+        setError(asError(e).message);
+      });
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [key]);
+  const order = chosen !== null && preview && chosen < preview.orders.length ? chosen : (preview?.best ?? 0);
+  return (
+    <Tool title={t("Diseño de experimentos")} width={640} action={t("Crear tabla")} ready={complete && Boolean(preview)} onApply={() => createDesign({ ...spec, sort_by: order + 1 }, name.trim())}>
+      <table className="w-full">
+        <thead className="text-left text-[11.5px] text-ink-2">
+          <tr><th className="w-44 pb-1 font-normal">{t("Factor")}</th><th className="pb-1 pl-1.5 font-normal">{t("Niveles, separados por punto y coma")}</th><th className="w-8" /></tr>
+        </thead>
+        <tbody>
+          {factors.map((f, i) => (
+            <tr key={i}>
+              <td className="py-0.5"><TextInput live label={t("Nombre del factor {}", i + 1)} placeholder={i ? t("temperatura") : t("material")} value={f.name} onChange={(v) => set(i, { name: v })} /></td>
+              <td className="py-0.5 pl-1.5"><TextInput live label={t("Niveles del factor {}", i + 1)} placeholder={i ? "20; 40; 60" : "A; B"} value={f.levels} onChange={(v) => set(i, { levels: v })} /></td>
+              <td className="pl-1"><IconButton icon={Trash2} label={t("Quitar")} disabled={factors.length < 2} onClick={() => setFactors(factors.filter((_, j) => j !== i))} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <Button icon={Plus} disabled={factors.length >= 12} onClick={() => setFactors([...factors, { name: "", levels: "" }])}>{t("Añadir factor")}</Button>
+      <div className="grid grid-cols-3 gap-2">
+        <Labeled label={t("Réplicas")}><NumberInput integer min={1} max={1000} value={replicates} onChange={setReplicates} /></Labeled>
+        <Labeled label={t("Órdenes aleatorios")}><NumberInput integer min={1} max={20} value={orders} onChange={setOrders} /></Labeled>
+        <Labeled label={t("Semilla aleatoria")}><NumberInput integer min={0} value={seed} onChange={setSeed} /></Labeled>
+        <Labeled label={t("Respuesta (columna vacía)")}><TextInput live value={response} onChange={setResponse} /></Labeled>
+        <Labeled label={t("Nombre de la tabla")} className="col-span-2"><TextInput live placeholder={t("Diseño factorial")} value={name} onChange={setName} /></Labeled>
+      </div>
+      {error && <p className="rounded-sm bg-bad-soft px-3 py-2 text-bad">{error}</p>}
+      {preview && (
+        <section>
+          <p className="mb-1.5"><b className="num">{t("{} corridas", num(preview.runs, 0))}</b> · {t("La tabla se ordena por el orden elegido.")}</p>
+          {preview.p_values.length > 0 ? (
+            <>
+              <div className="overflow-x-auto rounded-md border border-line">
+                <table className="w-full text-right">
+                  <thead className="bg-subtle text-[11.5px] text-ink-2">
+                    <tr><th className="px-2 py-1 text-left font-semibold">{t("Orden")}</th>{preview.factors.map((f) => <th key={f} className="px-2 font-semibold">{f}</th>)}<th className="w-24" /></tr>
+                  </thead>
+                  <tbody>
+                    {preview.orders.map((o, k) => (
+                      <tr key={o} className={cx("border-t border-line", k === order && "bg-accent-soft")}>
+                        <th className="px-2 py-1 text-left font-normal"><label className="flex items-center gap-2"><input type="radio" name="order" className="accent-[var(--accent)]" checked={k === order} onChange={() => setChosen(k)} />{o}</label></th>
+                        {preview.p_values[k].map((p, i) => <td key={i} className={cx("num px-2", p !== null && p <= 0.3 && "text-bad")}>{p === null ? "—" : num(p, 4)}</td>)}
+                        <td className="px-2 text-[11.5px] text-ink-2">{k === preview.best && <span className="inline-flex items-center gap-1"><Tick size={12} aria-hidden />{t("Mejor")}</span>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-1.5 text-ink-3">{t("Valores p de cada factor sobre el orden de ejecución. Por encima de 0,3 el orden no está relacionado con el factor.")}</p>
+            </>
+          ) : (
+            <>
+              <Select label={t("Orden")} value={String(order)} options={preview.orders.map((o, k): [string, string] => [String(k), o])} onChange={(v) => setChosen(Number(v))} />
+              <p className="mt-1.5 text-ink-3">{t("Con tan pocas corridas no se puede comprobar el equilibrio de los órdenes.")}</p>
+            </>
+          )}
+        </section>
+      )}
+    </Tool>
+  );
+}
+
 // --------------------------------------------------------- columns of results
 
 function SaveColumnsDialog() {
@@ -421,6 +547,7 @@ export function DataTools() {
   const dialog = useStore((s) => s.dialog);
   const dataset = useStore(activeDataset);
   if (dialog === "save_columns") return <SaveColumnsDialog />;
+  if (dialog === "design") return <DesignDialog />;
   if (!dataset || dataset.error) return null;
   switch (dialog) {
     case "derive": return <DeriveDialog dataset={dataset} />;
@@ -428,6 +555,7 @@ export function DataTools() {
     case "filter": return <FilterDialog dataset={dataset} />;
     case "dedupe": return <DedupeDialog dataset={dataset} />;
     case "find": return <FindDialog dataset={dataset} />;
+    case "random": return <RandomDialog dataset={dataset} />;
     case "reshape": return <ReshapeDialog dataset={dataset} />;
     default: return null;
   }

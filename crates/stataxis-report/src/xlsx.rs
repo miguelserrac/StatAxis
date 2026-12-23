@@ -143,6 +143,7 @@ fn result(s: &mut Worksheet, r: &ResultRecord, comment: &str, st: &Styles) -> st
         }
         Ok(())
     };
+    lines(t!("Ecuación"), Some(a.equation.clone()).filter(|e| !e.is_empty()).into_iter().collect())?;
     lines(t!("Interpretación"), a.interpretation.clone())?;
     lines(t!("Supuestos y comprobaciones"), a.assumptions.iter().map(|c| format!("{}: {}. {}", c.name, status_label(c.status), c.explanation)).collect())?;
     for t in &a.tables {

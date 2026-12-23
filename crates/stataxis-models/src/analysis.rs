@@ -4,7 +4,8 @@ use stataxis_core::{t, tf};
 use crate::cluster::{self, Linkage};
 use crate::formula::{Design, Formula};
 use crate::linear::LinearFit;
-use crate::{linear, logistic, pca, regularized};
+use crate::anova::fit_summary;
+use crate::{effects, linear, logistic, pca, regularized};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -56,7 +57,7 @@ fn scatter(points: Vec<PointSet>, lines: Vec<LineSeries>, bands: Vec<Band>, mark
     ChartData::Scatter { points, lines, bands, markers, vectors: vec![] }
 }
 
-fn check_alpha(alpha: f64) -> Result<()> {
+pub(crate) fn check_alpha(alpha: f64) -> Result<()> {
     if alpha > 0.0 && alpha < 0.5 {
         Ok(())
     } else {
@@ -155,6 +156,7 @@ fn weighted(t: &Table, p: &RegressionParams, d: Design) -> Result<(Design, Optio
                 names: d.names,
                 response: d.response,
                 intercept: d.intercept,
+                owner: d.owner,
             };
         }
         Some(d.rows.iter().map(|r| w[*r]).collect())
@@ -252,7 +254,7 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
     .section(Section::Diagnostics);
     for i in order.into_iter().take(15) {
         inf.push(vec![
-            (d.rows[i] + 1).into(),
+            t.row_number(d.rows[i]).into(),
             d.y[i].into(),
             fit.fitted[i].into(),
             fit.mean_ci.0[i].into(),
@@ -275,6 +277,11 @@ fn linear_result(t: &Table, p: &RegressionParams, d: Design, ctx: &RunContext) -
 
     linear_charts(&mut out, &d, &fit, &loo);
     linear_text(&mut out, p, &d, &fit, r2_pred);
+    out.equation = effects::equation(&d.response, d.names.iter().map(String::as_str).zip(fit.coefficients.iter().map(|c| c.estimate)));
+    effects::describe(&mut out, t, &Formula::parse(&p.formula)?, &d, &fit, p.alpha)?;
+    if weights.is_none() {
+        out.payload = json!({ "fit": fit_summary(&out.title, &out.subtitle, "models.regression", &d.response, &d.y, &fit.fitted, d.p()) });
+    }
     Ok(out)
 }
 
@@ -408,8 +415,8 @@ fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64
     );
 }
 
-fn action(label: &str, kind: &str, params: serde_json::Value) -> Option<QuickAction> {
-    Some(QuickAction { label: label.into(), kind: kind.into(), params })
+pub(crate) fn action(label: &str, kind: &str, params: serde_json::Value) -> Option<QuickAction> {
+    Some(QuickAction { label: label.into(), kind: kind.into(), params, filter: None })
 }
 
 fn linear_assumptions(p: &RegressionParams, d: &Design, f: &LinearFit) -> Vec<AssumptionCheck> {

@@ -1,6 +1,7 @@
 //! Commands of the desktop interface, independent of any window toolkit.
 
 use stataxis_core::{t, tf};
+use crate::engine::design::DesignSpec;
 use crate::engine::{Engine, ProjectState, RunRequest};
 use crate::run::parse;
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,34 @@ pub fn dispatch(engine: &Engine, command: &str, args: &Value) -> Result<Value> {
             let a: A = parse(args)?;
             let cells = a.text.map(|t| stataxis_io::edit::parse_clipboard(&t)).unwrap_or_default();
             out(engine.create_table(a.name, a.columns, cells, false)?)
+        }
+        "design_preview" => {
+            #[derive(Deserialize)]
+            struct A {
+                spec: DesignSpec,
+            }
+            out(engine.preview_design(&parse::<A>(args)?.spec)?)
+        }
+        "design_create" => {
+            #[derive(Deserialize)]
+            struct A {
+                spec: DesignSpec,
+                #[serde(default)]
+                name: Option<String>,
+            }
+            let a: A = parse(args)?;
+            out(engine.create_design(&a.spec, a.name)?)
+        }
+        "table_random" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                name: String,
+                distribution: stataxis_stats::fit::Distribution,
+                seed: u64,
+            }
+            let a: A = parse(args)?;
+            out(engine.random_column(&a.id, &a.name, &a.distribution, a.seed)?)
         }
         "table_edit" => {
             #[derive(Deserialize)]
@@ -405,7 +434,7 @@ mod tests {
         let e = Engine::new().unwrap();
         let call = |c: &str, a: Value| dispatch(&e, c, &a);
         let catalog = call("catalog", Value::Null).unwrap();
-        assert_eq!((catalog["samples"].as_array().unwrap().len(), catalog["optimization_templates"].as_array().unwrap().len()), (5, 5));
+        assert_eq!((catalog["samples"].as_array().unwrap().len(), catalog["optimization_templates"].as_array().unwrap().len()), (6, 5));
         let d = call("dataset_load", json!({ "source": { "type": "sample", "name": "dcf_proyecto_industrial" } })).unwrap();
         let id = d["id"].clone();
         assert_eq!(call("dataset_rows", json!({ "id": id, "offset": 0, "limit": 3 })).unwrap().as_array().unwrap().len(), 3);

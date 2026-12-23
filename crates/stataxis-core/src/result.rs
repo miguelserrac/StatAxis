@@ -175,6 +175,9 @@ pub struct QuickAction {
     pub label: String,
     pub kind: String,
     pub params: serde_json::Value,
+    /// Condition added to the selection of rows of the analysis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -340,6 +343,9 @@ pub struct PointSet {
     pub x: Vec<f64>,
     #[serde(with = "nan_vec")]
     pub y: Vec<f64>,
+    /// What identifies each point, when it matters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 impl PointSet {
@@ -357,7 +363,16 @@ impl PointSet {
             name: name.into(),
             x: idx.iter().map(|i| x[*i]).collect(),
             y: idx.iter().map(|i| y[*i]).collect(),
+            labels: Vec::new(),
         }
+    }
+
+    /// Labels are dropped when the points were thinned out.
+    pub fn labelled(mut self, labels: Vec<String>) -> Self {
+        if labels.len() == self.x.len() {
+            self.labels = labels;
+        }
+        self
     }
 }
 
@@ -410,6 +425,24 @@ pub struct BoxGroup {
     pub high: f64,
     pub mean: f64,
     pub outliers: Vec<f64>,
+}
+
+/// Means of a group in every category, with their intervals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeanSeries {
+    pub name: String,
+    #[serde(with = "nan_vec")]
+    pub mean: Vec<f64>,
+    #[serde(with = "nan_vec")]
+    pub low: Vec<f64>,
+    #[serde(with = "nan_vec")]
+    pub high: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tick {
+    pub value: f64,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -487,6 +520,13 @@ pub enum ChartData {
     Box {
         groups: Vec<BoxGroup>,
     },
+    Means {
+        categories: Vec<String>,
+        series: Vec<MeanSeries>,
+        /// Name of the factor of the legend.
+        #[serde(default)]
+        legend: String,
+    },
     Heatmap {
         x: Vec<String>,
         y: Vec<String>,
@@ -516,6 +556,9 @@ pub struct Chart {
     pub x_label: String,
     #[serde(default)]
     pub y_label: String,
+    /// Marks of the vertical axis when its scale is not linear.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub y_ticks: Vec<Tick>,
     pub data: ChartData,
 }
 
@@ -527,6 +570,7 @@ impl Chart {
             section: Section::Summary,
             x_label: String::new(),
             y_label: String::new(),
+            y_ticks: Vec::new(),
             data,
         }
     }
@@ -560,6 +604,9 @@ pub struct AnalysisResult {
     pub title: String,
     #[serde(default)]
     pub subtitle: String,
+    /// Fitted equation, ready to copy.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub equation: String,
     pub metrics: Vec<Metric>,
     #[serde(default)]
     pub assumptions: Vec<AssumptionCheck>,
@@ -580,6 +627,7 @@ impl AnalysisResult {
             module,
             title: title.into(),
             subtitle: String::new(),
+            equation: String::new(),
             metrics: Vec::new(),
             assumptions: Vec::new(),
             interpretation: Vec::new(),

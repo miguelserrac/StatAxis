@@ -1,10 +1,14 @@
 //! Workspace state: datasets, results, jobs, memory and project.
 
+pub mod design;
 mod recovery;
 mod tables;
 #[cfg(test)]
 #[path = "engine/tests.rs"]
 mod table_tests;
+#[cfg(test)]
+#[path = "engine/factorial/tests.rs"]
+mod factorial_tests;
 
 pub use recovery::Recoverable;
 pub use tables::{FormulaPreview, Reshape};
@@ -577,10 +581,10 @@ impl Engine {
     pub fn fit_input(&self, id: &str, column: &str) -> Result<Vec<FittedInput>> {
         let f = self.frame(id)?;
         let values: Vec<f64> = to_f64(stataxis_io::convert::get(&f, column)?)?.into_iter().filter(|v| v.is_finite()).collect();
-        let fits = self.pool().install(|| guarded(|| stataxis_stats::fit::fit_all(&values, &stataxis_stats::fit::Family::ALL)))?;
+        let fits = self.pool().install(|| guarded(|| stataxis_stats::fit::fit_all(&values, &stataxis_stats::fit::Family::COMMON)))?;
         fits.into_iter()
             .map(|r| {
-                let distribution = InputDistribution::from(r.distribution.clone());
+                let distribution = InputDistribution::try_from(r.distribution)?;
                 Ok(FittedInput { label: r.distribution.family().label().into(), description: r.distribution.describe(), aic: r.aic, curve: distribution.curve()?, distribution })
             })
             .collect()
@@ -642,16 +646,22 @@ impl Engine {
                     let names: Vec<String> = d.columns.iter().map(|c| c.name.clone()).collect();
                     let used = mentioned(&request.params, &names);
                     let mut frame = self.frame(&d.id)?;
+                    let mut kept = None;
                     fingerprint = Some(self.fingerprint(&d.id, &request.params, filter.as_deref())?);
                     if let Some(f) = &filter {
                         let total = frame.height();
-                        frame = stataxis_io::formula::select(&frame, f)?;
+                        let mask = stataxis_io::formula::Formula::parse(f, &names)?.mask(&frame)?;
+                        let rows: Vec<usize> = mask.iter().enumerate().filter(|(_, m)| **m).map(|(i, _)| i).collect();
+                        frame = stataxis_io::reshape::take(&frame, &rows)?;
+                        kept = Some(rows);
                         if frame.height() == 0 {
                             return Err(StatError::invalid(t!("La selección de filas no deja ningún dato.")));
                         }
                         selected = Some([frame.height(), total]);
                     }
-                    Some(if used.is_empty() { stataxis_core::Table::new(vec![]) } else { to_table(&frame, &used)? })
+                    let mut table = if used.is_empty() { stataxis_core::Table::new(vec![]) } else { to_table(&frame, &used)? };
+                    table.rows = kept;
+                    Some(table)
                 }
                 None => None,
             };

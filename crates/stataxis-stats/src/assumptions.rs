@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn traffic_light() {
-        let action = || Some(QuickAction { label: "x".into(), kind: "k".into(), params: serde_json::Value::Null });
+        let action = || Some(QuickAction { label: "x".into(), kind: "k".into(), params: serde_json::Value::Null, filter: None });
         let ok = vec![("a".to_string(), normal(50, 0.0, 1.0)), ("b".to_string(), normal(50, 1.0, 1.1))];
         assert_eq!(normality(&ok, 0.05, action()).status, Status::Ok);
         let h = homoscedasticity(&ok, 0.05, action());

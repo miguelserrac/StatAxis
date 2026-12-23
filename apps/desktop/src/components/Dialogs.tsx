@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { locale, t, type Lang } from "../lib/i18n";
 import { asError, call } from "../lib/api";
 import { megabytes, num, plain as plainCell } from "../lib/format";
-import { columnsOf, FAMILIES, KIND_LABEL, MODULES } from "../lib/methods";
+import { columnsOf, FAMILIES, KIND_LABEL, moduleOf, MODULES } from "../lib/methods";
 import {
   activeDataset, applySettings, attempt, editColumn, exportTable, type Dialog, choose, discardWork, exportReport, goTo, kindOf, loadDataset, newProject, newTable, openModel, openProject, openResult, printReport, recoverWork, releaseMemory, run, saveModel, saveProject, selectDataset, takeDropped, useStore,
 } from "../lib/store";
@@ -464,13 +464,13 @@ export function Palette() {
     return [
       { label: t("Ejecutar el análisis actual"), group: "Ctrl+Enter", run: () => void run() },
       ...MODULES.map((m) => ({ label: t("Ir a {}", m.label), group: t("Módulo"), run: () => goTo(m.id) })),
-      ...Object.values(FAMILIES).flatMap((f) => f!.flatMap((g) => g.items.map((i) => ({ label: `${g.label}: ${i.label}`, group: t("Análisis"), run: () => choose(i.kind, i.preset) })))),
+      ...Object.values(FAMILIES).flatMap((f) => f!.flatMap((g) => g.items.map((i) => ({ label: `${g.label}: ${i.label}`, group: t("Análisis"), run: () => { goTo(moduleOf(i.kind)); if (i.dialog) useStore.setState({ dialog: i.dialog }); else choose(i.kind, i.preset); } })))),
       { label: t("Simulación de Monte Carlo"), group: t("Análisis"), run: () => choose("risk.monte_carlo") },
       ...s.catalog.optimization_templates.map((x) => ({ label: t("Plantilla: {}", x.title), group: "Solver", run: () => openTemplate(x.id) })),
       { label: t("Importar datos"), group: t("Datos"), run: () => useStore.setState({ dialog: "import" }) },
       { label: t("Nueva tabla"), group: t("Datos"), run: go(newTable) },
       ...(s.datasets.length > 1 ? [{ label: t("Unir tablas"), group: t("Datos"), run: () => useStore.setState({ dialog: "join" }) }] : []),
-      ...(s.active ? ([[t("Columna calculada"), () => editColumn("formula")], [t("Transformar columna"), () => editColumn("transform")], [t("Recodificar columna"), () => editColumn("recode")], [t("Dividir columna"), () => editColumn("split")], [t("Combinar columnas"), () => editColumn("combine")], [t("Ordenar filas"), tool("sort")], [t("Filtrar filas"), tool("filter")], [t("Quitar duplicados"), tool("dedupe")], [t("Buscar y reemplazar"), tool("find")], [t("Apilar o desapilar"), tool("reshape")], [t("Exportar datos a Excel o CSV"), go(() => exportTable(activeDataset(s)!))]] as [string, () => void][]).map(([label, act]) => ({ label, group: t("Datos"), run: act })) : []),
+      ...(s.active ? ([[t("Columna calculada"), () => editColumn("formula")], [t("Transformar columna"), () => editColumn("transform")], [t("Recodificar columna"), () => editColumn("recode")], [t("Dividir columna"), () => editColumn("split")], [t("Combinar columnas"), () => editColumn("combine")], [t("Columna aleatoria"), tool("random")], [t("Ordenar filas"), tool("sort")], [t("Filtrar filas"), tool("filter")], [t("Quitar duplicados"), tool("dedupe")], [t("Buscar y reemplazar"), tool("find")], [t("Apilar o desapilar"), tool("reshape")], [t("Exportar datos a Excel o CSV"), go(() => exportTable(activeDataset(s)!))]] as [string, () => void][]).map(([label, act]) => ({ label, group: t("Datos"), run: act })) : []),
       ...s.catalog.samples.map((x) => ({ label: t("Cargar muestra: {}", x.title), group: t("Datos"), run: go(() => loadDataset({ type: "sample", name: x.name })) })),
       ...s.datasets.map((d) => ({ label: t("Usar {}", d.name), group: t("Conjunto"), run: () => selectDataset(d.id) })),
       ...s.project.models.map((m) => ({ label: m.name, group: t("Análisis guardado"), run: () => openModel(m.id) })),

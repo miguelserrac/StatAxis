@@ -72,11 +72,18 @@ pub struct Factor {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Table {
     pub columns: Vec<Column>,
+    /// Rows of the dataset kept by a selection; all of them when it is absent.
+    pub rows: Option<Vec<usize>>,
 }
 
 impl Table {
     pub fn new(columns: Vec<Column>) -> Self {
-        Self { columns }
+        Self { columns, rows: None }
+    }
+
+    /// Number, counted from one, of a row in the dataset it comes from.
+    pub fn row_number(&self, row: usize) -> usize {
+        self.rows.as_ref().and_then(|r| r.get(row).copied()).unwrap_or(row) + 1
     }
 
     pub fn n_rows(&self) -> usize {

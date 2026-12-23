@@ -182,7 +182,7 @@ export function App() {
       </div>
     );
   if (!ready) return <div className="h-full bg-app" aria-busy="true" />;
-  const analysis = ["estadistica", "modelos", "riesgo", "solver"].includes(module);
+  const analysis = ["estadistica", "experimentos", "modelos", "riesgo", "solver"].includes(module);
   const hasInspector = analysis || module === "datos";
   return (
     <div className="flex h-full flex-col">

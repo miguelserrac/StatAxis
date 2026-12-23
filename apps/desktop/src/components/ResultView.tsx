@@ -1,10 +1,10 @@
-import { ArrowRight, Maximize2, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight, ArrowRight, Copy, Maximize2, Minus, Plus, RefreshCw } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { t } from "../lib/i18n";
 import { call } from "../lib/api";
 import { auto, display, num, pct } from "../lib/format";
-import { attempt, patch, recalculate, run, useStore } from "../lib/store";
-import type { Assumption, Chart, Metric, QuickAction, ResultRecord, Section } from "../lib/types";
+import { attempt, patch, recalculate, run, toast, useStore } from "../lib/store";
+import type { Assumption, Chart, Json, Metric, QuickAction, ResultRecord, Section } from "../lib/types";
 import { ChartView } from "./Charts";
 import { TableView } from "./Tables";
 import { Button, cx, IconButton, Modal, NumberInput, Slider, StatusIcon, statusStyle } from "./ui";
@@ -35,8 +35,16 @@ export function Kpis({ metrics }: { metrics: Metric[] }) {
   );
 }
 
+/** Computes the result again with some changes over its own parameters. */
+function rerun(r: ResultRecord, changes: Json, filter = r.filter ?? "") {
+  useStore.setState((s) => ({ filters: { ...s.filters, [r.kind]: filter } }));
+  void run(r.kind, { ...r.params, ...changes });
+}
+/** Condition that keeps the current selection without some rows. */
+const without = (r: ResultRecord, filters: string[]) => [r.filter && (/[|]|\b(o|or)\b/i.test(r.filter) ? `(${r.filter})` : r.filter), ...filters].filter(Boolean).join(" & ");
+
 function applyAction(r: ResultRecord, a: QuickAction) {
-  useStore.setState((s) => ({ filters: { ...s.filters, [a.kind]: r.filter ?? "" } }));
+  useStore.setState((s) => ({ filters: { ...s.filters, [a.kind]: a.filter ? without(r, [a.filter]) : (r.filter ?? "") } }));
   void run(a.kind, a.kind === r.kind ? a.params : { ...r.params, ...a.params });
 }
 
@@ -78,12 +86,15 @@ export function Assumptions({ record, all }: { record: ResultRecord; all?: boole
   );
 }
 
-function ChartCard({ chart, wide, onPick, onZoom }: { chart: Chart; wide: boolean; onPick?: (x: number, y: number) => void; onZoom: () => void }) {
+function ChartCard({ chart, wide, tools, onPick, onZoom }: { chart: Chart; wide: boolean; tools?: ReactNode; onPick?: (x: number, y: number) => void; onZoom: () => void }) {
   return (
     <figure className={cx("card min-w-0", wide && "col-span-full")}>
       <figcaption className="flex h-8 items-center justify-between pl-3 pr-1.5">
         <span className="truncate text-[12.5px] font-semibold">{chart.title}</span>
-        <IconButton icon={Maximize2} size={13} label={t("Ampliar gráfico")} onClick={onZoom} />
+        <span className="flex shrink-0 items-center gap-0.5">
+          {tools}
+          <IconButton icon={Maximize2} size={13} label={t("Ampliar gráfico")} onClick={onZoom} />
+        </span>
       </figcaption>
       <div className="px-2 pb-2">
         <ChartView chart={chart} onPick={onPick} />
@@ -92,11 +103,80 @@ function ChartCard({ chart, wide, onPick, onZoom }: { chart: Chart; wide: boolea
   );
 }
 
+/** Controls that change how a chart is computed. */
+function toolsOf(record: ResultRecord, c: Chart, busy: boolean): ReactNode {
+  if (c.data.type === "histogram" && "bins" in record.params) {
+    const n = c.data.counts.length;
+    return (
+      <>
+        <IconButton icon={Minus} size={13} label={t("Menos intervalos")} disabled={busy || n <= 2} onClick={() => rerun(record, { bins: n - 1 })} />
+        <span className="num text-[11px] text-ink-2" title={t("Intervalos del histograma")}>{n}</span>
+        <IconButton icon={Plus} size={13} label={t("Más intervalos")} disabled={busy || n >= 200} onClick={() => rerun(record, { bins: n + 1 })} />
+      </>
+    );
+  }
+  const effect = c.id.startsWith("means:") ? c.id.slice(6) : "";
+  if (record.kind === "models.anova" && effect.includes(":")) {
+    const swapped = (record.params.swapped ?? []) as string[];
+    return <IconButton icon={ArrowLeftRight} size={13} label={t("Intercambiar eje y leyenda")} active={swapped.includes(effect)} disabled={busy} onClick={() => rerun(record, { swapped: swapped.includes(effect) ? swapped.filter((e) => e !== effect) : [...swapped, effect] })} />;
+  }
+  return null;
+}
+
+interface Anomaly {
+  label: string;
+  filter: string;
+  studentized: number;
+  severe: boolean;
+}
+/** Rows with an extreme residual, to leave them out one by one or together. */
+function Anomalies({ record }: { record: ResultRecord }) {
+  const busy = useStore((s) => Boolean(s.job));
+  const list = (record.payload?.anomalies ?? []) as Anomaly[];
+  if (!list.length) return null;
+  const severe = list.filter((a) => a.severe);
+  const exclude = (rows: Anomaly[]) => rerun(record, {}, without(record, rows.map((a) => a.filter)));
+  return (
+    <section className="card mb-3 overflow-hidden">
+      <header className="flex min-h-8 flex-wrap items-center gap-2 border-b border-line px-3 py-1">
+        <h3 className="flex-1 font-semibold">{t("Residuos anómalos")}</h3>
+        {severe.length > 0 && severe.length < list.length && <Button disabled={busy} onClick={() => exclude(severe)}>{t("Excluir los de |t| > 3 ({})", severe.length)}</Button>}
+        <Button disabled={busy} onClick={() => exclude(list)}>{t("Excluir todos ({})", list.length)}</Button>
+      </header>
+      <ul className="max-h-56 divide-y divide-line overflow-y-auto">
+        {list.map((a) => (
+          <li key={a.filter} className="flex items-center gap-3 px-3 py-1">
+            <StatusIcon status={a.severe ? "violated" : "warn"} />
+            <span className="selectable min-w-0 flex-1 truncate">{a.label}</span>
+            <span className="num text-ink-2">{t("residuo estudentizado {}", num(a.studentized, 2))}</span>
+            <Button disabled={busy} title={t("Repite el análisis sin esta fila; los datos no se borran")} onClick={() => exclude([a])}>{t("Excluir")}</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Equation({ text }: { text: string }) {
+  const copy = async () => {
+    await navigator.clipboard.writeText(text);
+    toast({ tone: "ok", text: t("Ecuación copiada.") });
+  };
+  return (
+    <section className="card mb-3 flex items-start gap-3 px-4 py-2.5">
+      <h3 className="shrink-0 font-semibold">{t("Ecuación")}</h3>
+      <p className="num selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-[12.5px]">{text}</p>
+      <Button icon={Copy} onClick={() => void attempt(copy)}>{t("Copiar")}</Button>
+    </section>
+  );
+}
+
 function ChartsGrid({ record, section }: { record: ResultRecord; section: Section }) {
   const [zoom, setZoom] = useState<Chart | null>(null);
+  const busy = useStore((s) => Boolean(s.job));
   const charts = record.charts.filter((c) => c.section === section);
   if (!charts.length) return null;
-  const isWide = (c: Chart) => (c.data.type === "line" && c.data.x_axis === "time") || ["graph", "dendrogram"].includes(c.data.type) || (c.data.type === "heatmap" && c.data.x.length > 8);
+  const isWide = (c: Chart) => (c.data.type === "line" && c.data.x_axis === "time") || ["graph", "dendrogram"].includes(c.data.type) || (c.data.type === "means" && c.data.categories.length > 10) || (c.data.type === "heatmap" && c.data.x.length > 8);
   const narrow = charts.filter((c) => !isWide(c));
   const pick = (c: Chart) =>
     record.kind === "stats.correlation" && c.id === "heatmap" && c.data.type === "heatmap" && record.dataset_id
@@ -109,7 +189,7 @@ function ChartsGrid({ record, section }: { record: ResultRecord; section: Sectio
     <>
       <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))] gap-3">
         {charts.map((c) => (
-          <ChartCard key={c.id} chart={c} wide={isWide(c) || (narrow.length % 2 === 1 && c === narrow[narrow.length - 1])} onPick={pick(c)} onZoom={() => setZoom(c)} />
+          <ChartCard key={c.id} chart={c} wide={isWide(c) || (narrow.length % 2 === 1 && c === narrow[narrow.length - 1])} tools={toolsOf(record, c, busy)} onPick={pick(c)} onZoom={() => setZoom(c)} />
         ))}
       </div>
       {record.kind === "stats.correlation" && section === "summary" && <p className="mb-3 text-[11.5px] text-ink-3">{t("Pulsa una celda para ver la dispersión de ese par con su recta de regresión.")}</p>}
@@ -303,6 +383,7 @@ export function ResultView({ record }: { record: ResultRecord }) {
       {record.filter && record.selected && (
         <p className="selectable -mt-1 mb-2 text-[12px] text-ink-2">
           {t("Selección: {}. Entran {} filas y salen {}.", record.filter, num(record.selected[0], 0), num(record.selected[1] - record.selected[0], 0))}
+          <button type="button" className="ml-2 font-semibold text-accent hover:underline" onClick={() => rerun(record, {}, "")}>{t("Usar todas las filas")}</button>
         </p>
       )}
       <Stale id={record.id} />
@@ -311,6 +392,7 @@ export function ResultView({ record }: { record: ResultRecord }) {
         <>
           <Assumptions record={record} />
           <Interpretation record={record} />
+          {record.equation && <Equation text={record.equation} />}
           <ChartsGrid record={record} section="summary" />
           {record.payload?.thresholds && <ThresholdPanel record={record} />}
           {record.kind === "risk.monte_carlo" && <RiskThresholds record={record} />}
@@ -320,6 +402,7 @@ export function ResultView({ record }: { record: ResultRecord }) {
       {tab === "diagnosticos" && (
         <>
           <Assumptions record={record} all />
+          <Anomalies record={record} />
           <Block record={record} section="diagnostics" />
           {!has("diagnostics") && !record.assumptions.length && none}
         </>

@@ -18,7 +18,7 @@ use stataxis_core::{
     NumberFormat as Nf, PointSet, QuickAction, Result, ResultTable, Section, StatError, Status, Table,
 };
 
-type Groups = Vec<(String, Vec<f64>)>;
+pub(crate) type Groups = Vec<(String, Vec<f64>)>;
 
 fn default_alpha() -> f64 {
     0.05
@@ -32,7 +32,7 @@ fn check_alpha(alpha: f64) -> Result<()> {
     }
 }
 
-fn labelled_groups(t: &Table, column: &str, group: Option<&String>) -> Result<Groups> {
+pub(crate) fn labelled_groups(t: &Table, column: &str, group: Option<&String>) -> Result<Groups> {
     match group {
         Some(g) => {
             let groups = t.grouped(column, g)?;
@@ -54,13 +54,145 @@ pub struct DescribeParams {
     /// Columna de agrupación opcional.
     #[serde(default)]
     pub group: Option<String>,
+    /// Estadísticos de la tabla principal, en orden. Vacío: los diez habituales.
+    #[serde(default)]
+    pub statistics: Vec<Statistic>,
+    /// Número de intervalos de los histogramas. Vacío: automático.
+    #[serde(default)]
+    pub bins: Option<usize>,
+}
+
+/// Estadístico descriptivo que se puede elegir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Statistic {
+    Count,
+    Mean,
+    Median,
+    GeometricMean,
+    Min,
+    Max,
+    Q1,
+    Q3,
+    Variance,
+    Std,
+    Cv,
+    StdError,
+    Range,
+    Iqr,
+    Skewness,
+    Kurtosis,
+    /// Asimetría corregida por sesgo dividida entre √(6/n).
+    StdSkewness,
+    /// Curtosis corregida por sesgo dividida entre √(24/n).
+    StdKurtosis,
+}
+
+impl Statistic {
+    pub const USUAL: [Self; 10] = [
+        Self::Min, Self::Max, Self::Range, Self::Iqr, Self::Mean, Self::Median, Self::Variance, Self::Std, Self::StdSkewness, Self::StdKurtosis,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Count => t!("Observaciones"),
+            Self::Mean => t!("Media"),
+            Self::Median => t!("Mediana"),
+            Self::GeometricMean => t!("Media geométrica"),
+            Self::Min => t!("Mínimo"),
+            Self::Max => t!("Máximo"),
+            Self::Q1 => t!("Cuartil inferior"),
+            Self::Q3 => t!("Cuartil superior"),
+            Self::Variance => t!("Varianza"),
+            Self::Std => t!("Desviación típica"),
+            Self::Cv => t!("Coeficiente de variación (%)"),
+            Self::StdError => t!("Error estándar de la media"),
+            Self::Range => t!("Rango"),
+            Self::Iqr => t!("Rango intercuartílico"),
+            Self::Skewness => t!("Asimetría"),
+            Self::Kurtosis => t!("Curtosis"),
+            Self::StdSkewness => t!("Asimetría estandarizada"),
+            Self::StdKurtosis => t!("Curtosis estandarizada"),
+        }
+    }
+
+    /// What it tells about the data.
+    pub fn role(self) -> &'static str {
+        match self {
+            Self::Count => t!("Tamaño"),
+            Self::Mean | Self::Median | Self::GeometricMean | Self::Min | Self::Max | Self::Q1 | Self::Q3 => t!("Posición"),
+            Self::Variance | Self::Std | Self::Cv | Self::StdError | Self::Range | Self::Iqr => t!("Dispersión"),
+            Self::Skewness | Self::Kurtosis | Self::StdSkewness | Self::StdKurtosis => t!("Forma"),
+        }
+    }
+
+    pub fn of(self, s: &crate::descriptive::Summary, values: &[f64]) -> f64 {
+        let n = s.n as f64;
+        match self {
+            Self::Count => n,
+            Self::Mean => s.mean,
+            Self::Median => s.median,
+            Self::GeometricMean => if s.min > 0.0 { (values.iter().map(|v| v.ln()).sum::<f64>() / n).exp() } else { f64::NAN },
+            Self::Min => s.min,
+            Self::Max => s.max,
+            Self::Q1 => s.q1,
+            Self::Q3 => s.q3,
+            Self::Variance => s.variance,
+            Self::Std => s.std,
+            Self::Cv => 100.0 * s.cv,
+            Self::StdError => s.se,
+            Self::Range => s.max - s.min,
+            Self::Iqr => s.iqr,
+            Self::Skewness => s.skewness,
+            Self::Kurtosis => s.kurtosis,
+            Self::StdSkewness => s.skewness / (6.0 / n).sqrt(),
+            Self::StdKurtosis => s.kurtosis / (24.0 / n).sqrt(),
+        }
+    }
+}
+
+fn check_bins(bins: Option<usize>) -> Result<()> {
+    match bins {
+        Some(b) if !(2..=200).contains(&b) => Err(StatError::invalid(t!("El histograma admite entre 2 y 200 intervalos."))),
+        _ => Ok(()),
+    }
+}
+
+/// Warns of standardised coefficients outside ±2, which are not to be expected
+/// from normal data.
+fn shape_check(series: &[(String, f64, f64)]) -> Option<AssumptionCheck> {
+    let out: Vec<String> = series
+        .iter()
+        .flat_map(|(name, s, k)| [(name, t!("asimetría"), *s), (name, t!("curtosis"), *k)])
+        .filter(|(_, _, v)| v.abs() > 2.0)
+        .map(|(name, what, v)| format!("{name}: {what} {}", num(v, 2)))
+        .collect();
+    if series.iter().all(|s| s.1.is_nan()) {
+        return None;
+    }
+    Some(AssumptionCheck {
+        key: "shape".into(),
+        name: t!("Asimetría y curtosis estandarizadas").into(),
+        status: if out.is_empty() { Status::Ok } else { Status::Warn },
+        statistic: None,
+        p_value: None,
+        explanation: if out.is_empty() {
+            t!("Todas están entre -2 y 2, como cabe esperar de datos normales.").into()
+        } else {
+            tf!("Fuera del intervalo [-2, 2] ({}): los datos se apartan de la normalidad y los contrastes sobre la desviación típica pierden validez.", out.join("; "))
+        },
+        action: None,
+    })
 }
 
 pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
     if p.columns.is_empty() {
         return Err(StatError::invalid(t!("Selecciona al menos una columna numérica.")));
     }
+    check_bins(p.bins)?;
     let mut out = AnalysisResult::new(Module::Stats, t!("Estadística descriptiva"));
+    // One column per variable and group; the wide table below takes the rest.
+    let mut series: Vec<(String, crate::descriptive::Summary, Vec<f64>)> = Vec::new();
     out.subtitle = match &p.group {
         Some(g) => tf!("{} por {}", p.columns.join(", "), g),
         None => p.columns.join(", "),
@@ -96,6 +228,15 @@ pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
                 return Err(StatError::insufficient(tf!("describir «{}»", column), 1, 0));
             }
             let s = summarize(values);
+            series.push((
+                match (&p.group, p.columns.len()) {
+                    (None, _) => column.clone(),
+                    (Some(_), 1) => name.clone(),
+                    _ => format!("{column} · {name}"),
+                },
+                s.clone(),
+                values.clone(),
+            ));
             table.push(vec![
                 column.as_str().into(),
                 if p.group.is_some() { name.as_str().into() } else { t!("Total").into() },
@@ -138,7 +279,7 @@ pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
             }
         }
         if ci < 6 {
-            let (edges, counts) = histogram(&all, None);
+            let (edges, counts) = histogram(&all, p.bins);
             out.charts.push(
                 Chart::new(
                     &format!("hist_{ci}"),
@@ -158,7 +299,19 @@ pub fn describe(t: &Table, p: &DescribeParams) -> Result<AnalysisResult> {
             );
         }
     }
+    let chosen = if p.statistics.is_empty() { &Statistic::USUAL[..] } else { &p.statistics[..] };
+    const WIDE: usize = 12;
+    let mut heads = vec![(t!("Estadístico"), Nf::Auto), (t!("Tipo"), Nf::Auto)];
+    heads.extend(series.iter().take(WIDE).map(|s| (s.0.as_str(), Nf::Auto)));
+    let mut statistics = ResultTable::new("statistics", t!("Estadísticos"), &heads);
+    for stat in chosen {
+        let mut row: Vec<Cell> = vec![stat.label().into(), stat.role().into()];
+        row.extend(series.iter().take(WIDE).map(|(_, s, v)| Cell::from(stat.of(s, v))));
+        statistics.push(row);
+    }
+    out.assumptions = shape_check(&series.iter().map(|(n, s, v)| (n.clone(), Statistic::StdSkewness.of(s, v), Statistic::StdKurtosis.of(s, v))).collect::<Vec<_>>()).into_iter().collect();
     out.tables.push(table);
+    out.tables.push(statistics);
     Ok(out)
 }
 
@@ -191,11 +344,72 @@ pub struct NormalityParams {
     pub group: Option<String>,
     #[serde(default = "default_alpha")]
     pub alpha: f64,
+    /// Número de intervalos de los histogramas. Vacío: automático.
+    #[serde(default)]
+    pub bins: Option<usize>,
+}
+
+/// Values of a column with the number of their row, split by groups.
+fn numbered_groups(t: &Table, column: &str, group: Option<&String>) -> Result<Vec<Vec<(f64, usize)>>> {
+    let values = t.numeric(column)?;
+    let factor = group.map(|g| t.factor(g)).transpose()?;
+    let mut out = vec![Vec::new(); factor.as_ref().map_or(1, |f| f.levels.len())];
+    for (i, v) in values.iter().enumerate().filter(|v| v.1.is_finite()) {
+        let k = match &factor {
+            Some(f) => f.codes[i],
+            None => Some(0),
+        };
+        if let Some(k) = k {
+            out[k].push((*v, t.row_number(i)));
+        }
+    }
+    out.retain(|g| !g.is_empty());
+    Ok(out)
+}
+
+/// Normal probability paper: the values against the accumulated percentage, on
+/// a scale where normal data fall on a straight line, with the 95 % band.
+/// Each value comes with the name of its row. Returns the position in `values`
+/// of the points outside the band.
+pub fn probability_paper(id: &str, title: &str, label: &str, values: &[(f64, String)]) -> (Chart, Vec<usize>) {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|a, b| values[*a].0.total_cmp(&values[*b].0));
+    let q = qq_plot(&values.iter().map(|v| v.0).collect::<Vec<_>>());
+    let is_out = |k: usize| q.sample[k] < q.lower[k] || q.sample[k] > q.upper[k];
+    let set = |name: &str, outside: bool| {
+        let k: Vec<usize> = (0..q.sample.len()).filter(|k| is_out(*k) == outside).collect();
+        let pick = |v: &[f64]| k.iter().map(|i| v[*i]).collect::<Vec<_>>();
+        PointSet::new(name, &pick(&q.sample), &pick(&q.theoretical)).labelled(k.iter().map(|i| values[order[*i]].1.clone()).collect())
+    };
+    let mut points = vec![set(t!("Observaciones"), false)];
+    let outside = set(t!("Fuera de la banda"), true);
+    if !outside.x.is_empty() {
+        points.push(outside);
+    }
+    // The band is a curve in the values for each percentage: two lines here.
+    let edge = |v: &[f64]| LineSeries::new(t!("Banda 95%"), v, &q.theoretical).dashed();
+    let mut chart = Chart::new(
+        id,
+        title,
+        ChartData::Scatter { points, lines: vec![LineSeries::new(t!("Normal"), &q.line, &q.theoretical), edge(&q.lower), edge(&q.upper)], bands: vec![], markers: vec![], vectors: vec![] },
+    )
+    .labels(label, t!("Porcentaje acumulado"));
+    let top = q.theoretical.last().copied().unwrap_or(1.0);
+    chart.y_ticks = [0.001, 0.01, 0.05, 0.2, 0.5, 0.8, 0.95, 0.99, 0.999]
+        .into_iter()
+        .map(|p| (crate::dist::norm_quantile(p), p))
+        .filter(|(z, _)| z.abs() <= top * 1.12)
+        .map(|(value, p)| stataxis_core::Tick { value, label: num(100.0 * p, if (0.005..0.995).contains(&p) { 0 } else { 1 }) })
+        .collect();
+    (chart, order.into_iter().enumerate().filter(|(k, _)| is_out(*k)).map(|(_, i)| i).collect())
 }
 
 pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
     check_alpha(p.alpha)?;
+    check_bins(p.bins)?;
     let groups = labelled_groups(t, &p.column, p.group.as_ref())?;
+    let numbered = numbered_groups(t, &p.column, p.group.as_ref())?;
+    let mut outside = ResultTable::new("outside", t!("Filas fuera de la banda del papel probabilístico"), &[(t!("Grupo"), Nf::Auto), (t!("Fila"), Nf::Integer), (&p.column, Nf::Auto)]);
     let mut out = AnalysisResult::new(Module::Stats, tf!("Normalidad de {}", p.column));
     let mut table = ResultTable::new(
         "normality",
@@ -240,6 +454,11 @@ pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
             }
         }
         if any && gi < 6 {
+            let (paper, rows) = probability_paper(&format!("paper_{gi}"), &tf!("Papel probabilístico normal · {}", name), &p.column, &numbered[gi].iter().map(|(v, r)| (*v, tf!("Fila {}", r))).collect::<Vec<_>>());
+            out.charts.push(paper);
+            for i in rows.into_iter().take(100) {
+                outside.push(vec![name.as_str().into(), numbered[gi][i].1.into(), numbered[gi][i].0.into()]);
+            }
             let q = qq_plot(v);
             let mut line = LineSeries::new(t!("Referencia"), &q.theoretical, &q.line);
             line.style = stataxis_core::LineStyle::Dashed;
@@ -255,12 +474,14 @@ pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
                         vectors: vec![],
                     },
                 )
-                .labels(t!("Cuantiles normales teóricos"), t!("Cuantiles observados")),
+                .labels(t!("Cuantiles normales teóricos"), t!("Cuantiles observados"))
+                .section(Section::Diagnostics),
             );
             out.charts.push(fitted_histogram(
                 &format!("hist_{gi}"),
                 &tf!("Histograma y curva normal · {}", name),
                 v,
+                p.bins,
                 &[(t!("Normal ajustada"), crate::fit::fit_family(v, Family::Normal).ok())],
                 &p.column,
             ));
@@ -270,14 +491,17 @@ pub fn normality(t: &Table, p: &NormalityParams) -> Result<AnalysisResult> {
         return Err(first_error.unwrap_or_else(|| StatError::insufficient(t!("los contrastes de normalidad"), 3, 0)));
     }
     out.tables.push(table);
+    if !outside.rows.is_empty() {
+        out.tables.push(outside);
+    }
     let check = assumptions::normality(&groups, p.alpha, None);
     out.interpretation.push(check.explanation.clone());
     out.assumptions = vec![check, assumptions::sample_size(&groups)];
     Ok(out)
 }
 
-fn fitted_histogram(id: &str, title: &str, v: &[f64], fits: &[(&str, Option<Distribution>)], x_label: &str) -> Chart {
-    let (edges, counts) = histogram(v, None);
+fn fitted_histogram(id: &str, title: &str, v: &[f64], bins: Option<usize>, fits: &[(&str, Option<Distribution>)], x_label: &str) -> Chart {
+    let (edges, counts) = histogram(v, bins);
     let (lo, hi) = (edges[0], edges[edges.len() - 1]);
     let scale = v.len() as f64 * (edges[1] - edges[0]);
     let x: Vec<f64> = (0..=200).map(|i| lo + (hi - lo) * f64::from(i) / 200.0).collect();
@@ -301,20 +525,27 @@ pub struct FitParams {
     /// Familias candidatas; vacío para probar todas.
     #[serde(default)]
     pub families: Vec<Family>,
+    /// Número de intervalos del histograma. Vacío: automático.
+    #[serde(default)]
+    pub bins: Option<usize>,
 }
 
 pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
     let v = t.numeric_clean(&p.column)?;
     let families = if p.families.is_empty() { &Family::ALL[..] } else { &p.families[..] };
-    let fits = fit_all(&v, families)?;
+    check_bins(p.bins)?;
+    let mut fits = fit_all(&v, families)?;
+    let by_aic = fits[0].clone();
+    fits.sort_by(|a, b| b.log_likelihood.total_cmp(&a.log_likelihood));
     let best = &fits[0];
     let mut out = AnalysisResult::new(Module::Stats, tf!("Ajuste de distribuciones · {}", p.column));
     let name = best.distribution.family().label();
     out.metrics = vec![
-        Metric::new("best_family", t!("Mejor ajuste (AIC)"), name),
+        Metric::new("best_family", t!("Mayor verosimilitud"), name),
+        Metric::new("log_likelihood", t!("Log-verosimilitud"), best.log_likelihood),
+        Metric::new("best_aic", t!("Menor AIC"), by_aic.distribution.family().label()),
         Metric::new("aic", "AIC", best.aic),
-        Metric::new("bic", "BIC", best.bic),
-        Metric::new("ks", "KS", best.ks),
+        Metric::new("ks", "KS (DN)", best.ks),
         Metric::new("ks_p", "p KS", best.ks_p_value)
             .format(Nf::PValue)
             .tone(if best.ks_p_value < 0.05 { Status::Warn } else { Status::Ok }),
@@ -330,8 +561,10 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
             ("AIC", Nf::Auto),
             ("ΔAIC", Nf::Auto),
             ("BIC", Nf::Auto),
-            ("KS", Nf::Auto),
-            ("p KS", Nf::PValue),
+            ("D+", Nf::Auto),
+            ("D-", Nf::Auto),
+            ("DN", Nf::Auto),
+            (t!("Valor p"), Nf::PValue),
             ("A²", Nf::Auto),
         ],
     );
@@ -341,8 +574,10 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
             f.distribution.describe().into(),
             f.log_likelihood.into(),
             f.aic.into(),
-            (f.aic - best.aic).into(),
+            (f.aic - by_aic.aic).into(),
             f.bic.into(),
+            f.d_plus.into(),
+            f.d_minus.into(),
             f.ks.into(),
             f.ks_p_value.into(),
             f.anderson_darling.into(),
@@ -351,10 +586,10 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
     out.tables.push(table);
     let top: Vec<(&str, Option<Distribution>)> = fits
         .iter()
-        .take(3)
+        .take(5)
         .map(|f| (f.distribution.family().label(), Some(f.distribution)))
         .collect();
-    out.charts.push(fitted_histogram("fit", t!("Datos y densidades ajustadas"), &v, &top, &p.column));
+    out.charts.push(fitted_histogram("fit", t!("Datos y densidades ajustadas"), &v, p.bins, &top, &p.column));
     let n = v.len();
     let s = crate::descriptive::sorted(&v);
     let q: Vec<f64> = (0..n).map(|i| best.distribution.quantile((i as f64 + 0.5) / n as f64)).collect();
@@ -374,15 +609,12 @@ pub fn fit_distribution(t: &Table, p: &FitParams) -> Result<AnalysisResult> {
         .labels(t!("Cuantiles teóricos"), t!("Cuantiles observados"))
         .section(Section::Diagnostics),
     );
-    out.interpretation.push(tf!("La distribución {} ({}) ofrece el menor AIC entre las {} candidatas compatibles.", name, best.distribution.describe(), fits.len()));
-    if let Some(second) = fits.get(1) {
-        let d = second.aic - best.aic;
-        out.interpretation.push(if d < 2.0 {
-            tf!("{} es prácticamente equivalente (ΔAIC = {}): elige según el significado de la variable.", second.distribution.family().label(), num(d, 2))
-        } else {
-            tf!("La segunda opción, {}, queda a ΔAIC = {}.", second.distribution.family().label(), num(d, 1))
-        });
-    }
+    out.interpretation.push(tf!("La distribución {} ({}) tiene la mayor verosimilitud de las {} compatibles con los datos.", name, best.distribution.describe(), fits.len()));
+    out.interpretation.push(if by_aic.distribution.family() == best.distribution.family() {
+        t!("También tiene el menor AIC, que penaliza el número de parámetros.").into()
+    } else {
+        tf!("Al penalizar el número de parámetros (AIC) se prefiere {}: ajusta casi igual y es más sencilla.", by_aic.distribution.family().label())
+    });
     out.interpretation.push(tf!("Kolmogorov-Smirnov: {}. El valor p es orientativo porque los parámetros se estimaron con los mismos datos.", p_value(best.ks_p_value)));
     out.payload = json!({ "fits": fits });
     Ok(out)
@@ -512,6 +744,7 @@ pub fn hypothesis_test(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult
 
 fn switch(test: TestKind) -> Option<QuickAction> {
     Some(QuickAction {
+        filter: None,
         label: tf!("Ejecutar {}", test.label()),
         kind: "stats.hypothesis_test".into(),
         params: json!({ "test": test }),
@@ -825,7 +1058,7 @@ fn paired(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
     }
     out.assumptions.push(assumptions::independence(&d));
     out.assumptions.push(assumptions::sample_size(&diffs));
-    out.charts.push(fitted_histogram("differences", t!("Distribución de las diferencias"), &d, &[], t!("Diferencia")));
+    out.charts.push(fitted_histogram("differences", t!("Distribución de las diferencias"), &d, None, &[], t!("Diferencia")));
     out.payload = json!({ "resolved_test": p.test });
     Ok(out)
 }
@@ -966,6 +1199,19 @@ pub struct CorrelationParams {
     pub columns: Vec<String>,
     #[serde(default)]
     pub method: CorrelationMethod,
+    /// Significación del umbral crítico de |r|.
+    #[serde(default = "default_alpha")]
+    pub alpha: f64,
+}
+
+/// Smallest |r| that is significant with `n` pairs: t / √(n - 2 + t²).
+pub fn critical_r(n: usize, alpha: f64) -> f64 {
+    if n < 3 {
+        return f64::NAN;
+    }
+    let df = n as f64 - 2.0;
+    let q = t_quantile(1.0 - alpha / 2.0, df);
+    q / (df + q * q).sqrt()
 }
 
 pub fn correlation(t: &Table, p: &CorrelationParams) -> Result<AnalysisResult> {
@@ -973,6 +1219,7 @@ pub fn correlation(t: &Table, p: &CorrelationParams) -> Result<AnalysisResult> {
     if !(2..=40).contains(&k) {
         return Err(StatError::invalid(t!("Selecciona entre 2 y 40 columnas numéricas.")));
     }
+    check_alpha(p.alpha)?;
     let cols: Vec<&[f64]> = p.columns.iter().map(|c| t.numeric(c)).collect::<Result<_>>()?;
     let mut r = vec![vec![1.0; k]; k];
     let mut pv = vec![vec![0.0; k]; k];
@@ -999,10 +1246,13 @@ pub fn correlation(t: &Table, p: &CorrelationParams) -> Result<AnalysisResult> {
     let mut table = ResultTable::new(
         "pairs",
         t!("Pares ordenados por intensidad"),
-        &[(t!("Variable A"), Nf::Auto), (t!("Variable B"), Nf::Auto), (t!("Coeficiente"), Nf::Auto), (t!("Valor p"), Nf::PValue), ("n", Nf::Integer)],
+        &[(t!("Variable A"), Nf::Auto), (t!("Variable B"), Nf::Auto), (t!("Coeficiente"), Nf::Auto), (t!("Valor p"), Nf::PValue), ("n", Nf::Integer), (t!("|r| crítico"), Nf::Auto), (t!("Significativa"), Nf::Auto)],
     );
+    // The threshold is exact for Pearson and a good approximation for ranks.
+    let kendall = p.method == CorrelationMethod::Kendall;
     for (i, j, c, prob, n) in &pairs {
-        table.push(vec![p.columns[*i].as_str().into(), p.columns[*j].as_str().into(), (*c).into(), (*prob).into(), (*n).into()]);
+        let limit = if kendall { f64::NAN } else { critical_r(*n, p.alpha) };
+        table.push(vec![p.columns[*i].as_str().into(), p.columns[*j].as_str().into(), (*c).into(), (*prob).into(), (*n).into(), limit.into(), Cell::Bool(*prob < p.alpha)]);
     }
     let matrix = |id: &str, title: &str, m: &[Vec<f64>], f: Nf| {
         let mut cols = vec![("", Nf::Auto)];
@@ -1016,20 +1266,24 @@ pub fn correlation(t: &Table, p: &CorrelationParams) -> Result<AnalysisResult> {
         t
     };
     out.tables = vec![table, matrix("matrix", t!("Matriz de coeficientes"), &r, Nf::Auto), matrix("p_matrix", t!("Matriz de valores p"), &pv, Nf::PValue)];
-    let significant = pairs.iter().filter(|x| x.3 < 0.05).count();
+    let significant = pairs.iter().filter(|x| x.3 < p.alpha).count();
     if let Some((i, j, c, prob, n)) = pairs.first().copied() {
         out.metrics = vec![
             Metric::new("strongest", t!("Correlación más intensa"), c),
             Metric::new("strongest_pair", t!("Par"), format!("{} – {}", p.columns[i], p.columns[j])),
             Metric::new("p_value", t!("Valor p"), prob).format(Nf::PValue),
-            Metric::new("significant", t!("Pares con p < 0,05"), significant).format(Nf::Integer),
+            Metric::new("critical_r", t!("|r| crítico"), if kendall { f64::NAN } else { critical_r(n, p.alpha) }),
+            Metric::new("significant", &tf!("Pares con p < {}", auto(p.alpha)), significant).format(Nf::Integer),
             Metric::new("n", t!("Observaciones del par"), n).format(Nf::Integer),
         ];
         if c.is_finite() {
             out.interpretation.push(tf!("La relación más intensa es {} – {}: {} y {} ({} = {}, {}).", p.columns[i], p.columns[j], if c > 0.0 { t!("positiva") } else { t!("negativa") }, if c.abs() > 0.7 { t!("fuerte") } else if c.abs() > 0.4 { t!("moderada") } else { t!("débil") }, p.method.label(), num(c, 3), p_value(prob)));
         }
+        if !kendall {
+            out.interpretation.push(tf!("Con {} observaciones una correlación es significativa al {} si |r| > {}.", n, pct(p.alpha, 0), num(critical_r(n, p.alpha), 4)));
+        }
         if pairs.len() > 1 {
-            out.interpretation.push(tf!("{} de {} pares tienen p < 0,05. Con varios contrastes simultáneos cabe esperar algún falso positivo.", significant, pairs.len()));
+            out.interpretation.push(tf!("{} de {} pares tienen p < {}. Con varios contrastes simultáneos cabe esperar algún falso positivo.", significant, pairs.len(), auto(p.alpha)));
         }
         out.interpretation.push(t!("La correlación no implica causalidad.").into());
     }
@@ -1085,6 +1339,19 @@ pub fn scatter_chart(t: &Table, x_name: &str, y_name: &str) -> Result<Chart> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SHAPE: (f64, f64) = (2.72171108372, 2.54559948158);
+
+    #[test]
+    fn standardised_shape_and_critical_r() {
+        // Moments from SciPy (bias=False) over √(6/n) and √(24/n).
+        let v = [1.2, 2.7, 3.1, 0.8, 4.4, 2.2, 6.9, 1.9, 3.6, 2.4, 5.2, 1.1, 2.9, 3.3, 9.7, 0.6, 2.0, 4.8, 1.6, 3.9];
+        let s = summarize(&v);
+        assert!((Statistic::StdSkewness.of(&s, &v) - SHAPE.0).abs() < 1e-8, "{}", Statistic::StdSkewness.of(&s, &v));
+        assert!((Statistic::StdKurtosis.of(&s, &v) - SHAPE.1).abs() < 1e-8, "{}", Statistic::StdKurtosis.of(&s, &v));
+        // Published table: r(0.05; 10 pairs) = 0.632, r(0.05; 72 pairs) = 0.2319.
+        assert!((critical_r(10, 0.05) - 0.6319).abs() < 1e-4 && (critical_r(72, 0.05) - 0.2319).abs() < 1e-4);
+    }
     use crate::dist::norm_quantile;
     use stataxis_core::Column;
 
@@ -1132,12 +1399,12 @@ mod tests {
     #[test]
     fn every_analysis_produces_output() {
         let t = table();
-        let d = describe(&t, &DescribeParams { columns: vec!["y".into()], group: Some("grupo".into()) }).unwrap();
+        let d = describe(&t, &DescribeParams { columns: vec!["y".into()], group: Some("grupo".into()), statistics: vec![], bins: None }).unwrap();
         assert_eq!(d.tables[0].rows.len(), 2);
         assert_eq!(d.metric("n"), Some(60.0));
-        assert!(!normality(&t, &NormalityParams { column: "y".into(), group: None, alpha: 0.05 }).unwrap().charts.is_empty());
-        assert!(fit_distribution(&t, &FitParams { column: "skew".into(), families: vec![] }).unwrap().metric("aic").is_some());
-        let c = correlation(&t, &CorrelationParams { columns: vec!["y".into(), "antes".into(), "skew".into()], method: CorrelationMethod::Pearson }).unwrap();
+        assert!(!normality(&t, &NormalityParams { column: "y".into(), group: None, alpha: 0.05, bins: None }).unwrap().charts.is_empty());
+        assert!(fit_distribution(&t, &FitParams { column: "skew".into(), families: vec![], bins: None }).unwrap().metric("aic").is_some());
+        let c = correlation(&t, &CorrelationParams { columns: vec!["y".into(), "antes".into(), "skew".into()], method: CorrelationMethod::Pearson, alpha: 0.05 }).unwrap();
         assert!(c.metric("strongest").unwrap() > 0.9);
     }
 
@@ -1146,7 +1413,7 @@ mod tests {
         let t = table();
         assert!(matches!(hypothesis_test(&t, &params(TestKind::TStudent, "nope")), Err(StatError::ColumnNotFound(_))));
         assert!(hypothesis_test(&t, &params(TestKind::TPaired, "y")).is_err());
-        assert!(describe(&t, &DescribeParams { columns: vec![], group: None }).is_err());
-        assert!(correlation(&t, &CorrelationParams { columns: vec!["y".into()], method: CorrelationMethod::Pearson }).is_err());
+        assert!(describe(&t, &DescribeParams { columns: vec![], group: None, statistics: vec![], bins: None }).is_err());
+        assert!(correlation(&t, &CorrelationParams { columns: vec!["y".into()], method: CorrelationMethod::Pearson, alpha: 0.05 }).is_err());
     }
 }

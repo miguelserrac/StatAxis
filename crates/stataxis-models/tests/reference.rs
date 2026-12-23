@@ -199,3 +199,63 @@ fn garch_quasi_maximum_likelihood() {
         close(*got, want, 3e-3);
     }
 }
+
+/// Curved response with two useless predictors, for the selection of terms.
+fn curved() -> Table {
+    let mut t = table();
+    let get = |t: &Table, n: &str| t.numeric(n).unwrap().to_vec();
+    let (a, b, y, w) = (get(&t, "a"), get(&t, "b"), get(&t, "y"), get(&t, "w"));
+    let z = (0..80).map(|i| 5.0 + 2.0 * a[i] - 0.15 * a[i] * a[i] + (y[i] - 2.0 - 1.5 * a[i] + 0.8 * b[i]) + 0.6 * w[i]).collect();
+    t.columns.push(Column::numeric("z", z));
+    t
+}
+
+/// Order of the steps and final fit obtained with statsmodels, respecting the
+/// hierarchy between each term and its square or interaction.
+#[test]
+fn selection_of_terms() {
+    use stataxis_models::selection::{selection, Criterion, Direction, SelectionParams};
+    let t = curved();
+    let ctx = RunContext::new(1);
+    let run = |direction, criterion| {
+        let p = SelectionParams { formula: "z ~ a*b + w + I(a^2) + I(b^2)".into(), direction, criterion, p_enter: 0.05, p_remove: 0.10 };
+        selection(&t, &p, &ctx).unwrap()
+    };
+    for (direction, criterion, order) in [
+        (Direction::Backward, Criterion::P, vec!["I(b^2)", "w", "a:b", "b"]),
+        (Direction::Backward, Criterion::Aic, vec!["I(b^2)", "w", "a:b", "b"]),
+        (Direction::Forward, Criterion::P, vec!["a", "I(a^2)"]),
+        (Direction::Stepwise, Criterion::P, vec!["a", "I(a^2)"]),
+        (Direction::Stepwise, Criterion::Aic, vec!["a", "I(a^2)"]),
+    ] {
+        let r = run(direction, criterion);
+        assert_eq!(r.subtitle, "z ~ a + I(a^2)", "{direction:?}");
+        let steps: Vec<String> = r.tables[0].rows[1..].iter().map(|r| serde_json::to_value(&r[2]).unwrap().as_str().unwrap().to_string()).collect();
+        assert_eq!(steps, order, "{direction:?}");
+        close(r.metric("r2").unwrap(), 0.7611177242, 1e-9);
+        close(r.metric("sigma").unwrap(), 1.2080948869, 1e-9);
+    }
+    let r = run(Direction::Backward, Criterion::P);
+    let p: Vec<f64> = r.tables[0].rows[1..].iter().map(|r| serde_json::to_value(&r[3]).unwrap().as_f64().unwrap()).collect();
+    for (got, want) in p.iter().zip([0.9391518148, 0.4133639410, 0.3722285437, 0.9509346702]) {
+        close(*got, want, 1e-8);
+    }
+}
+
+#[test]
+fn quadratic_optimum_and_equation() {
+    use stataxis_models::analysis::{regression, RegressionParams};
+    let p: RegressionParams = serde_json::from_value(serde_json::json!({ "formula": "z ~ a + I(a^2) + w" })).unwrap();
+    let r = regression(&curved(), &p, &RunContext::new(1)).unwrap();
+    let q = r.tables.iter().find(|t| t.id == "quadratic").unwrap();
+    let v = |i: usize| serde_json::to_value(&q.rows[0][i]).unwrap();
+    close(v(4).as_f64().unwrap(), 6.7268365886, 1e-9);
+    assert_eq!(v(7), true);
+    close(v(8).as_f64().unwrap(), 12.6134595608, 1e-9);
+    close(v(9).as_f64().unwrap(), 12.6134595608 - 1.96 * 1.2097168005218766, 1e-9);
+    close(v(11).as_f64().unwrap(), 10.1744108996, 1e-9);
+    close(v(12).as_f64().unwrap(), 15.0525082221, 1e-9);
+    let text = stataxis_core::i18n::render(&r.equation, stataxis_core::i18n::Lang::Es);
+    assert_eq!(text, "z = 6,12893 + 2,12175·a - 0,157708·a^2 - 0,442967·w");
+    assert!(r.charts.iter().any(|c| c.id == "effect:w"));
+}

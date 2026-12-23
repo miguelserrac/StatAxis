@@ -4,7 +4,7 @@ use stataxis_core::{t, tf};
 use faer::Mat;
 use stataxis_core::expr::Expression;
 use stataxis_core::table::ColumnData;
-use stataxis_core::{Result, StatError, Table};
+use stataxis_core::{Column, Result, StatError, Table};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +33,15 @@ pub struct Design {
     pub intercept: bool,
     /// Original row index of every observation used.
     pub rows: Vec<usize>,
+    /// Term of the formula of every column; `None` for the intercept.
+    pub owner: Vec<Option<usize>>,
+}
+
+/// Value given to a variable when the model is evaluated at a chosen point.
+#[derive(Debug, Clone, PartialEq)]
+pub enum At {
+    Number(f64),
+    Level(String),
 }
 
 impl Design {
@@ -103,6 +112,27 @@ fn parse_factor(s: &str) -> Result<Factor> {
     } else {
         Err(bad(tf!("no se entiende «{}». Usa I(…) para operaciones y comillas invertidas para nombres con espacios.", s)))
     }
+}
+
+/// Name of a column as it is written in a formula.
+pub fn quote(name: &str) -> String {
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') && !name.starts_with(|c: char| c.is_ascii_digit());
+    if plain { name.into() } else { format!("`{name}`") }
+}
+
+fn source(f: &Factor) -> String {
+    match f {
+        Factor::Var(n) => quote(n),
+        Factor::Category(n) => format!("C({})", quote(n)),
+        Factor::Expr(e) if parse_factor(e).is_ok_and(|p| p == *f) => e.clone(),
+        Factor::Expr(e) => format!("I({e})"),
+    }
+}
+
+fn is_square(expression: &str, name: &str) -> bool {
+    let e: String = expression.chars().filter(|c| !c.is_whitespace() && !matches!(c, '`' | '[' | ']')).collect();
+    let n: String = name.chars().filter(|c| !c.is_whitespace()).collect();
+    [format!("{n}^2"), format!("{n}**2"), format!("{n}*{n}")].contains(&e)
 }
 
 impl Formula {
@@ -179,14 +209,36 @@ impl Formula {
                 cols.swap_remove(0)
             }
         };
+        let (names, cols, owner) = self.matrix(table)?;
+        let rows: Vec<usize> = (0..n).filter(|i| y[*i].is_finite() && cols.iter().all(|c| c[*i].is_finite())).collect();
+        if rows.len() < names.len() + 1 {
+            return Err(StatError::insufficient(t!("el modelo"), names.len() + 1, rows.len()));
+        }
+        Ok(Design {
+            x: Mat::from_fn(rows.len(), cols.len(), |i, j| cols[j][rows[i]]),
+            y: rows.iter().map(|i| y[*i]).collect(),
+            names,
+            response,
+            intercept: self.intercept,
+            rows,
+            owner,
+        })
+    }
+
+    /// Names, columns and owner term of the model matrix for every row.
+    #[allow(clippy::type_complexity)]
+    fn matrix(&self, table: &Table) -> Result<(Vec<String>, Vec<Vec<f64>>, Vec<Option<usize>>)> {
+        let n = table.n_rows();
         let mut names = Vec::new();
         let mut cols: Vec<Vec<f64>> = Vec::new();
+        let mut owner = Vec::new();
         if self.intercept {
             names.push(t!("(Intercepto)").to_string());
             cols.push(vec![1.0; n]);
+            owner.push(None);
         }
         let mut full_dummy = !self.intercept;
-        for term in &self.terms {
+        for (index, term) in self.terms.iter().enumerate() {
             let mut acc: Vec<(String, Vec<f64>)> = Vec::new();
             for (k, f) in term.iter().enumerate() {
                 // Without intercept the first factor keeps all its levels.
@@ -209,23 +261,114 @@ impl Formula {
             for (name, v) in acc {
                 names.push(name);
                 cols.push(v);
+                owner.push(Some(index));
             }
             if cols.len() > 500 {
                 return Err(StatError::invalid(t!("El modelo tendría más de 500 coeficientes; reduce las categorías.")));
             }
         }
-        let rows: Vec<usize> = (0..n).filter(|i| y[*i].is_finite() && cols.iter().all(|c| c[*i].is_finite())).collect();
-        if rows.len() < names.len() + 1 {
-            return Err(StatError::insufficient(t!("el modelo"), names.len() + 1, rows.len()));
+        Ok((names, cols, owner))
+    }
+
+    /// Rows of the model matrix at chosen points, with the levels of the data.
+    pub fn at(&self, table: &Table, points: &[Vec<(String, At)>]) -> Result<Vec<Vec<f64>>> {
+        let used: Vec<String> = self.predictors()?;
+        let columns = used
+            .iter()
+            .map(|name| {
+                let value = |p: &Vec<(String, At)>| p.iter().find(|x| x.0 == *name).map(|x| x.1.clone());
+                let data = match &table.column(name)?.data {
+                    ColumnData::Numeric(v) => ColumnData::Numeric(v.iter().copied().chain(points.iter().map(|p| if let Some(At::Number(x)) = value(p) { x } else { f64::NAN })).collect()),
+                    ColumnData::Categorical { codes, levels } => {
+                        let code = |l: &str| levels.iter().position(|x| x == l).map_or(stataxis_core::table::NULL_CODE, |c| c as u32);
+                        let added = points.iter().map(|p| if let Some(At::Level(l)) = value(p) { code(&l) } else { stataxis_core::table::NULL_CODE });
+                        ColumnData::Categorical { codes: codes.iter().copied().chain(added).collect(), levels: levels.clone() }
+                    }
+                    ColumnData::Datetime(_) => return Err(StatError::NotNumeric(name.clone())),
+                };
+                Ok(Column { name: name.clone(), data })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let n = table.n_rows();
+        let (_, cols, _) = self.matrix(&Table::new(columns))?;
+        Ok((n..n + points.len()).map(|i| cols.iter().map(|c| c.get(i).copied().unwrap_or(1.0)).collect()).collect())
+    }
+
+    /// Columns used by the terms, in order of appearance.
+    pub fn predictors(&self) -> Result<Vec<String>> {
+        let mut out: Vec<String> = Vec::new();
+        for f in self.terms.iter().flatten() {
+            let names = match f {
+                Factor::Var(n) | Factor::Category(n) => vec![n.clone()],
+                Factor::Expr(e) => Expression::parse(e)?.variables().to_vec(),
+            };
+            for n in names {
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
         }
-        Ok(Design {
-            x: Mat::from_fn(rows.len(), cols.len(), |i, j| cols[j][rows[i]]),
-            y: rows.iter().map(|i| y[*i]).collect(),
-            names,
-            response,
-            intercept: self.intercept,
-            rows,
-        })
+        Ok(out)
+    }
+
+    /// Whether the model treats a column as a set of categories.
+    pub fn is_categorical(&self, name: &str, table: &Table) -> Result<bool> {
+        Ok(matches!(table.column(name)?.data, ColumnData::Categorical { .. }) || self.terms.iter().flatten().any(|f| *f == Factor::Category(name.into())))
+    }
+
+    pub fn len(&self) -> usize {
+        self.terms.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    /// Term written as in a formula.
+    pub fn term(&self, index: usize) -> String {
+        self.terms[index].iter().map(source).collect::<Vec<_>>().join(":")
+    }
+
+    /// Formula with only some of the terms.
+    pub fn with_terms(&self, keep: &[usize]) -> String {
+        let mut parts: Vec<String> = keep.iter().map(|k| self.term(*k)).collect();
+        if parts.is_empty() {
+            parts.push("1".into());
+        }
+        if !self.intercept {
+            parts.push("0".into());
+        }
+        format!("{} ~ {}", source(&self.response), parts.join(" + "))
+    }
+
+    /// Whether `outer` only makes sense with `inner` in the model: the parts of
+    /// an interaction and the linear term of a quadratic one.
+    pub fn requires(&self, outer: usize, inner: usize) -> bool {
+        let (o, i) = (&self.terms[outer], &self.terms[inner]);
+        if o.len() > i.len() {
+            return i.iter().all(|f| o.contains(f));
+        }
+        matches!((&o[..], &i[..]), ([Factor::Expr(e)], [Factor::Var(x)]) if is_square(e, x))
+    }
+
+    /// Variables with a linear and a quadratic term, and no other one, with the
+    /// position of both terms.
+    pub fn quadratics(&self) -> Vec<(String, usize, usize)> {
+        let uses = |f: &Factor, name: &str| match f {
+            Factor::Var(n) | Factor::Category(n) => n == name,
+            Factor::Expr(e) => Expression::parse(e).is_ok_and(|e| e.variables().iter().any(|v| v == name)),
+        };
+        let mut out = Vec::new();
+        for (i, t) in self.terms.iter().enumerate() {
+            let [Factor::Var(x)] = &t[..] else { continue };
+            let square = self.terms.iter().position(|t| matches!(&t[..], [Factor::Expr(e)] if is_square(e, x)));
+            if let Some(j) = square {
+                if self.terms.iter().filter(|t| t.iter().any(|f| uses(f, x))).count() == 2 {
+                    out.push((x.clone(), i, j));
+                }
+            }
+        }
+        out
     }
 
     pub fn response_name(&self) -> String {
@@ -286,7 +429,6 @@ fn columns(f: &Factor, t: &Table, keep_all: bool) -> Result<Vec<(String, Vec<f64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stataxis_core::Column;
 
     fn table() -> Table {
         Table::new(vec![

@@ -43,6 +43,18 @@ pub struct LinearFit {
     pub cooks_distance: Vec<f64>,
     pub mean_ci: (Vec<f64>, Vec<f64>),
     pub prediction_ci: (Vec<f64>, Vec<f64>),
+    /// Covariance of the coefficients.
+    #[serde(skip)]
+    pub covariance: Mat<f64>,
+}
+
+impl LinearFit {
+    /// Mean at a row of the model matrix and its standard error.
+    pub fn at(&self, x: &[f64]) -> (f64, f64) {
+        let mean = x.iter().zip(&self.coefficients).map(|(x, c)| x * c.estimate).sum();
+        let v: f64 = x.iter().enumerate().map(|(i, a)| a * x.iter().enumerate().map(|(j, b)| self.covariance[(i, j)] * b).sum::<f64>()).sum();
+        (mean, v.max(0.0).sqrt())
+    }
 }
 
 /// Global F statistic for a robust covariance (Wald form).
@@ -193,6 +205,7 @@ pub fn fit(d: &Design, weights: Option<&[f64]>, hc3: bool, alpha: f64) -> Result
         cooks_distance: cooks,
         mean_ci,
         prediction_ci,
+        covariance,
     })
 }
 

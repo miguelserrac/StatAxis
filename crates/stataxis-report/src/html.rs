@@ -101,6 +101,9 @@ fn result(o: &mut String, r: &ResultRecord, comment: &str) {
         let _ = write!(o, "<div class=\"kpi\"><span>{}</span><b class=\"{}\">{}</b></div>", escape(&m.label), m.tone.map_or("", class), escape(&m.value.display(m.format)));
     }
     o.push_str("</div>\n");
+    if !a.equation.is_empty() {
+        let _ = write!(o, "<h4>{}</h4>\n<p>{}</p>\n", t!("Ecuación"), escape(&a.equation));
+    }
     if !a.interpretation.is_empty() {
         let _ = write!(o, "<h4>{}</h4>\n<ul>", t!("Interpretación"));
         a.interpretation.iter().for_each(|t| {

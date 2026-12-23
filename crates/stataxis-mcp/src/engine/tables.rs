@@ -27,7 +27,7 @@ const MAX_UNDO_BYTES: usize = 256 << 20;
 #[derive(Clone)]
 pub(super) struct Snapshot {
     source: DataSource,
-    recipe: Vec<TransformStep>,
+    pub(super) recipe: Vec<TransformStep>,
     table: Option<DataFrame>,
 }
 
@@ -44,7 +44,7 @@ impl History {
 }
 
 /// First step of the calculated columns that close a recipe.
-fn tail(recipe: &[TransformStep]) -> usize {
+pub(super) fn tail(recipe: &[TransformStep]) -> usize {
     recipe.iter().rposition(|s| !matches!(s, TransformStep::Derive { .. })).map_or(0, |i| i + 1)
 }
 
@@ -266,7 +266,7 @@ impl Engine {
         self.replace_table(id, before, frame, vec![])
     }
 
-    fn replace_table(&self, id: &str, before: Snapshot, table: DataFrame, recipe: Vec<TransformStep>) -> Result<DatasetInfo> {
+    pub(super) fn replace_table(&self, id: &str, before: Snapshot, table: DataFrame, recipe: Vec<TransformStep>) -> Result<DatasetInfo> {
         let from = match &before.source {
             DataSource::Table { from } => from.clone(),
             other => Some(Box::new(other.clone())),

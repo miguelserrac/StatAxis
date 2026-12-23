@@ -1,6 +1,6 @@
 //! Probability distributions of the uncertain inputs.
 
-use stataxis_core::t;
+use stataxis_core::{t, tf};
 use rayon::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,9 +28,11 @@ pub enum InputDistribution {
     Exponential { rate: f64 },
 }
 
-impl From<Distribution> for InputDistribution {
-    fn from(d: Distribution) -> Self {
-        match d {
+impl TryFrom<Distribution> for InputDistribution {
+    type Error = StatError;
+
+    fn try_from(d: Distribution) -> Result<Self> {
+        Ok(match d {
             Distribution::Normal { mean, std } => Self::Normal { mean, std },
             Distribution::Lognormal { mu, sigma } => Self::Lognormal { mu, sigma },
             Distribution::Gamma { shape, scale } => Self::Gamma { shape, scale },
@@ -39,7 +41,8 @@ impl From<Distribution> for InputDistribution {
             Distribution::Exponential { rate } => Self::Exponential { rate },
             Distribution::Uniform { min, max } => Self::Uniform { min, max },
             Distribution::Triangular { min, mode, max } => Self::Triangular { min, mode, max },
-        }
+            _ => return Err(StatError::invalid(tf!("La distribución {} no se puede usar como entrada de una simulación.", d.family().label()))),
+        })
     }
 }
 

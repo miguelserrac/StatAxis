@@ -13,7 +13,7 @@ import type {
 
 export type Tab = "modelo" | "resumen" | "diagnosticos" | "tablas" | "validacion";
 export type DrawerTab = "datos" | "receta" | "mcp" | "log";
-export type Dialog = null | "import" | "samples" | "join" | "settings" | "palette" | "save_model" | "shortcuts" | "recovery" | "derive" | "sort" | "filter" | "find" | "dedupe" | "reshape" | "save_columns";
+export type Dialog = null | "import" | "samples" | "join" | "settings" | "palette" | "save_model" | "shortcuts" | "recovery" | "derive" | "sort" | "filter" | "find" | "dedupe" | "reshape" | "save_columns" | "design" | "random";
 export interface Toast {
   id: number;
   tone: "info" | "ok" | "error";
@@ -57,6 +57,8 @@ interface State {
   /** Condition over the rows of each analysis. */
   filters: Record<string, string>;
   tab: Tab;
+  /** Results that the next run must not replace. */
+  kept: string[];
   job: Job | null;
   activity: McpCall[];
   log: LogLine[];
@@ -97,11 +99,12 @@ export const useStore = create<State>(() => ({
   path: null,
   dirty: false,
   module: "inicio",
-  kind: { estadistica: "stats.describe", modelos: "models.regression", riesgo: "risk.monte_carlo", solver: "optim.linear" },
+  kind: { estadistica: "stats.describe", experimentos: "models.anova", modelos: "models.regression", riesgo: "risk.monte_carlo", solver: "optim.linear" },
   current: {},
   drafts: {},
   filters: {},
   tab: "resumen",
+  kept: [],
   job: null,
   activity: [],
   log: [],
@@ -198,7 +201,7 @@ export function selectDataset(id: string | null) {
   const s = get();
   if (id === s.active) return;
   // Parameters name columns, so they are rebuilt for the new dataset.
-  const keep = Object.fromEntries(Object.entries(s.drafts).filter(([k]) => ["risk.monte_carlo", "optim.linear", "optim.scenarios"].includes(k)));
+  const keep = Object.fromEntries(Object.entries(s.drafts).filter(([k]) => ["stats.distribution", "models.compare", "risk.monte_carlo", "optim.linear", "optim.scenarios"].includes(k)));
   set({ active: id, column: null, drafts: keep, filters: {} });
   const kind = kindOf(get());
   if (kind) draft(kind);
@@ -254,6 +257,15 @@ export const freezeColumn = (id: string, column: string) => change(() => call("t
 
 /** Opens the dialog that creates a column or changes the formula of one. */
 export const editColumn = (way: State["way"] = "formula", target: string | null = null) => set({ dialog: "derive", way, target });
+
+/** Table with the runs of a designed experiment. */
+export async function createDesign(spec: Json, name: string) {
+  const d = await call<DatasetInfo>("design_create", { spec, name: name || null });
+  await refresh();
+  selectDataset(d.id);
+  set({ dirty: true, module: "datos" });
+}
+export const randomColumn = (id: string, name: string, distribution: Json, seed: number) => change(() => call("table_random", { id, name, distribution, seed }));
 
 /** Creates another table from this one. */
 export async function reshapeTable(id: string, how: Json) {
@@ -352,7 +364,7 @@ export async function run(kind = kindOf(get()), extra?: Json) {
   const id = newId("job");
   set({ job: { id, kind, fraction: 0, message: t("Calculando") } });
   try {
-    const record = await call<ResultRecord>("run", { kind, params: request(kind), dataset_id: dataset, filter: dataset ? s.filters[kind]?.trim() || null : null, job_id: id, replace: s.current[kind] ?? null });
+    const record = await call<ResultRecord>("run", { kind, params: request(kind), dataset_id: dataset, filter: dataset ? s.filters[kind]?.trim() || null : null, job_id: id, replace: s.kept.includes(s.current[kind] ?? "") ? null : (s.current[kind] ?? null) });
     show(record);
   } catch (e) {
     report(e);
@@ -451,6 +463,9 @@ export function pin(id: string) {
   updateProject({ report: [...project.report, { type: "result", id: newId("b"), result_id: id, comment: "" }] });
   toast({ tone: "ok", text: t("Añadido al informe."), action: { label: t("Ver informe"), run: () => goTo("informes") } });
 }
+
+/** Marks a result so that the next run adds another one, or removes the mark. */
+export const keep = (id: string) => set((s) => ({ kept: s.kept.includes(id) ? s.kept.filter((k) => k !== id) : [...s.kept, id] }));
 
 export function saveModel(name: string) {
   const s = get();
