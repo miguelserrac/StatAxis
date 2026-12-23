@@ -74,5 +74,5 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 
 ## Cierre
 
-- [ ] Funciones nuevas en el servidor MCP, con pruebas
-- [ ] README y capturas actualizados
+- [x] Funciones nuevas en el servidor MCP, con pruebas: catálogo y ejecución de los 63 análisis, creación y edición de tablas, diseños de experimentos y columnas de resultados
+- [x] README y capturas actualizados

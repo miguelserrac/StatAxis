@@ -60,11 +60,11 @@ async fn raw(port: u16, request: String) -> String {
     out
 }
 
-const TOOLS: [&str; 27] = [
-    "dataset_join", "dataset_load", "dataset_profile", "dataset_sample", "dataset_transform", "dataset_unload", "model_cluster", "model_logistic",
-    "model_pca", "model_regression", "optim_run_scenarios", "optim_solve_lp_milp", "optim_solve_portfolio_qp", "report_export", "result_details",
+const TOOLS: [&str; 32] = [
+    "analysis_catalog", "analysis_run", "dataset_join", "dataset_load", "dataset_profile", "dataset_sample", "dataset_transform", "dataset_unload", "design_create", "model_cluster", "model_logistic",
+    "model_pca", "model_regression", "optim_run_scenarios", "optim_solve_lp_milp", "optim_solve_portfolio_qp", "report_export", "result_details", "result_save_columns",
     "risk_run_montecarlo", "stats_correlation", "stats_describe", "stats_fit_distribution", "stats_hypothesis_test", "stats_normality",
-    "table_create", "table_edit", "ts_decompose", "ts_forecast", "ts_garch", "ui_focus_result",
+    "table_create", "table_edit", "table_reshape", "ts_decompose", "ts_forecast", "ts_garch", "ui_focus_result",
 ];
 
 #[tokio::test(flavor = "multi_thread")]
@@ -193,6 +193,85 @@ async fn every_analysis_tool_works() {
     assert!(j["result_rows"].as_u64() > Some(0));
     ok(&c, "dataset_transform", json!({ "dataset_id": retail, "steps": [{ "op": "derive", "name": "doble", "expression": format!("{} * 2", num[0]) }] })).await;
     ok(&c, "dataset_unload", json!({ "dataset_id": retail })).await;
+    server.stop().await;
+}
+
+/// The catalogue covers every analysis and what it says is enough to run them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_catalogue_leads_to_every_analysis() {
+    let engine = Engine::new().unwrap();
+    let server = HttpServer::start(engine.clone(), 0, None).await.unwrap();
+    let c = http_client(server.port(), None).await.unwrap();
+    let list = ok(&c, "analysis_catalog", json!({})).await;
+    assert!(list.to_string().len() < 6_000, "{}", list.to_string().len());
+    let kinds: Vec<&str> = list["analyses"].as_array().unwrap().iter().map(|a| a[0].as_str().unwrap()).collect();
+    assert_eq!(kinds, stataxis_mcp::run::KINDS.iter().map(|k| k.0).collect::<Vec<_>>());
+    for kind in &kinds {
+        let e = ok(&c, "analysis_catalog", json!({ "kind": kind })).await;
+        assert!(e["params_schema"]["properties"].as_object().is_some_and(|p| !p.is_empty()), "{e}");
+        assert!(!e.to_string().contains("$schema") && e.to_string().len() < 20_000, "{kind}: {}", e.to_string().len());
+    }
+    // A parameter called "title" survives the cleaning.
+    assert!(ok(&c, "analysis_catalog", json!({ "kind": "business.chart" })).await["params_schema"]["properties"].get("title").is_some());
+    let found = ok(&c, "analysis_catalog", json!({ "search": "Granger" })).await;
+    // Its own test and the one of Engle and Granger.
+    assert_eq!(found["analyses"].as_array().unwrap().len(), 2);
+    assert!(call(&c, "analysis_catalog", json!({ "kind": "nada" })).await.1);
+
+    let load = |name: &'static str| {
+        let c = &c;
+        async move { ok(c, "dataset_load", json!({ "source": { "type": "sample", "name": name } })).await["dataset_id"].as_str().unwrap().to_string() }
+    };
+    let run = |kind: &'static str, id: Option<String>, params: Value| {
+        let c = &c;
+        async move {
+            let r = ok(c, "analysis_run", json!({ "kind": kind, "dataset_id": id, "params": params })).await;
+            assert!(!r["interpretation_facts"].as_array().unwrap().is_empty() && r.to_string().len() < 20_000, "{kind}: {r}");
+            r
+        }
+    };
+    let metric = |r: &Value, key: &str| r["summary_metrics"].as_array().unwrap().iter().find(|m| m["key"] == key).unwrap()["value"].as_f64().unwrap();
+    let (shafts, economy, bearings) = (load("proceso_ejes").await, load("economia_trimestral").await, load("vida_rodamientos").await);
+    // Without data: the classic two-sample size and the margin of a survey.
+    assert_eq!(metric(&run("stats.power", None, json!({ "difference": 5, "sd": 10 })).await, "n"), 64.0);
+    assert_eq!(metric(&run("stats.precision", None, json!({ "estimate": "proportion" })).await, "n"), 385.0);
+    run("quality.acceptance", None, json!({})).await;
+    let names = |id: &str| engine.dataset(id).unwrap().columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    let measure = names(&shafts).into_iter().find(|n| n == "diametro").unwrap();
+    run("quality.control", Some(shafts.clone()), json!({ "columns": [measure], "size": 5 })).await;
+    run("models.granger", Some(economy.clone()), json!({ "time": "fecha", "columns": ["pib", "consumo"], "change": "diff" })).await;
+    run("models.cointegration", Some(economy.clone()), json!({ "time": "fecha", "columns": ["consumo", "pib"] })).await;
+    run("models.smoothing", Some(economy.clone()), json!({ "time": "fecha", "value": "pib", "method": "centred", "window": 5 })).await;
+    let life = names(&bearings);
+    run("quality.life", Some(bearings.clone()), json!({ "time": life.iter().find(|n| n.contains("horas")).unwrap() })).await;
+    // Only some rows, and the residuals back in the table.
+    let r = ok(&c, "analysis_run", json!({ "kind": "models.regression", "dataset_id": economy, "params": { "formula": "consumo ~ pib" }, "filter": "pib > 500" })).await;
+    let available = ok(&c, "result_save_columns", json!({ "result_id": r["result_id"] })).await;
+    assert_eq!(available["available"][0][0], "residuals");
+    let t = ok(&c, "result_save_columns", json!({ "result_id": r["result_id"], "columns": ["residuals"] })).await;
+    assert_eq!(t["columns"].as_array().unwrap().len(), names(&economy).len());
+    assert!(t["columns"].as_array().unwrap().iter().any(|c| c["name"].as_str().unwrap().contains("RES")));
+
+    // A design: look, create, write the answers and analyse them.
+    let design = json!({ "factors": [{ "name": "temp", "levels": ["150", "180"] }, { "name": "tiempo", "levels": ["10", "20"] }], "layout": { "type": "factorial" }, "replicates": 2, "response": "y", "seed": 3, "name": "ensayo" });
+    let mut look = design.clone();
+    look["preview"] = json!(true);
+    let before = engine.datasets().len();
+    assert_eq!(ok(&c, "design_create", look).await["runs"], 8);
+    assert_eq!(engine.datasets().len(), before);
+    let d = ok(&c, "design_create", design).await;
+    assert_eq!((&d["rows"], &d["name"]), (&json!(8), &json!("ensayo")));
+    let y = d["columns"].as_array().unwrap().iter().position(|c| c["name"] == "y").unwrap();
+    let cells: Vec<Value> = [61, 70, 64, 77, 60, 71, 66, 75].iter().map(|v| json!([v])).collect();
+    ok(&c, "table_edit", json!({ "dataset_id": "ensayo", "edits": [{ "op": "write", "row": 0, "column": y, "cells": cells }] })).await;
+    run("models.anova", Some("ensayo".into()), json!({ "response": "y", "factors": ["temp", "tiempo"] })).await;
+    let t = ok(&c, "table_reshape", json!({ "dataset_id": "ensayo", "how": { "op": "copy", "condition": "y > 65" }, "name": "altas" })).await;
+    assert_eq!((&t["name"], &t["rows"]), (&json!("altas"), &json!(5)));
+
+    // Mistakes are explained.
+    let (e, failed) = call(&c, "analysis_run", json!({ "kind": "nada" })).await;
+    assert!(failed && e["error"]["message"].as_str().unwrap().contains("nada"));
+    assert!(call(&c, "analysis_run", json!({ "kind": "models.var", "dataset_id": "ensayo", "params": { "columns": "y" } })).await.1);
     server.stop().await;
 }
 

@@ -2,7 +2,7 @@ import {
   ArrowDownAZ, BookmarkPlus, Columns2, CopyMinus, CopyPlus, Dices, Filter, Replace, Rows3, Search, Sigma, SquareFunction, TableProperties, ChevronDown, ChevronUp, Combine, FileDown, FileInput, FilePlus, FileSpreadsheet, FileText, FileType, FlaskConical, Eye, ImagePlus, FolderOpen, Heading, ListPlus, Pin, PinOff, Play, Printer,
   Redo2, RefreshCw, RotateCcw, Save, StickyNote, Table2, Undo2, type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../lib/i18n";
 import { COMPARABLE, FAMILIES, KIND_LABEL, METHODS, type RibbonItem } from "../lib/methods";
 import {
@@ -12,24 +12,52 @@ import { addHeading, addImages, addNote } from "../modules/Informes";
 import { importModel, openTemplate } from "../modules/Solver";
 import { Button, Check, cx, IconButton, Popover } from "./ui";
 
-/** `compact` buttons keep only their icon in narrow windows. */
+/** Steps that make the ribbon narrower, in order. */
+const STEPS = ["data-tight", "data-narrow", "data-icons"];
+
+/** Applies as many steps as the contents need to fit in the window. */
+function useFit(open: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = ref.current;
+    if (!bar) return;
+    const fit = () => {
+      STEPS.forEach((s) => bar.removeAttribute(s));
+      for (const s of STEPS) {
+        // The button at the end is pushed out when something does not fit.
+        if (bar.lastElementChild!.getBoundingClientRect().right <= bar.getBoundingClientRect().right) return;
+        bar.setAttribute(s, "");
+      }
+    };
+    fit();
+    const size = new ResizeObserver(fit);
+    const content = new MutationObserver(fit);
+    size.observe(bar);
+    content.observe(bar, { childList: true, subtree: true, characterData: true });
+    void document.fonts?.ready.then(fit);
+    return () => { size.disconnect(); content.disconnect(); };
+  }, [open]);
+  return ref;
+}
+
+/** `compact` buttons are the first ones that keep only their icon. */
 function Item({ icon: Icon, label, title, onClick, active, disabled, compact }: { icon: LucideIcon; label: string; title?: string; onClick: () => void; active?: boolean; disabled?: boolean; compact?: boolean }) {
   return (
     <button
       type="button"
       disabled={disabled}
       aria-pressed={active}
-      title={title ?? (compact ? label : undefined)}
-      className={cx("flex h-[50px] min-w-[62px] flex-col items-center justify-center gap-1 rounded-md px-2 text-[11.5px] enabled:hover:bg-hover disabled:opacity-40 max-[1440px]:min-w-0 max-[1440px]:px-1.5", active && "bg-accent-soft")}
+      title={title ?? label.replace(" ▾", "")}
+      className={cx("flex h-[50px] min-w-[62px] flex-col items-center justify-center gap-1 rounded-md px-2 text-[11.5px] enabled:hover:bg-hover disabled:opacity-40 group-data-tight/ribbon:min-w-0 group-data-tight/ribbon:px-1.5 group-data-narrow/ribbon:px-1 group-data-narrow/ribbon:text-[11px]", active && "bg-accent-soft")}
       onClick={onClick}
     >
       <Icon size={17} strokeWidth={1.5} className={active ? "text-accent" : "text-ink-2"} aria-hidden />
-      <span className={cx("whitespace-nowrap", compact && "max-[1440px]:sr-only")}>{label}</span>
+      <span className={cx("whitespace-nowrap group-data-icons/ribbon:sr-only", compact && "group-data-tight/ribbon:sr-only")}>{label}</span>
     </button>
   );
 }
 const Group = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
-  <div className={cx("flex shrink-0 flex-col border-r border-line px-2 last:border-0 max-[1200px]:px-1", className)}>
+  <div className={cx("flex shrink-0 flex-col border-r border-line px-2 last:border-0 group-data-narrow/ribbon:px-0.5", className)}>
     <div className="flex flex-1 items-center gap-0.5">{children}</div>
     <span className="pb-0.5 text-center text-[10.5px] text-ink-3">{label}</span>
   </div>
@@ -118,7 +146,7 @@ function Analysis() {
   return (
     <>
       <Group label={KIND_LABEL[kind]}>
-        <Button variant="primary" icon={Play} className="!h-9 !px-3.5" disabled={Boolean(s.job)} title={t("Ejecutar (Ctrl+Enter)")} onClick={() => void run()}>{t("Ejecutar")}<span className="num text-[10.5px] font-normal opacity-80 max-[1400px]:hidden">Ctrl+Enter</span>
+        <Button variant="primary" icon={Play} className="!h-9 !px-3.5" disabled={Boolean(s.job)} title={t("Ejecutar (Ctrl+Enter)")} onClick={() => void run()}>{t("Ejecutar")}<span className="num text-[10.5px] font-normal opacity-80 group-data-tight/ribbon:hidden">Ctrl+Enter</span>
         </Button>
       </Group>
       {FAMILIES[s.module]?.map((f) => (
@@ -143,7 +171,7 @@ function Analysis() {
       )}
       {toggles.length > 0 && (
         // The inspector shows the same options.
-        <Group label={t("Opciones")} className="max-[1200px]:hidden">
+        <Group label={t("Opciones")} className="group-data-narrow/ribbon:hidden">
           <span className="space-y-1 px-1">
             {toggles.map((f) => (
               <Check key={f.key} checked={Boolean(params[f.key])} onChange={(v) => patch(kind, { [f.key]: v })}>
@@ -172,6 +200,7 @@ export function Ribbon() {
   const blocks = useStore((s) => s.project.report.length);
   const preview = useStore((s) => s.preview);
   const busy = useStore((s) => Boolean(s.job));
+  const bar = useFit(open);
   const dialog = (d: Dialog) => () => useStore.setState({ dialog: d });
   const analysis = ["estadistica", "experimentos", "calidad", "modelos", "negocio", "riesgo", "solver"].includes(module);
   const toggle = <IconButton icon={open ? ChevronUp : ChevronDown} label={open ? t("Contraer cinta") : t("Mostrar cinta")} className="ml-auto mr-2 self-end" onClick={() => useStore.setState({ ribbon: !open })} />;
@@ -185,7 +214,7 @@ export function Ribbon() {
       </div>
     );
   return (
-    <div role="toolbar" aria-label={t("Cinta de opciones")} className="mica relative z-10 flex h-[74px] shrink-0 items-stretch border-b border-line py-1 pl-1">
+    <div ref={bar} role="toolbar" aria-label={t("Cinta de opciones")} className="group/ribbon mica relative z-10 flex h-[74px] shrink-0 items-stretch border-b border-line py-1 pl-1">
       {module === "inicio" && (
         <Group label={t("Proyecto")}>
           <Item icon={FilePlus} label={t("Nuevo")} onClick={() => void attempt(newProject)} />

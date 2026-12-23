@@ -4,6 +4,7 @@
 pub mod access;
 pub mod api;
 pub mod bridge;
+pub mod catalog;
 pub mod engine;
 pub mod http;
 pub mod run;

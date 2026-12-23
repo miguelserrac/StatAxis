@@ -666,7 +666,7 @@ fn optimum_results(out: &mut AnalysisResult, s: &Study, p: &AnovaParams, o: &Opt
     } else if o.runs.is_empty() {
         tf!("Condiciones óptimas: {}. Ninguna corrida se hizo en ellas; el modelo predice {}, y conviene confirmarlo con ensayos.", conditions, auto(predicted))
     } else {
-        tf!("Condiciones óptimas: {}. Las {} corridas en esas condiciones tienen un valor predicho medio de {}, con un intervalo de {} a {} que contiene el {} de ellas.", conditions, o.runs.len(), auto(predicted), auto(main.low), auto(main.high), pct(main.inside, 0))
+        tf!("Condiciones óptimas: {} (corridas: {}). Su valor predicho medio es {}, con un intervalo de {} a {} que contiene el {} de esas corridas.", conditions, o.runs.len(), auto(predicted), auto(main.low), auto(main.high), pct(main.inside, 0))
     });
 }
 

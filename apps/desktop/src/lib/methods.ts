@@ -892,7 +892,7 @@ localized(() => {
             ],
           },
           {
-            label: t("Tamaño de muestra"), icon: Target, kind: "stats.power",
+            label: t("Potencia"), icon: Target, kind: "stats.power",
             menu: [
               { label: t("Para un contraste (potencia)"), icon: Target, kind: "stats.power" },
               { label: t("Para estimar con un margen de error"), icon: Spline, kind: "stats.precision" },

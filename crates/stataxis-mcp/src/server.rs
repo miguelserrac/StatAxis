@@ -2,7 +2,9 @@
 
 use stataxis_io::edit::TableEdit;
 use stataxis_core::{t, tf};
-use crate::engine::{Engine, RunRequest};
+use crate::catalog::catalog;
+use crate::engine::design::DesignSpec;
+use crate::engine::{Engine, Reshape, RunRequest};
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -109,6 +111,65 @@ pub struct TableEditArgs {
     pub dataset_id: String,
     /// Cambios, en orden. Se aplican todos o ninguno.
     pub edits: Vec<TableEdit>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReshapeArgs {
+    /// Identificador o nombre del conjunto de datos; no cambia.
+    pub dataset_id: String,
+    pub how: Reshape,
+    /// Nombre de la tabla nueva.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DesignArgs {
+    #[serde(flatten)]
+    pub design: DesignSpec,
+    /// Nombre de la tabla.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Solo informa de las corridas y de las propiedades, sin crear la tabla.
+    #[serde(default)]
+    pub preview: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CatalogArgs {
+    /// Análisis del que se quieren los parámetros, como `quality.control`; vacío para ver la lista.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Texto que debe aparecer en la lista.
+    #[serde(default)]
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RunArgs {
+    /// Nombre del análisis, según analysis_catalog.
+    pub kind: String,
+    /// Parámetros del análisis, según analysis_catalog.
+    #[serde(default)]
+    pub params: serde_json::Map<String, Value>,
+    /// Identificador o nombre del conjunto; puede omitirse si solo hay uno cargado.
+    #[serde(default)]
+    pub dataset_id: Option<String>,
+    /// Condición que deben cumplir las filas, como `edad > 30 & grupo = "a"`.
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// Semilla del generador aleatorio; vacía para usar la del proyecto.
+    #[serde(default)]
+    pub seed: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SaveColumnsArgs {
+    /// Identificador devuelto por una regresión o un ANOVA.
+    pub result_id: String,
+    /// Columnas que se añaden a la tabla: residuals, fitted, standardized, leverage o cook; vacío para ver las disponibles.
+    #[serde(default)]
+    pub columns: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -438,6 +499,30 @@ impl StatServer {
         .await
     }
 
+    #[tool(description = t!("Crea otra tabla a partir de un conjunto: apilar columnas (stack), repartir una columna en varias (unstack) o copiar las filas que cumplen una condición (copy)."))]
+    async fn table_reshape(&self, Parameters(a): Parameters<ReshapeArgs>) -> CallToolResult {
+        self.call("table_reshape", json!({ "dataset_id": a.dataset_id, "how": a.how, "name": a.name }), move |e| {
+            let d = e.dataset(&a.dataset_id)?;
+            Ok(dataset_full(&e.reshape(&d.id, &a.how, a.name)?))
+        })
+        .await
+    }
+
+    #[tool(description = t!("Crea la tabla de un diseño de experimentos: factorial, fraccionario, Plackett-Burman, central compuesto, Box-Behnken, mezclas, Taguchi o D-óptimo, con órdenes al azar y columnas para las respuestas. Con preview=true solo informa de sus propiedades."))]
+    async fn design_create(&self, Parameters(a): Parameters<DesignArgs>) -> CallToolResult {
+        self.call("design_create", json!({ "design": a.design, "name": a.name, "preview": a.preview }), move |e| {
+            let p = e.preview_design(&a.design)?;
+            let properties: Vec<Value> = p.notes.iter().map(|(k, v)| json!([k, v])).collect();
+            if a.preview {
+                return Ok(json!({ "runs": p.runs, "factors": p.factors, "properties": properties, "other_runs": p.options, "best_order": p.best.map(|b| b + 1) }));
+            }
+            let mut v = dataset_full(&e.create_design(&a.design, a.name)?);
+            v["properties"] = json!(properties);
+            Ok(v)
+        })
+        .await
+    }
+
     #[tool(description = t!("Cruza dos conjuntos (inner, left, outer o anti). Con preview=true solo informa de las filas que casan."))]
     async fn dataset_join(&self, Parameters(a): Parameters<JoinArgs>) -> CallToolResult {
         let args = json!({ "left": a.left, "right": a.right, "kind": a.kind, "left_on": a.left_on, "right_on": a.right_on, "preview": a.preview });
@@ -458,6 +543,21 @@ impl StatServer {
             let d = e.dataset(&a.dataset_id)?;
             e.unload(&d.id)?;
             Ok(json!({ "unloaded": d.id, "name": d.name }))
+        })
+        .await
+    }
+
+    #[tool(description = t!("Lista de todos los análisis de StatAxis: estadística, calidad, fiabilidad, diseños, modelos, multivariante, econometría, negocio y optimización. Con kind devuelve sus parámetros. Después usa analysis_run."), annotations(read_only_hint = true))]
+    async fn analysis_catalog(&self, Parameters(a): Parameters<CatalogArgs>) -> CallToolResult {
+        self.call("analysis_catalog", json!({ "kind": a.kind, "search": a.search }), move |_| catalog(a.kind.as_deref(), a.search.as_deref())).await
+    }
+
+    #[tool(description = t!("Ejecuta cualquier análisis de analysis_catalog con sus parámetros y, si hace falta, sobre las filas que cumplen una condición."))]
+    async fn analysis_run(&self, Parameters(a): Parameters<RunArgs>, c: RequestContext<RoleServer>) -> CallToolResult {
+        let args = json!({ "kind": a.kind, "params": a.params, "dataset_id": a.dataset_id, "filter": a.filter, "seed": a.seed });
+        self.call("analysis_run", args, move |engine| {
+            let r = engine.run(RunRequest { kind: a.kind, params: Value::Object(a.params), dataset_id: a.dataset_id, filter: a.filter, seed: a.seed, ..Default::default() }, Origin::Mcp, c.ct)?;
+            Ok(compact(&r, engine.events().has_listeners()))
         })
         .await
     }
@@ -512,7 +612,7 @@ impl StatServer {
         self.analyse("ts_decompose", "models.decompose", a.dataset_id, a.seed, a.params, c.ct).await
     }
 
-    #[tool(description = t!("Pronóstico con ARIMA/SARIMA/ARIMAX, ETS o MSTL, bandas del 80 y 95 % y validación con datos reservados."))]
+    #[tool(description = t!("Pronóstico con ARIMA/SARIMA/ARIMAX, ETS, MSTL, Holt-Winters, medias móviles o paseo aleatorio, comparación automática, bandas del 80 y 95 % y validación con datos reservados."))]
     async fn ts_forecast(&self, Parameters(a): Parameters<Analysis<series::ForecastParams>>, c: RequestContext<RoleServer>) -> CallToolResult {
         self.analyse("ts_forecast", "models.forecast", a.dataset_id, a.seed, a.params, c.ct).await
     }
@@ -546,6 +646,17 @@ impl StatServer {
     async fn result_details(&self, Parameters(a): Parameters<DetailArgs>) -> CallToolResult {
         let args = json!({ "result_id": a.result_id, "table": a.table, "offset": a.offset, "limit": a.limit });
         self.call("result_details", args, move |e| details(&*e.result(&a.result_id)?, a.table.as_deref(), a.offset, a.limit)).await
+    }
+
+    #[tool(description = t!("Añade a la tabla de datos los residuos, los valores ajustados y otras columnas de una regresión o un ANOVA."))]
+    async fn result_save_columns(&self, Parameters(a): Parameters<SaveColumnsArgs>) -> CallToolResult {
+        self.call("result_save_columns", json!({ "result_id": a.result_id, "columns": a.columns }), move |e| {
+            if a.columns.is_empty() {
+                return Ok(json!({ "available": e.savable(&a.result_id)? }));
+            }
+            Ok(dataset_full(&e.save_columns(&a.result_id, &a.columns)?))
+        })
+        .await
     }
 
     #[tool(description = t!("Muestra un resultado en la ventana de StatAxis."))]
@@ -624,7 +735,7 @@ impl StatServer {
     }
 }
 
-const INSTRUCTIONS: &str = t!("Estación de trabajo estadística local. Carga datos con dataset_load, ejecuta análisis con las herramientas stats_*, model_*, ts_*, risk_* y optim_*, y consulta el detalle con result_details. Cada respuesta incluye métricas, avisos sobre supuestos e interpretación. Los datos no salen del equipo: solo se devuelven resúmenes y páginas de 100 filas como máximo.");
+const INSTRUCTIONS: &str = t!("Estación de trabajo estadística local. Carga datos con dataset_load, ejecuta análisis con las herramientas stats_*, model_*, ts_*, risk_* y optim_*, busca los demás en analysis_catalog para ejecutarlos con analysis_run, y consulta el detalle con result_details. Cada respuesta incluye métricas, avisos sobre supuestos e interpretación. Los datos no salen del equipo: solo se devuelven resúmenes y páginas de 100 filas como máximo.");
 
 #[tool_handler(router = self.tool_router)]
 #[prompt_handler(router = self.prompt_router)]

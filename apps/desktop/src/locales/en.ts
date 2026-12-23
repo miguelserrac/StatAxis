@@ -928,6 +928,7 @@ export const en = {
   "Portada y página": "Cover and page",
   "Posible ruptura (Chow)": "Possible break (Chow)",
   "Posición": "Location",
+  "Potencia": "Power",
   "Potencia de una muestra": "Power of a sample",
   "Potencia deseada": "Desired power",
   "Potencial": "Power",

@@ -4,8 +4,8 @@
 
 # StatAxis
 
-**Statistics, econometrics, risk and optimization for Windows.**
-A native desktop workstation where you load data, run analyses, check their assumptions and produce reproducible reports, all on your own computer.
+**Statistics, quality, design of experiments, econometrics, risk and optimization for Windows.**
+A native desktop workstation where you type or load data, run analyses, check their assumptions and produce reproducible reports, all on your own computer.
 
 [![Build Windows](https://github.com/miguelserrac/StatAxis/actions/workflows/build-windows.yml/badge.svg)](https://github.com/miguelserrac/StatAxis/actions/workflows/build-windows.yml)
 [![Latest release](https://img.shields.io/github/v/release/miguelserrac/StatAxis?display_name=tag&sort=semver)](https://github.com/miguelserrac/StatAxis/releases/latest)
@@ -23,20 +23,22 @@ A native desktop workstation where you load data, run analyses, check their assu
 
 > **Disclaimer.** StatAxis is an analytical and educational tool. It does not provide financial, medical or investment advice. Results depend on your data and on the assumptions of each method. Use it at your own risk; see the [MIT License](LICENSE).
 
-> **Language.** The application interface is currently in Spanish.
+> **Languages.** The interface, the results, the reports and the MCP responses are available in **English** and **Spanish**. Change the language in Settings at any time; no restart is needed.
 
 ---
 
-![Linear regression with metrics, assumption checks and diagnostic charts](docs/screenshots/regression.png)
+![Response surface of a chemical reaction with its optimum, equation and contour charts](docs/screenshots/response-surface.png)
 
 ## Highlights
 
-StatAxis is not a spreadsheet. You load data, assign a role to each variable, choose an analysis and get interactive charts, diagnostics, warnings about the assumptions that do not hold and reports you can reproduce. It is part of **Axis Suite**, together with [BackAxis](https://github.com/miguelserrac/BackAxis).
+StatAxis covers the daily analysis work usually split between a statistics package and a spreadsheet. You type, paste or import data, assign a role to each variable, choose an analysis and get interactive charts, diagnostics, warnings about the assumptions that do not hold and reports you can reproduce. Its tables are edited like a spreadsheet, but formulas belong to whole columns, not to single cells. It is part of **Axis Suite**, together with [BackAxis](https://github.com/miguelserrac/BackAxis).
 
 - **Local.** Every calculation runs on your machine. No paid services and no remote APIs.
 - **Deterministic.** All randomness starts from a visible seed stored in the project: the same seed gives the same result.
 - **Rust engine.** The window, the MCP server and the stdio bridge share one engine.
 - **Assumption-aware.** When an assumption fails, StatAxis explains it and, if a robust alternative exists, offers a button to apply it.
+- **Everything stays up to date.** When the data change, StatAxis marks the results that depended on them and recalculates them with one click. Every table edit can be undone.
+- **Safe work.** Projects are saved automatically and offered back after an unexpected shutdown.
 - **Light on memory.** Data lives in a cache with a configurable limit; the interface only receives schemas, aggregates and pages of rows.
 - **One installer.** The application and the `stataxis-mcp.exe` server are installed together. No Python or other runtime to set up.
 
@@ -44,25 +46,48 @@ StatAxis is not a spreadsheet. You load data, assign a role to each variable, ch
 
 | Module | What it does |
 | --- | --- |
-| **Data** (*Datos*) | CSV and TSV with delimiter and encoding detection, Parquet, Excel (sheet and range), SQLite (table or read-only `SELECT`) and five sample datasets. Column profiles, joins with a preview of unmatched rows, and a reversible transformation recipe. |
-| **Statistics** (*Estadística*) | Descriptives, normality tests with a QQ plot and 95% band, distribution fitting, parametric and non-parametric tests with effect sizes, contingency tables and correlations. |
-| **Models** (*Modelos*) | OLS, WLS and HC3 errors with full diagnostics; Ridge, Lasso and ElasticNet; logistic regression; PCA; K-Means++, hierarchical clustering and DBSCAN; MSTL, ETS, ARIMA/SARIMA/ARIMAX and GARCH(1,1). |
-| **Risk** (*Riesgo*) | Monte Carlo or Latin hypercube simulation with 1,000 to 250,000 iterations, Iman-Conover correlations, equations with `npv`, `irr`, `xirr`, `mirr`, `payback`, `pv` and `pmt`, VaR, CVaR and tornado charts. |
+| **Data** | Tables typed by hand or pasted from Excel, with ranges, fill, undo and redo. CSV and TSV with delimiter and encoding detection, Parquet, Excel (sheet and range), SQLite (table or read-only `SELECT`) and 12 sample datasets. Calculated columns, sort, filter, find and replace, recode, split, stack and unstack, joins, column profiles and a reversible transformation recipe. Export to XLSX and CSV. |
+| **Statistics** | Descriptives, frequency tables and crosstabs, normality, 21 families of distributions, confidence intervals, a distribution calculator, tests for one and two samples and for proportions, parametric and non-parametric group comparisons with effect sizes, correlations, and sample size and power. |
+| **Experiments** | Full and fractional factorials, Plackett-Burman, central composite, Box-Behnken, mixture, Taguchi and D-optimal designs with random run orders. Multifactor ANOVA with type III sums of squares, multiple comparisons and optimal conditions, general linear model (ANCOVA, nested factors, repeated measures, variance components), response surfaces and desirability. |
+| **Quality** | Control charts (X̄-R, X̄-S, I-MR, p, np, c, u, EWMA, CUSUM and T²) with Western Electric and Nelson rules, capability, gauge R&R and acceptance sampling. Reliability: Weibull, exponential, lognormal and log-logistic with censoring, Kaplan-Meier and log-rank. |
+| **Models** | OLS, WLS and HC3 errors with full diagnostics; Ridge, Lasso and ElasticNet; 27 simple curves, polynomial, nonlinear and robust regression; logistic, probit and Poisson; stepwise and all-subsets selection; model comparison. PCA, factor, discriminant, correspondence and canonical analysis, PLS and clustering. MSTL, ETS, ARIMA/SARIMA/ARIMAX, Holt-Winters, moving averages and GARCH(1,1) with automatic comparison. White, Chow, Granger, cointegration and VAR. |
+| **Business** | Pivot tables, free chart builder, goal seek and sensitivity tables. |
+| **Risk** | Monte Carlo or Latin hypercube simulation with 1,000 to 250,000 iterations, Iman-Conover correlations, equations with `npv`, `irr`, `xirr`, `mirr`, `payback`, `pv` and `pmt`, VaR, CVaR and tornado charts. |
 | **Solver** | Linear and integer programming with shadow prices, reduced costs and sensitivity ranges; Markowitz portfolios with the efficient frontier; scenarios, also built from the percentiles of a simulation; `.lp` and `.mps` import. |
-| **Reports** (*Informes*) | A reorderable notebook with pinned results, sections and notes. Exports HTML, Markdown, reproducible JSON and XLSX. PDF through the print dialog. |
+| **Reports** | A reorderable notebook with a cover, pinned results, headings, notes and images, numbered tables and figures, and a word counter. Exports Word (DOCX), HTML, Markdown, reproducible JSON and XLSX. PDF through the print dialog. |
+
+The state of every feature is listed in [docs/ROADMAP.md](docs/ROADMAP.md) (in Spanish).
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/monte-carlo.png" alt="Monte Carlo simulation of an industrial project" /></td>
-    <td><img src="docs/screenshots/solver.png" alt="Linear program with shadow prices and sensitivity" /></td>
+    <td><img src="docs/screenshots/data.png" alt="Editable table with a small profile of each column" /></td>
+    <td><img src="docs/screenshots/anova.png" alt="Multifactor ANOVA with assumption checks" /></td>
   </tr>
   <tr>
+    <td align="center"><sub>Editable tables with a profile of each column</sub></td>
+    <td align="center"><sub>Multifactor ANOVA with assumption checks and suggested fixes</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/control-chart.png" alt="Means and range control charts" /></td>
+    <td><img src="docs/screenshots/regression.png" alt="Linear regression with metrics and assumption checks" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Control charts with out-of-control signals</sub></td>
+    <td align="center"><sub>Linear regression</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/cointegration.png" alt="Cointegration of two quarterly series" /></td>
+    <td><img src="docs/screenshots/monte-carlo.png" alt="Monte Carlo simulation of an industrial project" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Cointegration and other econometric tests</sub></td>
     <td align="center"><sub>Monte Carlo risk simulation</sub></td>
-    <td align="center"><sub>Linear programming with sensitivity analysis</sub></td>
   </tr>
 </table>
 
 ![Time series forecast in the dark theme](docs/screenshots/forecast-dark.png)
+
+![Linear program with shadow prices and sensitivity](docs/screenshots/solver.png)
 
 ### Keyboard shortcuts
 
@@ -74,6 +99,9 @@ StatAxis is not a spreadsheet. You load data, assign a role to each variable, ch
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Export the report |
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | Show or hide the explorer and the inspector |
 | <kbd>Ctrl</kbd>+<kbd>J</kbd> | Show or hide the bottom panel |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Find and replace in the table |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo and redo table edits |
+| <kbd>F9</kbd> | Save residuals and other columns of a result in the table |
 
 ## Download & install
 
@@ -81,7 +109,7 @@ Requires Windows 10 or 11 (x64).
 
 1. Go to the [latest release](https://github.com/miguelserrac/StatAxis/releases/latest) and download **`StatAxis-Setup.exe`** (an `.msi` is also published).
 2. Run the installer. `StatAxis-Setup.exe` installs per user and needs no administrator rights; the MSI installs for the whole machine. WebView2, included in Windows 11 and in up-to-date Windows 10, is downloaded if it is missing.
-3. Open **StatAxis** and load one of the sample datasets from the start page.
+3. Open **StatAxis** and start a blank project, import a file or load one of the sample datasets.
 
 > The installer is not code-signed yet, so Windows SmartScreen may show a warning: click **More info → Run anyway**.
 
@@ -144,21 +172,23 @@ The path above is that of the per-user installer; the popover always shows the r
 ### Tools, resources and prompts
 
 - **Data:** `dataset_load`, `dataset_sample`, `dataset_profile`, `dataset_transform`, `dataset_join`, `dataset_unload`
+- **Tables and designs:** `table_create`, `table_edit`, `table_reshape`, `design_create`
+- **Every analysis:** `analysis_catalog` lists the 63 analyses of the application and gives the parameters of any of them; `analysis_run` runs it, on all the rows or on those that meet a condition
 - **Statistics:** `stats_describe`, `stats_normality`, `stats_fit_distribution`, `stats_hypothesis_test`, `stats_correlation`
 - **Models:** `model_regression`, `model_logistic`, `model_pca`, `model_cluster`, `ts_decompose`, `ts_forecast`, `ts_garch`
 - **Risk and optimization:** `risk_run_montecarlo`, `optim_solve_lp_milp`, `optim_solve_portfolio_qp`, `optim_run_scenarios`
-- **Results:** `result_details`, `ui_focus_result`, `report_export`
+- **Results:** `result_details`, `result_save_columns`, `ui_focus_result`, `report_export`
 - **Resources:** `stataxis://datasets`, `stataxis://datasets/{id}/schema`, `stataxis://datasets/{id}/profile`, `stataxis://results`, `stataxis://results/{id}`, `stataxis://workspace/state`
 - **Prompts:** `audit_dataset`, `compare_groups_rigorously`, `build_dcf_risk_model`, `formulate_optimization_problem`
 
-Responses are compact: result identifier, metrics, assumption warnings and facts to interpret it. Full tables are paged with `result_details`.
+The most common analyses have a tool of their own; the others are reached through the catalog, so that clients do not have to read dozens of definitions. Responses are compact: result identifier, metrics, assumption warnings and facts to interpret it. Full tables are paged with `result_details`.
 
 ### Security
 
 - The server only listens on `127.0.0.1` and rejects requests coming from web pages.
 - The bearer token is optional. Without it, any program in your session can use the server.
 - The list of allowed folders is optional. Without it, a client can read any data file you have access to and save reports where it asks.
-- Source files are never modified and SQLite is opened read-only.
+- Source files are never modified and SQLite is opened read-only. Editing a dataset stores the edited table in the project.
 
 ## Architecture
 
@@ -190,12 +220,12 @@ flowchart LR
 ```text
 crates/
   stataxis-core     Common types, results, project, recipes, expressions and compute limits
-  stataxis-io       Import, profiles, joins, transformations and sample datasets
-  stataxis-stats    Distributions, tests, correlations and assumptions
-  stataxis-models   Regression, multivariate analysis, clustering and time series
-  stataxis-risk     Monte Carlo simulation and financial functions
+  stataxis-io       Import, table editing, formulas, profiles, joins and sample datasets
+  stataxis-stats    Distributions, tests, power, pivot tables, quality and reliability
+  stataxis-models   Regression, ANOVA, designs, multivariate analysis, time series and econometrics
+  stataxis-risk     Monte Carlo simulation, goal seek and financial functions
   stataxis-optim    Linear, integer and quadratic programming
-  stataxis-report   HTML, Markdown, JSON and XLSX reports
+  stataxis-report   Word, HTML, Markdown, JSON and XLSX reports
   stataxis-mcp      Session engine, MCP server over HTTP and stdio bridge
 apps/desktop        Tauri v2 window (src-tauri) and React + TypeScript interface (src)
 ```
@@ -204,7 +234,7 @@ Each analysis takes a parameter structure and returns an `AnalysisResult` with m
 
 Linear and integer programs are solved by a solver written in Rust. HiGHS is available as an optional backend of `stataxis-optim` (feature `highs`, off by default); it needs CMake and a C++ compiler.
 
-A `.stataxis` project is a versioned JSON file with data paths, recipes, saved analyses, the seed, pinned results and notes. It holds no copy of the data: if you move a source file, you have to import it again.
+A `.stataxis` project is a versioned JSON file with recipes, saved analyses, the seed, the report and the tables created or edited in StatAxis, compressed inside the file. Imported files that were not edited are stored as a path: if you move one, you have to import it again. Projects from version 0.1.0 still open.
 
 ## Build from source
 
