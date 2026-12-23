@@ -1,5 +1,5 @@
 import {
-  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
+  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartNoAxesColumnDecreasing, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Hourglass, Layers, LineChart, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
   Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Triangle, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
@@ -53,6 +53,8 @@ export interface Field {
   of?: string;
   /** Parameter with the columns among which to choose. */
   from?: string;
+  /** Value chosen at first among those offered. */
+  prefer?: RegExp;
 }
 export interface Method {
   kind: string;
@@ -156,12 +158,27 @@ const curves = (): [string, string][] => [
 /** First column whose name says what it is. */
 const named = (d: DatasetInfo | null, pattern: RegExp, accept: Accept = "any") => columnsOf(d, accept).find((c) => pattern.test(c)) ?? null;
 const SUBGROUP = /^(muestra|subgrupo|lote|turno|sample|subgroup|batch|shift)/i;
+const STATUS = /^(estado|status|event|censur|cens|fallo|failed|fin$|resultado)/i;
+const FAILED = /^(1|s[ií]|yes|true|verdadero|fall(o|ó|ado|a)|fail(ed|ure)?|f|muert[oe]|dead|event[o]?)$/i;
 const COUNT = /^(defect|fallo|rechaz|reject|fail|nonconf)/i;
 const INSPECTED = /^(revisad|inspec|tama|size|checked|n$)/i;
 const subgroup = (when?: (p: Json) => boolean): Field => ({ key: "subgroup", label: t("Subgrupo"), type: "column", accept: "any", optional: true, placeholder: t("Filas consecutivas"), when });
 const size = (when: (p: Json) => boolean): Field => ({ key: "size", label: t("Medidas por subgrupo"), type: "number", integer: true, min: 1, max: 1000, when });
 const isCount = (p: Json) => ["p", "np", "c", "u"].includes(p.chart);
 const twoSample = (p: Json) => ["auto", "t_student", "t_welch", "mann_whitney"].includes(p.test);
+
+const lives = (): Field[] => [
+  { key: "time", label: t("Duración"), type: "column", accept: "number", help: t("Tiempo o ciclos hasta el fallo o hasta el final del ensayo.") },
+  { key: "status", label: t("Estado al terminar"), type: "column", accept: "any", optional: true, placeholder: t("Todas fallaron") },
+  { key: "failed", label: t("Valor que indica fallo"), type: "level", of: "status", prefer: FAILED, when: (p) => Boolean(p.status), help: t("Las demás filas son unidades retiradas sin fallo (censuradas).") },
+  group(),
+];
+const lifeStart = (d: DatasetInfo | null): Json => {
+  const numbers = columnsOf(d, "number");
+  const status = columnsOf(d, "any").find((c) => STATUS.test(c)) ?? null;
+  const time = numbers.find((c) => c !== status && /^(tiempo|horas|ciclos|vida|duraci|dias|días|time|hours|cycles|life|days|km)/i.test(c)) ?? numbers.find((c) => c !== status) ?? "";
+  return { time, status, failed: null, group: columnsOf(d, "text").find((c) => c !== status) ?? null };
+};
 
 export let METHODS: Record<string, Method>;
 localized(() => {
@@ -361,6 +378,22 @@ localized(() => {
         { key: "known_sigma", label: t("Desviación típica conocida"), type: "toggle", when: (p) => p.plan === "variables" },
       ],
       defaults: () => ({ plan: "attributes", aql: 0.01, ltpd: 0.06, alpha: 0.05, beta: 0.1, lot: null, n: null, c: null, k: null, known_sigma: false }),
+    },
+    "quality.life": {
+      kind: "quality.life",
+      fields: [
+        ...lives(),
+        { key: "distribution", label: t("Distribución"), type: "select", options: [["weibull", t("Weibull de 2 parámetros")], ["weibull3", t("Weibull de 3 parámetros")], ["exponential", t("Exponencial")], ["lognormal", t("Lognormal")], ["loglogistic", t("Log-logística")]] },
+        { key: "percentiles", label: t("Percentiles (% de fallos)"), type: "numbers", help: t("El 10 da la vida B10.") },
+        { key: "times", label: t("Fiabilidad en los tiempos"), type: "numbers", placeholder: "500; 1000" },
+        confidence(),
+      ],
+      defaults: (d) => ({ ...lifeStart(d), distribution: "weibull", percentiles: [1, 5, 10, 50, 90], times: [], confidence: 0.95 }),
+    },
+    "quality.survival": {
+      kind: "quality.survival",
+      fields: [...lives(), confidence()],
+      defaults: (d) => ({ ...lifeStart(d), confidence: 0.95 }),
     },
     "models.balance": {
       kind: "models.balance",
@@ -794,6 +827,13 @@ localized(() => {
         ],
       },
       {
+        label: t("Fiabilidad"),
+        items: [
+          { label: t("Vida útil"), icon: Hourglass, kind: "quality.life" },
+          { label: t("Supervivencia"), icon: ChartNoAxesColumnDecreasing, kind: "quality.survival" },
+        ],
+      },
+      {
         label: t("Recepción"),
         items: [{ label: t("Muestreo de aceptación"), icon: PackageCheck, kind: "quality.acceptance" }],
       },
@@ -901,6 +941,8 @@ localized(() => {
     "quality.capability": t("Capacidad del proceso"),
     "quality.gage": t("Estudio R&R"),
     "quality.acceptance": t("Muestreo de aceptación"),
+    "quality.life": t("Vida útil"),
+    "quality.survival": t("Supervivencia"),
     "models.balance": t("Equilibrio de los órdenes"),
     "models.anova": t("ANOVA multifactorial"),
     "models.transformations": t("Transformaciones de la respuesta"),

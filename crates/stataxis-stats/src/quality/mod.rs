@@ -1,10 +1,12 @@
 //! Statistical quality control: control charts, capability, measurement
-//! systems and acceptance sampling.
+//! systems, acceptance sampling and reliability.
 
 pub mod acceptance;
 pub mod capability;
 pub mod control;
 pub mod gage;
+pub mod life;
+pub mod survival;
 
 use crate::dist::{norm_cdf, norm_pdf};
 use stataxis_core::{t, tf, Result, StatError, Table};

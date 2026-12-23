@@ -648,6 +648,9 @@ pub struct Chart {
     /// Marks of the vertical axis when its scale is not linear.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub y_ticks: Vec<Tick>,
+    /// Marks of the horizontal axis when its positions are decimal logarithms.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub x_ticks: Vec<Tick>,
     /// Changes made by hand to its look.
     #[serde(default, skip_serializing_if = "ChartStyle::is_default")]
     pub style: ChartStyle,
@@ -738,6 +741,7 @@ impl Chart {
             y_label: String::new(),
             y2_label: String::new(),
             y_ticks: Vec::new(),
+            x_ticks: Vec::new(),
             style: ChartStyle::default(),
             data,
         }

@@ -185,6 +185,13 @@ impl Plot {
             self.text(self.left - 6.0, y + 3.5, "end", &t.label);
         }
     }
+    fn x_marks(&mut self, marks: &[Tick]) {
+        self.x_axis_line();
+        let (lo, hi) = self.x;
+        for t in marks.iter().filter(|t| t.value >= lo && t.value <= hi) {
+            self.text(self.px(t.value), self.bottom + 15.0, "middle", &t.label);
+        }
+    }
     fn x_axis_line(&mut self) {
         self.line(self.left, self.bottom, self.right, self.bottom, r#"class="axis""#);
     }
@@ -340,8 +347,8 @@ pub fn render(c: &Chart) -> String {
     let st = &c.style;
     let (body, height, legend) = match &c.data {
         ChartData::Histogram { edges, counts, lines, markers } => histogram(edges, counts, lines, markers, st),
-        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks, !c.y2_label.is_empty(), false, st),
-        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks, !c.y2_label.is_empty(), true, st),
+        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, [&c.x_ticks, &c.y_ticks], !c.y2_label.is_empty(), false, st),
+        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, [&c.x_ticks, &c.y_ticks], !c.y2_label.is_empty(), true, st),
         ChartData::Bar { categories, series, horizontal, stacked, markers, lines } => bars(categories, series, lines, markers, *horizontal, *stacked, st),
         ChartData::Box { groups } => boxes(groups, st),
         ChartData::Means { categories, series, .. } => means(categories, series, st),
@@ -502,7 +509,7 @@ fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Mar
     (p.out, 300.0, legend)
 }
 
-fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick], own: bool, guides: bool, st: &ChartStyle) -> Drawn {
+fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, [x_marks, y_marks]: [&[Tick]; 2], own: bool, guides: bool, st: &ChartStyle) -> Drawn {
     let (mut x, mut y) = (Range::default(), Range::default());
     for s in points.iter().chain(vectors) {
         x.all(&s.x);
@@ -546,11 +553,13 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
         p.y_marks(y_marks);
     }
     for (i, b) in bands.iter().enumerate() {
-        p.band(b, i);
+        p.band(b, if !guides && bands.len() > 1 && bands.len() == lines.len() { points.len() + i } else { i });
     }
     let first_line = points.len();
     // Over a cloud of points, guides stay in grey as on screen.
-    let line_color = |i: usize| if points.is_empty() { i } else if guides && first_line + i > 1 && st.colors.get(first_line + i).is_none_or(String::is_empty) { COLORS } else { first_line + i };
+    // On probability paper each line belongs to a cloud.
+    let paired = !x_marks.is_empty() && points.len() > 1 && lines.len() == points.len();
+    let line_color = |i: usize| if points.is_empty() || paired { i } else if guides && first_line + i > 1 && st.colors.get(first_line + i).is_none_or(String::is_empty) { COLORS } else { first_line + i };
     for (i, s) in points.iter().enumerate() {
         p.points(s, i, if !s.sizes.is_empty() { 22.0 * (150.0 / s.x.len() as f64).sqrt().clamp(0.25, 1.0) } else if s.x.len() == 1 { 5.0 } else { 2.6 });
         // Only the few points that were singled out carry their name.
@@ -581,7 +590,11 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
         }
     }
     p.markers(markers);
-    p.x_axis(kind);
+    if x_marks.is_empty() {
+        p.x_axis(kind);
+    } else {
+        p.x_marks(x_marks);
+    }
     let mut legend: Vec<(String, String)> = points.iter().enumerate().map(|(i, s)| (s.name.clone(), color(i))).collect();
     legend.extend(lines.iter().enumerate().map(|(i, s)| (s.name.clone(), color(line_color(i)))));
     legend.dedup_by(|a, b| a == b);

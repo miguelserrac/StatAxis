@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 49] = [
+pub const KINDS: [(&str, Data); 51] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -33,6 +33,8 @@ pub const KINDS: [(&str, Data); 49] = [
     ("quality.capability", Data::Required),
     ("quality.gage", Data::Required),
     ("quality.acceptance", Data::None),
+    ("quality.life", Data::Required),
+    ("quality.survival", Data::Required),
     ("models.balance", Data::Required),
     ("models.anova", Data::Required),
     ("models.transformations", Data::Required),
@@ -146,6 +148,8 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "quality.capability" => quality::capability::capability(t()?, &parse(params)?),
         "quality.gage" => quality::gage::gage(t()?, &parse(params)?),
         "quality.acceptance" => quality::acceptance::acceptance(&parse(params)?),
+        "quality.life" => quality::life::life(t()?, &parse(params)?),
+        "quality.survival" => quality::survival::survival(t()?, &parse(params)?),
         "models.balance" => factorial::balance(t()?, &parse(params)?),
         "models.anova" => factorial::anova(t()?, &parse(params)?, ctx),
         "models.transformations" => factorial::transformations(t()?, &parse(params)?, ctx),

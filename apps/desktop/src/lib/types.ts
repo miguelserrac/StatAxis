@@ -192,6 +192,8 @@ export interface Chart {
   y2_label?: string;
   /** Marks of the vertical axis when its scale is not linear. */
   y_ticks?: { value: number; label: string }[];
+  /** Marks of decimal logarithms. */
+  x_ticks?: { value: number; label: string }[];
   style?: ChartStyle;
   data: ChartData;
 }

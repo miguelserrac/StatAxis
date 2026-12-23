@@ -85,7 +85,7 @@ function Levels({ params, dataset, value, onChange }: { params: Json; dataset: D
 }
 
 /** One of the values that a column takes; the first one until another is chosen. */
-function Level({ column, dataset, label, value, onChange }: { column: string | null; dataset: DatasetInfo | null; label: string; value: string | null; onChange: (v: string) => void }) {
+function Level({ column, prefer, dataset, label, value, onChange }: { column: string | null; prefer?: RegExp; dataset: DatasetInfo | null; label: string; value: string | null; onChange: (v: string) => void }) {
   const [levels, setLevels] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
@@ -97,7 +97,7 @@ function Level({ column, dataset, label, value, onChange }: { column: string | n
   }, [dataset?.id, column]);
   const known = value !== null && levels.includes(value);
   useEffect(() => {
-    if (levels.length && !known) onChange(levels[0]);
+    if (levels.length && !known) onChange(levels.find((l) => prefer?.test(l)) ?? levels[0]);
   }, [levels, known]);
   return <Select label={label} value={known ? value : (levels[0] ?? "")} options={levels.map((l): [string, string] => [l, l])} onChange={onChange} />;
 }
@@ -265,7 +265,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
       case "levels":
         return <Levels params={params} dataset={dataset} value={value ?? []} onChange={set} />;
       case "level":
-        return <Level label={f.label} column={params[f.of!]} dataset={dataset} value={value ?? null} onChange={set} />;
+        return <Level label={f.label} column={params[f.of!]} prefer={f.prefer} dataset={dataset} value={value ?? null} onChange={set} />;
       case "choices":
         return <Choices options={f.options!} value={value ?? []} onChange={set} />;
       case "effects":

@@ -157,7 +157,8 @@ function lines(c: Chart, d: Data<"line">, p: Palette): Any {
     xAxis: d.x_axis === "time" ? timeAxis(p) : valueAxis(p, c.x_label, false, padX(d)),
     yAxis: own ? [y, rightAxis(p, c.y2_label!, { scale: true })] : y,
     series: [
-      ...d.bands.map((b, i) => bandOf(b, p.series[0], i === 0 ? 0.13 : 0.2)),
+      // One band for each curve takes its colour.
+      ...d.bands.map((b, i) => d.bands.length > 1 && d.bands.length === d.series.length ? bandOf(b, color(d.series[i]), 0.13) : bandOf(b, p.series[0], i === 0 ? 0.13 : 0.2)),
       ...d.series.map((s, i) => ({ ...lineOf(s, color(s)), ...areaOf(s, color(s)), ...(own && s.secondary ? { yAxisIndex: 1 } : {}), ...(i === 0 ? markLines(p, d.markers) : {}) })),
       ...d.points.map((s, i) => scatterOf(p, s, seriesColor(p, main.length + i), 8)),
     ],
@@ -196,15 +197,19 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
   const biggest = Math.max(1e-300, ...d.points.flatMap((s) => s.sizes ?? []));
   // Scales that are not linear bring their own marks.
   const marks = c.y_ticks ?? [];
-  const y = marks.length ? { min: Math.min(marks[0].value, pointsY?.[0] ?? 0) - 0.1, max: Math.max(marks[marks.length - 1].value, pointsY?.[1] ?? 0) + 0.1, splitLine: { show: false }, axisLabel: { color: p.ink3, fontSize: 10.5, fontFamily: MONO, customValues: marks.map((m) => m.value), formatter: (v: number) => marks.find((m) => Math.abs(m.value - v) < 1e-9)?.label ?? "" } } : all("y");
+  const powers = c.x_ticks ?? [];
+  const named = (list: typeof marks) => ({ color: p.ink3, fontSize: 10.5, fontFamily: MONO, customValues: list.map((m) => m.value), formatter: (v: number) => list.find((m) => Math.abs(m.value - v) < 1e-9)?.label ?? "" });
+  // On probability paper each line belongs to a cloud.
+  const paired = powers.length > 0 && d.points.length > 1 && d.lines.length === d.points.length;
+  const y = marks.length ? { min: Math.min(marks[0].value, pointsY?.[0] ?? 0) - 0.1, max: Math.max(marks[marks.length - 1].value, pointsY?.[1] ?? 0) + 0.1, splitLine: { show: false }, axisLabel: named(marks) } : all("y");
   const o = {
     ...base(p), ...legend(p, [...d.points.map((s) => s.name), ...d.lines.map((l) => l.name), ...d.bands.map((b) => b.name)]),
-    xAxis: valueAxis(p, c.x_label, false, all("x")), yAxis: valueAxis(p, c.y_label, true, y),
+    xAxis: valueAxis(p, c.x_label, false, powers.length ? { ...all("x"), axisLabel: named(powers) } : all("x")), yAxis: valueAxis(p, c.y_label, true, y),
     series: [
       ...(marks.length ? [{ type: "line", data: [], silent: true, markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, lineStyle: { color: p.line, type: "solid", width: 1 }, data: marks.map((m) => ({ yAxis: m.value })) } }] : []),
       ...d.bands.map((b) => bandOf(b, p.ink3, 0.18)),
       ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8, i > 0 && s.x.length <= 20 && Boolean(s.labels?.length), biggest, pointsX ? pointsX[0] + 0.7 * (pointsX[1] - pointsX[0]) : Infinity), ...(i === 0 ? markLines(p, d.markers) : {}) })),
-      ...d.lines.map((l, i) => ({ ...lineOf(l, c.style?.colors?.[d.points.length + i] || (d.points.length + i < 2 ? p.series[1] : p.ink2)), tooltip: { show: false } })),
+      ...d.lines.map((l, i) => ({ ...lineOf(l, c.style?.colors?.[d.points.length + i] || (paired ? seriesColor(p, i) : d.points.length + i < 2 ? p.series[1] : p.ink2)), tooltip: { show: false } })),
       ...(d.vectors.length
         ? [{
             type: "custom", name: t("Cargas"), silent: true, z: 5, data: tips,
@@ -226,7 +231,7 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
     if (e.seriesType !== "scatter") return "";
     const name = d.points.find((s) => s.name === e.seriesName)?.labels?.[e.dataIndex];
     const head = [d.points.length > 1 ? e.seriesName : "", name].filter(Boolean).join(" · ");
-    return (head ? `<b>${escape(head)}</b>` : "") + row(c.x_label || "x", auto(e.value[0])) + (marks.length ? "" : row(c.y_label || "y", auto(e.value[1]))) + (e.value.length > 2 ? row(t("Tamaño"), auto(e.value[2])) : "");
+    return (head ? `<b>${escape(head)}</b>` : "") + row(c.x_label || "x", auto(powers.length ? 10 ** e.value[0] : e.value[0])) + (marks.length ? "" : row(c.y_label || "y", auto(e.value[1]))) + (e.value.length > 2 ? row(t("Tamaño"), auto(e.value[2])) : "");
   } };
   return o;
 }
