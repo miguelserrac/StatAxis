@@ -261,3 +261,24 @@ const REFERENCE: [(usize, [f64; 5]); 6] = [
     (6, [0.533333333333335, 11.966666666666665, 1.832261032971394, 0.30952380952380953, 0.7524714897981069]),
     (7, [-0.34166666666666323, 13.941666666666663, -1.363235845851285, 0.48809523809523797, 0.8859871026507973]),
 ];
+
+/// Reference values from `pandas.pivot_table` on the same rows.
+#[test]
+fn the_business_tools_run_on_a_table() {
+    let e = Engine::new().unwrap();
+    let d = table(&e, "fecha\tzona\tventas\n2024-01-15\tNorte\t10\n2024-02-10\tSur\t20\n2024-05-01\tNorte\t5\n2024-05-20\tSur\t7\n2024-06-02\tSur\t8");
+    let run = |kind: &str, params: Value| e.run(serde_json::from_value(json!({ "kind": kind, "dataset_id": d.id, "params": params })).unwrap(), Origin::Gui, CancellationToken::new());
+    let r = run(
+        "business.pivot",
+        json!({ "rows": [{ "column": "zona" }], "columns": [{ "column": "fecha", "group": "quarter" }], "values": [{ "column": "ventas", "stat": "sum" }] }),
+    )
+    .unwrap();
+    let values: Vec<Vec<Option<f64>>> = r.result.tables[0].rows.iter().map(|r| r[1..].iter().map(|c| c.as_f64()).collect()).collect();
+    assert_eq!(values, [[Some(10.0), Some(5.0), Some(15.0)], [Some(20.0), Some(15.0), Some(35.0)], [Some(30.0), Some(20.0), Some(50.0)]]);
+    let r = run("business.chart", json!({ "kind": "area", "x": { "column": "fecha", "group": "month" }, "y": [{ "column": "ventas", "stat": "mean" }] })).unwrap();
+    assert_eq!(r.result.charts.len(), 1);
+    // The what-if tools work without a table.
+    let model = json!({ "inputs": [{ "name": "precio", "value": 10.0 }, { "name": "unidades", "value": 100.0 }], "equations": [{ "name": "beneficio", "expression": "precio * unidades - 600" }], "output": "beneficio", "goal": 900.0, "change": "precio" });
+    let r = e.run(serde_json::from_value(json!({ "kind": "business.goal_seek", "params": model })).unwrap(), Origin::Gui, CancellationToken::new()).unwrap();
+    assert!((r.result.metric("solution").unwrap() - 15.0).abs() < 1e-9);
+}

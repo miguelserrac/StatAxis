@@ -183,7 +183,7 @@ fn correlogram(id: &str, title: &str, r: &[f64], n: usize) -> Chart {
         title,
         ChartData::Bar {
             categories: (1..r.len()).map(|k| k.to_string()).collect(),
-            series: vec![BarSeries { name: title.into(), values: r[1..].to_vec() }],
+            series: vec![BarSeries { name: title.into(), values: r[1..].to_vec(), ..Default::default() }],
             horizontal: false,
             stacked: false,
             markers: vec![Marker::y(bound, "95 %"), Marker::y(-bound, "")],
@@ -290,7 +290,7 @@ pub fn decomposition(t: &Table, p: &DecomposeParams, ctx: &RunContext) -> Result
                     Chart::new(
                         &format!("profile_{per}"),
                         tf!("Perfil medio del ciclo de {}", per),
-                        ChartData::Bar { categories: (1..=*per).map(|i| i.to_string()).collect(), series: vec![BarSeries { name: t!("Efecto").into(), values: profile }], horizontal: false, stacked: false, markers: vec![], lines: vec![] },
+                        ChartData::Bar { categories: (1..=*per).map(|i| i.to_string()).collect(), series: vec![BarSeries { name: t!("Efecto").into(), values: profile, ..Default::default() }], horizontal: false, stacked: false, markers: vec![], lines: vec![] },
                     )
                     .labels(t!("Posición en el ciclo"), t!("Efecto")),
                 );

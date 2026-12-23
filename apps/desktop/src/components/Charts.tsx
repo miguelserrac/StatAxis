@@ -1,4 +1,4 @@
-import { BarChart, BoxplotChart, CustomChart, GraphChart, HeatmapChart, LineChart, ScatterChart } from "echarts/charts";
+import { BarChart, BoxplotChart, CustomChart, GraphChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
 import { GridComponent, LegendComponent, LegendScrollComponent, MarkLineComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
@@ -11,7 +11,7 @@ import type { Chart, ChartData } from "../lib/types";
 import { heightOf, styled, toOption } from "./options";
 import { alpha, FONT, MONO, restyled, seriesColor, usePalette } from "./theme";
 
-echarts.use([BarChart, BoxplotChart, CustomChart, GraphChart, HeatmapChart, LineChart, ScatterChart, GridComponent, LegendComponent, LegendScrollComponent, MarkLineComponent, TooltipComponent, VisualMapComponent, LabelLayout, CanvasRenderer]);
+echarts.use([BarChart, BoxplotChart, CustomChart, GraphChart, HeatmapChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, LegendScrollComponent, MarkLineComponent, TooltipComponent, VisualMapComponent, LabelLayout, CanvasRenderer]);
 const spanishDates = {
   time: {
     month: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
@@ -144,7 +144,8 @@ function TimeChart({ chart: original, data, height }: { chart: Chart; data: Line
 
 export function ChartView({ chart, height, onPick }: { chart: Chart; height?: number; onPick?: (x: number, y: number) => void }) {
   const h = height ?? heightOf(chart);
-  if (chart.data.type === "line" && chart.data.x_axis === "time") return <TimeChart chart={chart} data={chart.data} height={h} />;
+  // Areas and axes on the right are only drawn by the general charts.
+  if (chart.data.type === "line" && chart.data.x_axis === "time" && !chart.y2_label && chart.data.series.every((s) => !s.area || s.area === "none")) return <TimeChart chart={chart} data={chart.data} height={h} />;
   return <EChart chart={chart} height={h} onPick={onPick} />;
 }
 

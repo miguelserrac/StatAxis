@@ -197,7 +197,7 @@ fn limit(v: f64) -> Cell {
 
 fn bars(id: &str, title: &str, series: &str, items: Vec<(String, f64)>, markers: Vec<Marker>) -> Chart {
     let (categories, values) = items.into_iter().unzip();
-    Chart::new(id, title, ChartData::Bar { categories, series: vec![BarSeries { name: series.into(), values }], horizontal: true, stacked: false, markers, lines: vec![] })
+    Chart::new(id, title, ChartData::Bar { categories, series: vec![BarSeries { name: series.into(), values, ..Default::default() }], horizontal: true, stacked: false, markers, lines: vec![] })
 }
 
 fn charts(out: &mut AnalysisResult, p: &Problem, s: &Solved, sens: Option<&Sensitivity>) {

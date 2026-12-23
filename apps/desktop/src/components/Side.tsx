@@ -1,3 +1,5 @@
+import { CHART, isWhatIf, PIVOT } from "../lib/business";
+import { ChartForm, PivotForm, WhatIfInspector } from "../modules/Negocio";
 import { Plus, RefreshCw, RotateCcw, Database, FileText, Image as ImageIcon, NotebookText, PanelLeftClose, PanelRightClose, Pin, Plug, Table2, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { t } from "../lib/i18n";
@@ -180,13 +182,14 @@ export function Inspector() {
   let body;
   if (module === "datos") body = <DatasetInspector />;
   else if (module === "riesgo") body = <RiskInspector />;
-  else if (kind && METHODS[kind])
+  else if (kind && isWhatIf(kind)) body = <WhatIfInspector />;
+  else if (kind && (METHODS[kind] || kind === PIVOT || kind === CHART))
     body = (
       <>
         <DatasetPicker />
-        <Panel title={KIND_LABEL[kind]} actions={record && <IconButton icon={RotateCcw} label={t("Restaurar valores iniciales")} onClick={() => patch(kind, METHODS[kind].defaults(activeDataset(useStore.getState())))} />}>
+        {kind === PIVOT ? <PivotForm /> : kind === CHART ? <ChartForm /> : <Panel title={KIND_LABEL[kind]} actions={record && <IconButton icon={RotateCcw} label={t("Restaurar valores iniciales")} onClick={() => patch(kind, METHODS[kind].defaults(activeDataset(useStore.getState())))} />}>
           <MethodForm kind={kind} />
-        </Panel>
+        </Panel>}
         {dataset && !dataset.error && dataset.columns.length > 0 && NEEDS_DATA(kind) && (
           <Panel title={t("Selección de filas")}>
             <ConditionInput key={`${dataset.id}/${kind}`} narrow dataset={dataset} value={condition} onChange={(v) => useStore.setState((s) => ({ filters: { ...s.filters, [kind]: v } }))} />

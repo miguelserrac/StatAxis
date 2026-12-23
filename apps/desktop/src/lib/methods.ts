@@ -1,13 +1,13 @@
 import {
   Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, Network, PieChart, Scale,
-  Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Waves, type LucideIcon,
+  Target, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
 import { firstOf, DISTRIBUTIONS } from "./distributions.ts";
 import { quoted } from "./format";
 import type { DatasetInfo, Json } from "./types";
 
-export type ModuleId = "inicio" | "datos" | "estadistica" | "experimentos" | "modelos" | "riesgo" | "solver" | "informes";
+export type ModuleId = "inicio" | "datos" | "estadistica" | "experimentos" | "modelos" | "negocio" | "riesgo" | "solver" | "informes";
 
 export let MODULES: { id: ModuleId; label: string }[];
 localized(() => {
@@ -17,6 +17,7 @@ localized(() => {
     { id: "estadistica", label: t("Estadística") },
     { id: "experimentos", label: t("Experimentos") },
     { id: "modelos", label: t("Modelos") },
+    { id: "negocio", label: t("Negocio") },
     { id: "riesgo", label: t("Riesgo") },
     { id: "solver", label: "Solver" },
     { id: "informes", label: t("Informes") },
@@ -25,7 +26,7 @@ localized(() => {
 
 const EXPERIMENTS = ["models.balance", "models.anova", "models.transformations", "models.anova_halves"];
 export const moduleOf = (kind: string): ModuleId =>
-  EXPERIMENTS.includes(kind) ? "experimentos" : ({ stats: "estadistica", models: "modelos", risk: "riesgo", optim: "solver" })[kind.split(".")[0]] as ModuleId;
+  EXPERIMENTS.includes(kind) ? "experimentos" : ({ stats: "estadistica", models: "modelos", business: "negocio", risk: "riesgo", optim: "solver" })[kind.split(".")[0]] as ModuleId;
 
 export type Accept = "number" | "text" | "date" | "any";
 export interface Field {
@@ -433,6 +434,22 @@ localized(() => {
         ],
       },
     ],
+    negocio: [
+      {
+        label: t("Explorar"),
+        items: [
+          { label: t("Tabla dinámica"), icon: Table2, kind: "business.pivot" },
+          { label: t("Gráfico"), icon: BarChart3, kind: "business.chart" },
+        ],
+      },
+      {
+        label: t("Qué pasaría si"),
+        items: [
+          { label: t("Buscar objetivo"), icon: Target, kind: "business.goal_seek" },
+          { label: t("Sensibilidad"), icon: Grid3x3, kind: "business.sensitivity" },
+        ],
+      },
+    ],
     solver: [
       {
         label: t("Problema"),
@@ -468,6 +485,10 @@ localized(() => {
     "models.cluster": t("Clustering"),
     "models.decompose": t("Descomposición"),
     "models.forecast": t("Pronóstico"),
+    "business.pivot": t("Tabla dinámica"),
+    "business.chart": t("Gráfico"),
+    "business.goal_seek": t("Buscar objetivo"),
+    "business.sensitivity": t("Tabla de sensibilidad"),
     "models.garch": t("Volatilidad GARCH"),
     "risk.monte_carlo": t("Simulación de Monte Carlo"),
     "optim.linear": t("Modelo lineal y entero"),
@@ -477,4 +498,4 @@ localized(() => {
 });
 /** Results that hold a model the comparison understands. */
 export const COMPARABLE = ["models.anova", "models.regression", "models.selection"];
-export const NEEDS_DATA = (kind: string) => (kind.startsWith("stats.") || kind.startsWith("models.")) && !["stats.distribution", "models.compare"].includes(kind);
+export const NEEDS_DATA = (kind: string) => ["stats", "models", "business"].includes(kind.split(".")[0]) && !["stats.distribution", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);

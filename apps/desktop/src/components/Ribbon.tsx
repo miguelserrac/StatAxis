@@ -154,7 +154,7 @@ export function Ribbon() {
   const preview = useStore((s) => s.preview);
   const busy = useStore((s) => Boolean(s.job));
   const dialog = (d: Dialog) => () => useStore.setState({ dialog: d });
-  const analysis = ["estadistica", "experimentos", "modelos", "riesgo", "solver"].includes(module);
+  const analysis = ["estadistica", "experimentos", "modelos", "negocio", "riesgo", "solver"].includes(module);
   const toggle = <IconButton icon={open ? ChevronUp : ChevronDown} label={open ? t("Contraer cinta") : t("Mostrar cinta")} className="ml-auto mr-2 self-end" onClick={() => useStore.setState({ ribbon: !open })} />;
   if (!open)
     return (

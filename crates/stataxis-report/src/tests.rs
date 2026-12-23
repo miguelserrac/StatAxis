@@ -17,7 +17,8 @@ fn sample() -> Document {
     y[3] = f64::NAN;
     let line = LineSeries::new("a", &x, &y);
     let set = PointSet::new("p", &x, &y);
-    let s = |n: &str| BarSeries { name: n.into(), values: vec![1.0, -2.0, f64::NAN] };
+    let s = |n: &str| BarSeries { name: n.into(), values: vec![1.0, -2.0, f64::NAN], ..Default::default() };
+    let shaded = LineSeries { area: Area::Stacked, ..LineSeries::new("s", &x, &y) };
     let cats: Vec<String> = ["uno", "dos", "tres"].map(String::from).to_vec();
     let data = vec![
         ChartData::Histogram { edges: vec![0.0, 1.0, 2.0], counts: vec![3.0, 4.0], lines: vec![line.clone().secondary()], markers: vec![Marker::x(1.0, "Media")] },
@@ -29,13 +30,19 @@ fn sample() -> Document {
         ChartData::Heatmap { x: cats.clone(), y: cats[..1].to_vec(), values: vec![vec![1.0, -0.5, f64::NAN]], min: -1.0, max: 1.0 },
         ChartData::Dendrogram { labels: cats.clone(), merges: vec![Merge { left: 0, right: 2, height: 1.0, size: 2 }, Merge { left: 3, right: 1, height: 2.0, size: 3 }], cut: 1.5 },
         ChartData::Graph { nodes: vec![GraphNode { id: "a".into(), label: "A<".into(), role: "input".into(), depth: 0 }, GraphNode { id: "b".into(), label: "B".into(), role: "output".into(), depth: 1 }], edges: vec![("a".into(), "b".into())] },
+        ChartData::Scatter { points: vec![PointSet::sized("t", &x, &y, &x)], lines: vec![], bands: vec![], markers: vec![], vectors: vec![] },
+        ChartData::Line { series: vec![shaded.clone(), shaded, LineSeries::new("a", &x, &y).secondary()], bands: vec![], points: vec![], markers: vec![], x_axis: AxisKind::Value },
+        ChartData::Bar { categories: cats.clone(), series: vec![s("a")], horizontal: false, stacked: false, markers: vec![], lines: vec![BarSeries { secondary: true, area: Area::Filled, ..s("c") }] },
+        ChartData::Pie { categories: cats.clone(), values: vec![1.0, 0.0, 3.0] },
+        ChartData::Pie { categories: cats[..1].to_vec(), values: vec![1.0] },
+        ChartData::Matrix { names: cats[..2].to_vec(), columns: vec![x.clone(), y.clone()], correlations: vec![vec![1.0, 0.9], vec![0.9, 1.0]], groups: vec!["g".into()], codes: vec![0; 50] },
         // Empty data must not break the document.
         ChartData::Line { series: vec![], bands: vec![], points: vec![], markers: vec![], x_axis: AxisKind::Value },
         ChartData::Bar { categories: vec![], series: vec![], horizontal: true, stacked: false, markers: vec![], lines: vec![] },
         ChartData::Box { groups: vec![] },
         ChartData::Dendrogram { labels: vec![], merges: vec![], cut: 0.0 },
     ];
-    a.charts = data.into_iter().enumerate().map(|(i, d)| Chart::new(&format!("c{i}"), "Gráfico", d).labels("x", "y")).collect();
+    a.charts = data.into_iter().enumerate().map(|(i, d)| Chart::new(&format!("c{i}"), "Gráfico", d).labels("x", "y")).map(|c| Chart { y2_label: "y2".into(), ..c }).collect();
     let r = ResultRecord { id: "r1".into(), kind: "stats.x".into(), params: serde_json::json!({}), dataset_id: None, dataset_name: Some("datos".into()), filter: None, selected: None, fingerprint: None, seed: 7, origin: Origin::Gui, created_at: 0, duration_ms: 1, result: a };
     let block = Block::Result { record: Box::new(r), comment: "Comentario".into(), parts: BTreeMap::new() };
     Document::new("Informe", vec![Block::Heading { text: "Sección".into(), level: 1 }, block.clone(), Block::Note { text: "Nota".into() }, block])
@@ -45,9 +52,9 @@ fn sample() -> Document {
 fn html_is_escaped_complete_and_printable() {
     let h = to_html(&sample());
     assert!(h.contains("Prueba &lt;t&gt; &amp; más") && !h.contains("<t>"));
-    assert_eq!(h.matches("<svg").count(), 26);
+    assert_eq!(h.matches("<svg").count(), 38);
     assert!(h.contains("@media print") && h.contains("Se muestran 200 de 250 filas") && h.contains("Semilla: 7"));
-    for bad in ["NaN", "inf", "<script", "url(#c)"] {
+    for bad in ["\u{E000}", "\u{E001}", "NaN", "inf", "<script", "url(#c)"] {
         assert!(!h.contains(bad), "{bad}: {:?}", h.find(bad).map(|i| h.get(i.saturating_sub(200)..i + 20)));
     }
     let count = |t: &str| (h.matches(&format!("<{t}")).count(), h.matches(&format!("</{t}>")).count());
@@ -106,7 +113,7 @@ fn picture_of(width: u32, height: u32) -> ImageEntry {
 fn report() -> Document {
     let mut d = sample();
     let Block::Result { parts, .. } = &mut d.blocks[1] else { panic!() };
-    for i in 3..13 {
+    for i in 3..19 {
         parts.insert(format!("chart:c{i}"), Part { hidden: true, ..Part::default() });
     }
     parts.insert("chart:c1".into(), Part { number: Some("1b".into()), title: Some("Serie & banda".into()), ..Part::default() });

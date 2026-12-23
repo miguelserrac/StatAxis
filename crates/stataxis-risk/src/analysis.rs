@@ -331,7 +331,7 @@ fn output_charts(out: &mut AnalysisResult, i: usize, o: &RiskOutput, s: &OutputS
         Chart::new(
             &format!("{id}_{i}"),
             chart,
-            ChartData::Bar { categories: names.clone(), series: vec![BarSeries { name: label.into(), values }], horizontal: true, stacked: false, markers: vec![], lines: vec![] },
+            ChartData::Bar { categories: names.clone(), series: vec![BarSeries { name: label.into(), values, ..Default::default() }], horizontal: true, stacked: false, markers: vec![], lines: vec![] },
         )
         .labels(label, "")
     };

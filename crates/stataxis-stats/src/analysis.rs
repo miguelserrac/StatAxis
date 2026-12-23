@@ -1170,6 +1170,7 @@ fn contingency_visuals(out: &mut AnalysisResult, tab: &CrossTab, c: &crate::cont
                     .map(|(j, name)| BarSeries {
                         name: name.clone(),
                         values: tab.counts.iter().map(|r| r[j] / r.iter().sum::<f64>() * 100.0).collect(),
+                        ..Default::default()
                     })
                     .collect(),
                 horizontal: false,

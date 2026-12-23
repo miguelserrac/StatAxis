@@ -39,7 +39,7 @@ function McpPill() {
     <div className="relative">
       <button type="button" aria-expanded={open} className="num flex h-6 items-center whitespace-nowrap gap-1.5 rounded-sm border border-line px-2 text-[11.5px] hover:bg-hover" onClick={() => setOpen(!open)}>
         <span className={cx("h-1.5 w-1.5 rounded-full", mcp.running ? "bg-ok" : settings.mcp_enabled ? "bg-bad" : "bg-ink-3")} />
-        MCP :{mcp.port}
+        MCP<span className="max-[1480px]:hidden">:{mcp.port}</span>
         <span className="sr-only">{mcp.running ? t("activo") : t("detenido")}</span>
       </button>
       <Popover open={open} onClose={() => setOpen(false)} width={360}>
@@ -96,12 +96,12 @@ export function Topbar() {
   const dark = settings.theme === "dark";
   const window = getCurrentWindow();
   return (
-    <header data-tauri-drag-region className="mica relative z-20 flex h-10 shrink-0 items-center gap-3 border-b border-line pl-3 max-[1180px]:gap-2">
+    <header data-tauri-drag-region className="mica relative z-20 flex h-10 shrink-0 items-center gap-3 border-b border-line pl-3 max-[1340px]:gap-2 max-[1120px]:gap-1.5">
       <span data-tauri-drag-region className="flex shrink-0 items-center gap-2">
         <span aria-hidden className="pointer-events-none flex h-5 w-5 items-center justify-center rounded-sm bg-accent text-[10px] font-bold text-on-accent">SA</span>
-        <b className="pointer-events-none font-semibold max-[1180px]:hidden">StatAxis</b>
+        <b className="pointer-events-none font-semibold max-[1240px]:hidden">StatAxis</b>
       </span>
-      <span className="flex w-40 shrink-0 items-center max-[1120px]:w-28">
+      <span className="flex w-40 shrink-0 items-center max-[1340px]:w-28 max-[1120px]:w-20">
         <TextInput label={t("Nombre del proyecto")} title={name} placeholder={t("Proyecto sin título")} className="!border-transparent !bg-transparent hover:!border-line-strong" value={name} onChange={(v) => v.trim() && updateProject({ name: v.trim() })} />
         {dirty && <span title={t("Cambios sin guardar")} className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />}
       </span>
@@ -111,7 +111,7 @@ export function Topbar() {
             key={m.id}
             type="button"
             aria-current={module === m.id ? "page" : undefined}
-            className={cx("relative px-2.5 hover:bg-hover max-[1120px]:px-2", module === m.id ? "font-semibold after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-accent" : "text-ink-2")}
+            className={cx("relative px-2.5 hover:bg-hover max-[1440px]:px-2 max-[1120px]:px-[5px]", module === m.id ? "font-semibold after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-accent" : "text-ink-2")}
             onClick={() => goTo(m.id)}
           >
             {m.label}
@@ -121,11 +121,11 @@ export function Topbar() {
       <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
       <button type="button" className="flex h-6 shrink-0 items-center gap-2 rounded-sm border border-line px-2 text-ink-3 hover:bg-hover" aria-label={t("Buscar una orden (Ctrl+K)")} title={t("Buscar una orden (Ctrl+K)")} onClick={() => useStore.setState({ dialog: "palette" })}>
         <Search size={13} aria-hidden />
-        <span className="max-[1240px]:hidden">{t("Buscar")}</span>
-        <kbd className="num text-[10.5px] max-[1120px]:hidden">Ctrl+K</kbd>
+        <span className="max-[1480px]:hidden">{t("Buscar")}</span>
+        <kbd className="num text-[10.5px] max-[1400px]:hidden">Ctrl+K</kbd>
       </button>
       <McpPill />
-      <button type="button" className="num h-6 shrink-0 whitespace-nowrap rounded-sm border border-line px-2 text-[11.5px] hover:bg-hover" title={t("Datos en caché: {} de {}. Pulsa para liberarla.", megabytes(memory.cache), megabytes(memory.budget))} onClick={() => void attempt(releaseMemory)}>RAM {megabytes(memory.process)}
+      <button type="button" className="num h-6 max-[1560px]:hidden shrink-0 whitespace-nowrap rounded-sm border border-line px-2 text-[11.5px] hover:bg-hover" title={t("Datos en caché: {} de {}. Pulsa para liberarla.", megabytes(memory.cache), megabytes(memory.budget))} onClick={() => void attempt(releaseMemory)}>RAM {megabytes(memory.process)}
       </button>
       <IconButton icon={dark ? Sun : Moon} label={dark ? t("Tema claro") : t("Tema oscuro")} onClick={() => void attempt(() => applySettings({ ...settings, theme: dark ? "light" : "dark" }))} />
       <Help />

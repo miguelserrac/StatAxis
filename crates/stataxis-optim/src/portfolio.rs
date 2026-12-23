@@ -367,7 +367,7 @@ pub fn portfolio(p: &PortfolioParams, table: Option<&Table>, ctx: &RunContext) -
     out.charts.push(bar(
         "weights",
         t!("Peso y contribución al riesgo"),
-        vec![BarSeries { name: t!("Peso").into(), values: w.clone() }, BarSeries { name: t!("Riesgo").into(), values: (0..n).map(|i| w[i] * cov[i] / (vol * vol)).collect() }],
+        vec![BarSeries { name: t!("Peso").into(), values: w.clone(), ..Default::default() }, BarSeries { name: t!("Riesgo").into(), values: (0..n).map(|i| w[i] * cov[i] / (vol * vol)).collect(), ..Default::default() }],
     ));
     if n <= 20 {
         out.charts.push(
@@ -376,7 +376,7 @@ pub fn portfolio(p: &PortfolioParams, table: Option<&Table>, ctx: &RunContext) -
                 t!("Composición a lo largo de la frontera"),
                 ChartData::Bar {
                     categories: fy.iter().map(|r| pct(*r, 1)).collect(),
-                    series: (0..n).map(|i| BarSeries { name: m.names[i].clone(), values: frontier.iter().map(|f| f[i]).collect() }).collect(),
+                    series: (0..n).map(|i| BarSeries { name: m.names[i].clone(), values: frontier.iter().map(|f| f[i]).collect(), ..Default::default() }).collect(),
                     horizontal: false,
                     stacked: true,
                     markers: vec![],

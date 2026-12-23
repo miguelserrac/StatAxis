@@ -116,7 +116,7 @@ fn retail(r: &mut StatRng) -> Table {
         }
     }
     Table::new(vec![
-        date(t!("fecha"), days),
+        date("fecha", days),
         text("region", &region),
         text("categoria", &category),
         Column::numeric("precio", price),
@@ -196,7 +196,7 @@ fn demand(r: &mut StatRng) -> Table {
         holiday.push(h);
     }
     Table::new(vec![
-        date(t!("fecha"), days),
+        date("fecha", days),
         Column::numeric("demanda", y),
         Column::numeric("temperatura", temp),
         Column::numeric("promocion", promo),
@@ -260,7 +260,7 @@ fn assets(r: &mut StatRng) -> Table {
         }
         h = 0.05 + 0.08 * h * market * market + 0.87 * h;
     }
-    let mut cols = vec![date(t!("fecha"), days)];
+    let mut cols = vec![date("fecha", days)];
     cols.extend(spec.iter().zip(returns).map(|(s, v)| Column::numeric(s.0, v)));
     Table::new(cols)
 }
@@ -324,6 +324,8 @@ mod tests {
     fn deterministic_and_well_formed() {
         for s in &SAMPLES {
             let a = generate(s.name, None).unwrap();
+            // Every column can be found by the name it shows.
+            assert!(a.get_column_names().iter().all(|c| stataxis_core::i18n::local(c) == c.as_str()), "{}", s.name);
             assert!(a.equals_missing(&generate(s.name, None).unwrap()), "{}", s.name);
             assert!(!a.equals_missing(&generate(s.name, Some(1)).unwrap()), "{}", s.name);
             assert!(a.height() >= 72);

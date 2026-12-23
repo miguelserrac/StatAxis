@@ -55,10 +55,22 @@ pub fn compile(inputs: &[RiskInput], equations: &[Equation], outputs: &[String])
     if inputs.is_empty() {
         return Err(StatError::invalid(t!("El modelo necesita al menos una entrada incierta.")));
     }
+    let model = graph(&inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), equations, outputs)?;
+    for i in inputs {
+        i.distribution.validate().map_err(|e| StatError::invalid(tf!("Entrada «{}»: {}", i.name, e)))?;
+    }
+    Ok(model)
+}
+
+/// The same graph over plain names, whatever their values come from.
+pub fn graph(inputs: &[&str], equations: &[Equation], outputs: &[String]) -> Result<CompiledModel> {
+    if inputs.is_empty() {
+        return Err(StatError::invalid(t!("El modelo necesita al menos un dato.")));
+    }
     if equations.is_empty() {
         return Err(StatError::invalid(t!("El modelo necesita al menos una ecuación.")));
     }
-    let names: Vec<String> = inputs.iter().map(|i| &i.name).chain(equations.iter().map(|e| &e.name)).map(|n| n.trim().to_string()).collect();
+    let names: Vec<String> = inputs.iter().copied().chain(equations.iter().map(|e| e.name.as_str())).map(|n| n.trim().to_string()).collect();
     let mut slot = HashMap::new();
     for (i, n) in names.iter().enumerate() {
         if n.is_empty() || n.contains('`') {
@@ -67,9 +79,6 @@ pub fn compile(inputs: &[RiskInput], equations: &[Equation], outputs: &[String])
         if slot.insert(n.as_str(), i).is_some() {
             return Err(StatError::invalid(tf!("El nombre «{}» está repetido en el modelo.", n)));
         }
-    }
-    for i in inputs {
-        i.distribution.validate().map_err(|e| StatError::invalid(tf!("Entrada «{}»: {}", i.name, e)))?;
     }
     let k = inputs.len();
     let mut parsed = Vec::with_capacity(equations.len());

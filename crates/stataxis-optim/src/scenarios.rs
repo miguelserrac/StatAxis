@@ -171,7 +171,7 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
         Chart::new(
             "objective",
             t!("Valor objetivo por escenario"),
-            ChartData::Bar { categories: runs.iter().map(|r| r.name.clone()).collect(), series: vec![BarSeries { name: t!("Objetivo").into(), values: runs.iter().map(value).collect() }], horizontal: false, stacked: false, markers: vec![], lines: vec![] },
+            ChartData::Bar { categories: runs.iter().map(|r| r.name.clone()).collect(), series: vec![BarSeries { name: t!("Objetivo").into(), values: runs.iter().map(value).collect(), ..Default::default() }], horizontal: false, stacked: false, markers: vec![], lines: vec![] },
         )
         .labels("", t!("Objetivo")),
     );
@@ -183,7 +183,7 @@ pub fn scenarios(p: &ScenarioParams, table: Option<&Table>, percentiles: Option<
             t!("Decisiones por escenario"),
             ChartData::Bar {
                 categories: shown.iter().map(|(j, _)| names[*j].name.clone()).collect(),
-                series: runs.iter().take(6).map(|r| BarSeries { name: r.name.clone(), values: shown.iter().map(|(j, _)| r.x.get(*j).copied().unwrap_or(f64::NAN)).collect() }).collect(),
+                series: runs.iter().take(6).map(|r| BarSeries { name: r.name.clone(), values: shown.iter().map(|(j, _)| r.x.get(*j).copied().unwrap_or(f64::NAN)).collect(), ..Default::default() }).collect(),
                 horizontal: false,
                 stacked: false,
                 markers: vec![],

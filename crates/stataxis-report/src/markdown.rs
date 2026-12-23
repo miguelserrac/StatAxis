@@ -145,10 +145,13 @@ fn table(o: &mut String, t: &ResultTable, c: &Caption) {
     for c in 0..t.columns.len() {
         o.push_str(if t.rows.iter().any(|r| matches!(r.get(c), Some(Cell::Num(_)))) { " ---: |" } else { " --- |" });
     }
-    for r in t.rows.iter().take(TABLE_ROWS) {
+    for (i, r) in t.rows.iter().take(TABLE_ROWS).enumerate() {
+        let bold = if t.strong.contains(&i) { "**" } else { "" };
         o.push_str("\n|");
         for (c, v) in r.iter().enumerate() {
-            let _ = write!(o, " {} |", text(&v.display(t.columns.get(c).map(|c| c.format).unwrap_or_default())));
+            let v = text(&v.display(t.columns.get(c).map(|c| c.format).unwrap_or_default()));
+            let bold = if v.trim().is_empty() { "" } else { bold };
+            let _ = write!(o, " {bold}{v}{bold} |");
         }
     }
     o.push('\n');

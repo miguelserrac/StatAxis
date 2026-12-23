@@ -291,7 +291,7 @@ pub fn compare(p: &CompareParams, payload_of: &dyn Fn(&str) -> Option<Value>) ->
         table.push(vec![l.as_str().into(), f.title.as_str().into(), f.model.as_str().into(), f.response.as_str().into(), f.n.into(), f.parameters.into(), r2(f).into(), adjusted.into(), f.sigma.into(), width(f).into(), f.aic.into()]);
     }
     out.tables.push(table);
-    let bar = |id: &str, title: &str, values: Vec<f64>| Chart::new(id, title, ChartData::Bar { categories: labels.clone(), series: vec![BarSeries { name: title.into(), values }], horizontal: true, stacked: false, markers: vec![], lines: vec![] });
+    let bar = |id: &str, title: &str, values: Vec<f64>| Chart::new(id, title, ChartData::Bar { categories: labels.clone(), series: vec![BarSeries { name: title.into(), values, ..Default::default() }], horizontal: true, stacked: false, markers: vec![], lines: vec![] });
     out.charts = vec![bar("r2", "R²", fits.iter().map(r2).collect()), bar("width", t!("Anchura del intervalo"), fits.iter().map(width).collect())];
     let comparable = fits.iter().all(|f| f.response == fits[0].response);
     let same_rows = fits.iter().all(|f| f.n == fits[0].n);

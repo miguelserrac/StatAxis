@@ -219,6 +219,9 @@ pub struct ResultTable {
     pub section: Section,
     pub columns: Vec<TableColumn>,
     pub rows: Vec<Vec<Cell>>,
+    /// Rows that stand out, such as totals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strong: Vec<usize>,
 }
 
 impl ResultTable {
@@ -235,6 +238,7 @@ impl ResultTable {
                 })
                 .collect(),
             rows: Vec::new(),
+            strong: Vec::new(),
         }
     }
 
@@ -257,7 +261,24 @@ pub enum LineStyle {
     Step,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Shading between a line and the axis or the previous series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Area {
+    #[default]
+    None,
+    Filled,
+    /// On top of the previous series, which has the same points.
+    Stacked,
+}
+
+impl Area {
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LineSeries {
     pub name: String,
     #[serde(with = "nan_vec")]
@@ -266,9 +287,12 @@ pub struct LineSeries {
     pub y: Vec<f64>,
     #[serde(default)]
     pub style: LineStyle,
-    /// Drawn against the secondary axis (0-1 scale) when true.
+    /// Drawn against the secondary axis when true: from 0 to 1, or with a
+    /// scale of its own when the chart names that axis.
     #[serde(default)]
     pub secondary: bool,
+    #[serde(default, skip_serializing_if = "Area::is_none")]
+    pub area: Area,
 }
 
 impl LineSeries {
@@ -287,8 +311,7 @@ impl LineSeries {
             name: name.into(),
             x,
             y,
-            style: LineStyle::Solid,
-            secondary: false,
+            ..Self::default()
         }
     }
 
@@ -346,11 +369,19 @@ pub struct PointSet {
     /// What identifies each point, when it matters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    /// Size of each bubble; empty when all the points are equal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<f64>,
 }
 
 impl PointSet {
     /// Keeps an evenly spaced subset when there are too many points.
     pub fn new(name: &str, x: &[f64], y: &[f64]) -> Self {
+        Self::sized(name, x, y, &[])
+    }
+
+    /// Points with a size of their own, unless `sizes` is empty.
+    pub fn sized(name: &str, x: &[f64], y: &[f64], sizes: &[f64]) -> Self {
         let n = x.len();
         let idx: Vec<usize> = if n > DOWNSAMPLE_TRIGGER {
             (0..DOWNSAMPLE_TARGET)
@@ -364,6 +395,7 @@ impl PointSet {
             x: idx.iter().map(|i| x[*i]).collect(),
             y: idx.iter().map(|i| y[*i]).collect(),
             labels: Vec::new(),
+            sizes: if sizes.is_empty() { Vec::new() } else { idx.iter().map(|i| sizes[*i]).collect() },
         }
     }
 
@@ -408,11 +440,22 @@ impl Marker {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BarSeries {
     pub name: String,
     #[serde(with = "nan_vec")]
     pub values: Vec<f64>,
+    /// Drawn against the axis on the right; only for lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secondary: bool,
+    #[serde(default, skip_serializing_if = "Area::is_none")]
+    pub area: Area,
+}
+
+impl BarSeries {
+    pub fn new(name: &str, values: Vec<f64>) -> Self {
+        Self { name: name.into(), values, ..Self::default() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -535,6 +578,24 @@ pub enum ChartData {
         min: f64,
         max: f64,
     },
+    /// Parts of a total.
+    Pie {
+        categories: Vec<String>,
+        values: Vec<f64>,
+    },
+    /// Every pair of columns: points below the diagonal, correlations above.
+    Matrix {
+        names: Vec<String>,
+        #[serde(with = "nan_matrix")]
+        columns: Vec<Vec<f64>>,
+        #[serde(with = "nan_matrix")]
+        correlations: Vec<Vec<f64>>,
+        /// Names of the colours and the one of each row; empty without them.
+        #[serde(default)]
+        groups: Vec<String>,
+        #[serde(default)]
+        codes: Vec<usize>,
+    },
     Dendrogram {
         labels: Vec<String>,
         merges: Vec<Merge>,
@@ -556,6 +617,9 @@ pub struct Chart {
     pub x_label: String,
     #[serde(default)]
     pub y_label: String,
+    /// Name of the axis on the right, when some series uses it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub y2_label: String,
     /// Marks of the vertical axis when its scale is not linear.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub y_ticks: Vec<Tick>,
@@ -647,6 +711,7 @@ impl Chart {
             section: Section::Summary,
             x_label: String::new(),
             y_label: String::new(),
+            y2_label: String::new(),
             y_ticks: Vec::new(),
             style: ChartStyle::default(),
             data,

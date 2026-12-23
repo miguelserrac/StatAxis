@@ -57,9 +57,9 @@ Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]`
 
 ## Etapa 5: análisis de negocio
 
-- [ ] Tablas dinámicas
-- [ ] Constructor libre de gráficos
-- [ ] Buscar objetivo y tablas de sensibilidad
+- [x] Tablas dinámicas
+- [x] Constructor libre de gráficos
+- [x] Buscar objetivo y tablas de sensibilidad
 
 ## Etapa 6: resto de funciones
 

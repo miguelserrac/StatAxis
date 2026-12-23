@@ -15,7 +15,7 @@ function colorsOf(c: Chart): string[] {
     case "histogram":
       return [t("Datos"), ...names(d.lines, 1)];
     case "line":
-      return [...names(d.series.filter((s) => !s.secondary)), ...names(d.points, d.series.length)];
+      return [...names(d.series.filter((s) => !s.secondary || c.y2_label)), ...names(d.points, d.series.length)];
     case "scatter":
       return d.points.length ? [...names(d.points), ...names(d.lines, d.points.length)] : names(d.lines);
     case "bar":
@@ -26,6 +26,10 @@ function colorsOf(c: Chart): string[] {
       return names(d.series);
     case "heatmap":
       return [];
+    case "pie":
+      return d.categories;
+    case "matrix":
+      return d.groups.length ? d.groups : [t("Datos")];
     case "dendrogram":
       return [t("Ramas")];
     case "graph":
@@ -36,7 +40,7 @@ function colorsOf(c: Chart): string[] {
 const scales = (c: Chart) => {
   const d = c.data;
   const x = ["histogram", "line", "scatter"].includes(d.type) || (d.type === "bar" && d.horizontal);
-  const y = !["heatmap", "graph"].includes(d.type) && !(d.type === "bar" && d.horizontal);
+  const y = !["heatmap", "graph", "pie", "matrix"].includes(d.type) && !(d.type === "bar" && d.horizontal);
   return { x, y, time: d.type === "line" && d.x_axis === "time" };
 };
 
@@ -98,7 +102,7 @@ export function ChartEditor({ id, chart, onClose }: { id: string; chart: Chart; 
         </figure>
         <div className="space-y-3">
           {text("title", t("Título"))}
-          {chart.data.type !== "graph" && chart.data.type !== "heatmap" && (
+          {!["graph", "heatmap", "pie", "matrix"].includes(chart.data.type) && (
             <div className="grid grid-cols-2 gap-2">
               {text("x_label", t("Eje horizontal"))}
               {text("y_label", t("Eje vertical"))}
@@ -131,7 +135,7 @@ export function ChartEditor({ id, chart, onClose }: { id: string; chart: Chart; 
               </ul>
             </div>
           )}
-          {chart.data.type !== "heatmap" && chart.data.type !== "graph" && (
+          {!["graph", "heatmap", "pie", "matrix"].includes(chart.data.type) && (
             <Row label={t("Grosor de las líneas")}>
               <Slider label={t("Grosor de las líneas")} min={0.25} max={4} step={0.25} value={style.width ?? 1} onChange={(v) => set({ width: v === 1 ? undefined : v })} />
               <span className="num w-10 text-right">{`${style.width ?? 1}×`}</span>

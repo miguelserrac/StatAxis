@@ -25,18 +25,19 @@ fn number(f: NumberFormat, v: f64) -> Format {
     })
 }
 
-fn put(s: &mut Worksheet, r: u32, c: u16, v: &Cell, f: NumberFormat) -> std::result::Result<(), XlsxError> {
+fn put(s: &mut Worksheet, r: u32, c: u16, v: &Cell, f: NumberFormat, bold: bool) -> std::result::Result<(), XlsxError> {
     match v {
         Cell::Null => {}
         Cell::Bool(b) => {
             s.write(r, c, clip(if *b { t!("Sí") } else { t!("No") }))?;
         }
         Cell::Num(n) => {
-            s.write_with_format(r, c, *n, &number(f, *n))?;
+            let format = number(f, *n);
+            s.write_with_format(r, c, *n, &if bold { format.set_bold() } else { format })?;
         }
         // `write_string` never interprets the text as a formula.
         Cell::Text(t) => {
-            s.write_string(r, c, clip(t))?;
+            s.write_string_with_format(r, c, clip(t), &if bold { Format::new().set_bold() } else { Format::new() })?;
         }
     }
     Ok(())
@@ -153,7 +154,7 @@ fn result(s: &mut Worksheet, r: &ResultRecord, comment: &str, parts: &BTreeMap<S
     }
     for m in a.metrics.iter().filter(|_| shown("metrics")) {
         s.write_with_format(row, 0, clip(&m.label), &st.strong)?;
-        put(s, row, 1, &m.value, m.format)?;
+        put(s, row, 1, &m.value, m.format, false)?;
         row += 1;
     }
     let mut lines = |title: &str, items: Vec<String>| -> std::result::Result<(), XlsxError> {
@@ -181,10 +182,10 @@ fn result(s: &mut Worksheet, r: &ResultRecord, comment: &str, parts: &BTreeMap<S
         for (c, h) in t.columns.iter().enumerate() {
             s.write_with_format(row, c as u16, clip(&h.label), &st.header)?;
         }
-        for line in t.rows.iter().take(room) {
+        for (i, line) in t.rows.iter().take(room).enumerate() {
             row += 1;
             for (c, v) in line.iter().enumerate() {
-                put(s, row, c as u16, v, t.columns.get(c).map(|c| c.format).unwrap_or_default())?;
+                put(s, row, c as u16, v, t.columns.get(c).map(|c| c.format).unwrap_or_default(), t.strong.contains(&i))?;
             }
         }
         row += 1;

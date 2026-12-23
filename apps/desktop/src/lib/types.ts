@@ -109,7 +109,10 @@ export interface ResultTable {
   section: Section;
   columns: { label: string; format: NumberFormat }[];
   rows: Cell[][];
+  /** Rows that stand out, such as totals. */
+  strong?: number[];
 }
+export type AreaFill = "none" | "filled" | "stacked";
 type Num = number | null;
 export interface LineSeries {
   name: string;
@@ -117,6 +120,7 @@ export interface LineSeries {
   y: Num[];
   style: "solid" | "dashed" | "step";
   secondary: boolean;
+  area?: AreaFill;
 }
 export interface Band {
   name: string;
@@ -130,6 +134,8 @@ export interface PointSet {
   y: Num[];
   /** What identifies each point. */
   labels?: string[];
+  /** Size of each bubble. */
+  sizes?: number[];
 }
 export interface Marker {
   axis: "x" | "y";
@@ -139,6 +145,9 @@ export interface Marker {
 export interface BarSeries {
   name: string;
   values: Num[];
+  /** Drawn against the axis on the right. */
+  secondary?: boolean;
+  area?: AreaFill;
 }
 export interface MeanSeries {
   name: string;
@@ -154,6 +163,8 @@ export type ChartData =
   | { type: "box"; groups: { name: string; low: number; q1: number; median: number; q3: number; high: number; mean: number; outliers: number[] }[] }
   | { type: "means"; categories: string[]; series: MeanSeries[]; legend: string }
   | { type: "heatmap"; x: string[]; y: string[]; values: Num[][]; min: number; max: number }
+  | { type: "pie"; categories: string[]; values: number[] }
+  | { type: "matrix"; names: string[]; columns: Num[][]; correlations: Num[][]; groups: string[]; codes: number[] }
   | { type: "dendrogram"; labels: string[]; merges: { left: number; right: number; height: number; size: number }[]; cut: number }
   | { type: "graph"; nodes: { id: string; label: string; role: string; depth: number }[]; edges: [string, string][] };
 /** Look of a chart edited by hand; what is missing keeps its usual value. */
@@ -176,6 +187,8 @@ export interface Chart {
   section: Section;
   x_label: string;
   y_label: string;
+  /** Name of the axis on the right, when some series uses it. */
+  y2_label?: string;
   /** Marks of the vertical axis when its scale is not linear. */
   y_ticks?: { value: number; label: string }[];
   style?: ChartStyle;

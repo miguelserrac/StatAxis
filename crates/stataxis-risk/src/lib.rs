@@ -6,3 +6,4 @@ pub mod input;
 pub mod model;
 pub mod sampling;
 pub mod template;
+pub mod whatif;

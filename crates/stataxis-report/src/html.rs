@@ -30,7 +30,7 @@ ul{margin:6px 0;padding-left:20px}
 table{border-collapse:collapse;width:100%;font-size:12px}
 th{background:var(--soft);text-align:left;font-weight:600;border-bottom:1px solid var(--border);padding:5px 8px}
 td{border-bottom:1px solid var(--border);padding:4px 8px}
-th.n,td.n{text-align:right;white-space:nowrap}td.n{font-size:11.5px}
+tr.s td{font-weight:600;background:var(--soft)}th.n,td.n{text-align:right;white-space:nowrap}td.n{font-size:11.5px}
 svg{display:block;width:100%;height:auto;font:11px "Segoe UI",Inter,system-ui,sans-serif}
 svg text{fill:var(--text2)}svg .v{fill:var(--text);font-size:10px}svg .grid{stroke:var(--border)}svg .axis{stroke:var(--muted)}
 svg .t{fill:var(--text);font-size:14px;font-weight:600}
@@ -208,8 +208,8 @@ fn table(o: &mut String, t: &ResultTable, caption: &Caption) {
         let _ = write!(o, "<th{}>{}</th>", n(c), escape(&h.label));
     }
     o.push_str("</tr></thead><tbody>");
-    for r in t.rows.iter().take(TABLE_ROWS) {
-        o.push_str("<tr>");
+    for (i, r) in t.rows.iter().take(TABLE_ROWS).enumerate() {
+        o.push_str(if t.strong.contains(&i) { "<tr class=\"s\">" } else { "<tr>" });
         for (c, v) in r.iter().enumerate() {
             let _ = write!(o, "<td{}>{}</td>", n(c), escape(&v.display(t.columns.get(c).map(|c| c.format).unwrap_or_default())));
         }

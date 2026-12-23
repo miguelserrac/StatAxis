@@ -7,6 +7,7 @@ import { language, setLanguage, t } from "./i18n.ts";
 import { asError, call } from "./api";
 import { megabytes } from "./format";
 import { KIND_LABEL, METHODS, moduleOf, NEEDS_DATA, type ModuleId } from "./methods";
+import { businessDefaults, GOAL, isWhatIf, SENSITIVITY } from "./business";
 import type {
   Catalog, Chart, ChartStyle, DatasetInfo, DataSource, EngineEvent, ImageInfo, Json, Layout, McpCall, McpStatus, Memory, Project, ResultRecord, ResultSummary, RiskModel, Recoverable, Settings, TableEdit, TransformStep,
 } from "./types";
@@ -104,7 +105,7 @@ export const useStore = create<State>(() => ({
   path: null,
   dirty: false,
   module: "inicio",
-  kind: { estadistica: "stats.describe", experimentos: "models.anova", modelos: "models.regression", riesgo: "risk.monte_carlo", solver: "optim.linear" },
+  kind: { estadistica: "stats.describe", experimentos: "models.anova", modelos: "models.regression", negocio: "business.pivot", riesgo: "risk.monte_carlo", solver: "optim.linear" },
   current: {},
   drafts: {},
   filters: {},
@@ -169,7 +170,7 @@ export const currentRecord = (s: State) => {
 export function goTo(module: ModuleId) {
   const s = get();
   const kind = s.kind[module];
-  set({ module, tab: module === "riesgo" || (module === "solver" && kind !== "optim.portfolio") ? (kind && s.current[kind] ? "resumen" : "modelo") : "resumen" });
+  set({ module, tab: module === "riesgo" || isWhatIf(kind ?? "") || (module === "solver" && kind !== "optim.portfolio") ? (kind && s.current[kind] ? "resumen" : "modelo") : "resumen" });
   if (kind) draft(kind);
 }
 
@@ -181,6 +182,7 @@ export function draft(kind: string): Json {
   const d = activeDataset(s);
   let value: Json;
   if (METHODS[kind]) value = METHODS[kind].defaults(d);
+  else if (kind.startsWith("business.")) value = businessDefaults(kind, d, s.drafts);
   else if (kind === "risk.monte_carlo") value = emptyRisk();
   else if (kind === "optim.scenarios") value = { scenarios: [], simulation: null };
   else value = emptyLinear();
@@ -208,7 +210,7 @@ export function selectDataset(id: string | null) {
   const s = get();
   if (id === s.active) return;
   // Parameters name columns, so they are rebuilt for the new dataset.
-  const keep = Object.fromEntries(Object.entries(s.drafts).filter(([k]) => ["stats.distribution", "models.compare", "risk.monte_carlo", "optim.linear", "optim.scenarios"].includes(k)));
+  const keep = Object.fromEntries(Object.entries(s.drafts).filter(([k]) => ["stats.distribution", "models.compare", "risk.monte_carlo", "optim.linear", "optim.scenarios", GOAL, SENSITIVITY].includes(k)));
   set({ active: id, column: null, drafts: keep, filters: {} });
   const kind = kindOf(get());
   if (kind) draft(kind);
@@ -470,7 +472,7 @@ export async function openResult(id: string) {
     const { model, ...rest } = r.params;
     set((s) => ({ drafts: { ...s.drafts, "optim.linear": { ...emptyLinear(), ...model }, "optim.scenarios": { scenarios: [], simulation: null, ...rest } } }));
   } else {
-    const base = METHODS[r.kind]?.defaults(activeDataset(get())) ?? (r.kind === "optim.linear" ? emptyLinear() : r.kind === "risk.monte_carlo" ? emptyRisk() : {});
+    const base = METHODS[r.kind]?.defaults(activeDataset(get())) ?? (r.kind.startsWith("business.") ? businessDefaults(r.kind, activeDataset(get()), {}) : r.kind === "optim.linear" ? emptyLinear() : r.kind === "risk.monte_carlo" ? emptyRisk() : {});
     set((s) => ({ drafts: { ...s.drafts, [r.kind]: { ...base, ...r.params } } }));
   }
   set((s) => ({ tab: "resumen", filters: { ...s.filters, [r.kind]: r.filter ?? "" } }));

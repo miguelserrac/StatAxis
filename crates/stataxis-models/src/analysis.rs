@@ -330,7 +330,7 @@ fn linear_charts(out: &mut AnalysisResult, d: &Design, f: &LinearFit, loo: &[f64
                 t!("Peso de cada término (|t|)"),
                 ChartData::Bar {
                     categories: slopes.iter().map(|c| c.name.clone()).collect(),
-                    series: vec![BarSeries { name: "|t|".into(), values: slopes.iter().map(|c| c.t.abs()).collect() }],
+                    series: vec![BarSeries { name: "|t|".into(), values: slopes.iter().map(|c| c.t.abs()).collect(), ..Default::default() }],
                     horizontal: true,
                     stacked: false,
                     markers: vec![Marker::x(t_quantile(0.975, f.df_residual), t!("Significativo al 5 %"))],
@@ -992,11 +992,11 @@ pub fn principal_components(t: &Table, p: &PcaParams, _ctx: &RunContext) -> Resu
             t!("Gráfico de sedimentación"),
             ChartData::Bar {
                 categories: (1..=k).map(|i| tf!("CP{}", i)).collect(),
-                series: vec![BarSeries { name: t!("Proporción").into(), values: r.ratio.clone() }],
+                series: vec![BarSeries { name: t!("Proporción").into(), values: r.ratio.clone(), ..Default::default() }],
                 horizontal: false,
                 stacked: false,
                 markers: vec![],
-                lines: vec![BarSeries { name: t!("Acumulada").into(), values: cumulative.clone() }],
+                lines: vec![BarSeries { name: t!("Acumulada").into(), values: cumulative.clone(), ..Default::default() }],
             },
         )
         .labels(t!("Componente"), t!("Varianza explicada")),

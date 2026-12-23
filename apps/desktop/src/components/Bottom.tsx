@@ -1,8 +1,8 @@
 import { ChevronDown, ChevronUp, CircleCheck, CircleX } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { locale, t } from "../lib/i18n";
-import { clock, num } from "../lib/format";
-import { activeDataset, attempt, openResult, useStore, type DrawerTab } from "../lib/store";
+import { clock, megabytes, num } from "../lib/format";
+import { activeDataset, attempt, openResult, releaseMemory, useStore, type DrawerTab } from "../lib/store";
 import { RecipePanel } from "./RecipePanel";
 import { DataGrid } from "./Grid";
 import { cx, IconButton, Tabs } from "./ui";
@@ -96,7 +96,7 @@ export function Drawer() {
 }
 
 export function StatusBar() {
-  const { job, project, activity, settings } = useStore();
+  const { job, project, activity, settings, memory } = useStore();
   const dataset = useStore(activeDataset);
   const last = activity[activity.length - 1];
   return (
@@ -105,6 +105,8 @@ export function StatusBar() {
       <span>{t("Semilla {}", project.seed)}</span>
       <span className="truncate">{dataset ? t("{} · {} filas", dataset.name, num(dataset.rows, 0)) : t("Sin datos activos")}</span>
       <span className="ml-auto truncate">{last ? t("Última llamada MCP: {} a las {}", last.tool, clock(last.at)) : t("Sin llamadas MCP")}</span>
+      {/* The top bar shows it when there is room. */}
+      <button type="button" className="num shrink-0 rounded-sm px-1 hover:bg-hover min-[1560px]:hidden" title={t("Datos en caché: {} de {}. Pulsa para liberarla.", megabytes(memory.cache), megabytes(memory.budget))} onClick={() => void attempt(releaseMemory)}>RAM {megabytes(memory.process)}</button>
       <span className="num shrink-0">{t("{} hilos", settings.threads)}</span>
       <span className="shrink-0">{locale()}</span>
     </footer>

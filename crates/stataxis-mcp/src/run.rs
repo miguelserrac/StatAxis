@@ -6,8 +6,8 @@ use serde_json::Value;
 use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
 use stataxis_models::{analysis as models, anova as factorial, selection, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
-use stataxis_risk::analysis as risk;
-use stataxis_stats::{analysis as stats, inference};
+use stataxis_risk::{analysis as risk, whatif};
+use stataxis_stats::{analysis as stats, inference, pivot, plot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Data {
@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 24] = [
+pub const KINDS: [(&str, Data); 28] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -39,6 +39,10 @@ pub const KINDS: [(&str, Data); 24] = [
     ("models.forecast", Data::Required),
     ("models.garch", Data::Required),
     ("risk.monte_carlo", Data::None),
+    ("business.pivot", Data::Required),
+    ("business.chart", Data::Required),
+    ("business.goal_seek", Data::None),
+    ("business.sensitivity", Data::None),
     ("optim.linear", Data::Optional),
     ("optim.portfolio", Data::Optional),
     ("optim.scenarios", Data::Optional),
@@ -131,6 +135,10 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "models.forecast" => series::forecast(t()?, &parse(params)?, ctx),
         "models.garch" => series::volatility(t()?, &parse(params)?, ctx),
         "risk.monte_carlo" => risk::monte_carlo(&parse(params)?, ctx),
+        "business.pivot" => pivot::pivot(t()?, &parse(params)?, ctx),
+        "business.chart" => plot::plot(t()?, &parse(params)?, ctx),
+        "business.goal_seek" => whatif::goal_seek(&parse(params)?),
+        "business.sensitivity" => whatif::sensitivity(&parse(params)?),
         "optim.linear" => linear::linear(&parse(params)?, table, ctx),
         "optim.portfolio" => portfolio::portfolio(&parse(params)?, table, ctx),
         "optim.scenarios" => {

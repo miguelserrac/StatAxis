@@ -62,6 +62,11 @@ pub fn axis(v: f64) -> String {
     }
 }
 
+/// Removes the noise of binary fractions: 0.3 instead of 0.30000000000000004.
+pub fn clean(v: f64) -> f64 {
+    format!("{v:.12e}").parse().unwrap_or(v)
+}
+
 /// Up to three decimals, without padding zeros.
 pub fn trimmed(v: f64) -> String {
     if v != 0.0 && v.abs() < 1e-3 {

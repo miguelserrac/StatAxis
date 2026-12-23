@@ -1,11 +1,11 @@
 //! Static vector rendering of charts for documents. The number of nodes is
 //! bounded, so reports stay light whatever the size of the data.
 
-use stataxis_core::format::{self, pct};
+use stataxis_core::format::{self, num, pct};
 use stataxis_core::i18n::local;
 use stataxis_core::{t, tf, Result, StatError};
 use stataxis_core::table::iso_date;
-use stataxis_core::{AxisKind, Band, BarSeries, Chart, ChartData, ChartStyle, LineSeries, LineStyle, Marker, MarkerAxis, MeanSeries, PointSet, Tick};
+use stataxis_core::{Area, AxisKind, Band, BarSeries, Chart, ChartData, ChartStyle, LineSeries, LineStyle, Marker, MarkerAxis, MeanSeries, PointSet, Tick};
 use std::fmt::Write;
 
 const W: f64 = 720.0;
@@ -110,14 +110,48 @@ struct Plot {
     bottom: f64,
     x: (f64, f64),
     y: (f64, f64),
+    /// Scale of the axis on the right.
+    y2: (f64, f64),
+    /// Largest bubble.
+    biggest: f64,
 }
 
 impl Plot {
     fn new(x: (f64, f64), y: (f64, f64), height: f64) -> Self {
-        Self { out: String::new(), left: 64.0, right: W - 16.0, top: 12.0, bottom: height - 40.0, x, y }
+        Self { out: String::new(), left: 64.0, right: W - 16.0, top: 12.0, bottom: height - 40.0, x, y, y2: (0.0, 1.0), biggest: 1.0 }
     }
     fn px(&self, v: f64) -> f64 {
         self.left + (v - self.x.0) / (self.x.1 - self.x.0) * (self.right - self.left)
+    }
+    fn py2(&self, v: f64) -> f64 {
+        self.bottom - (v - self.y2.0) / (self.y2.1 - self.y2.0) * (self.bottom - self.top)
+    }
+    fn at(&self, v: f64, secondary: bool) -> f64 {
+        if secondary { self.py2(v) } else { self.py(v) }
+    }
+    /// Room and marks for the axis on the right, with zero at the height of
+    /// the other one when both start there.
+    fn second(&mut self, y2: (f64, f64)) {
+        self.y2 = y2;
+        self.right -= 52.0;
+        for t in ticks(y2.0, y2.1, 5) {
+            let y = self.py2(t);
+            self.text(self.right + 6.0, y + 3.5, "start", &tick_label(t));
+        }
+    }
+    /// Shades from a line down to another one, or to the axis.
+    fn shade(&mut self, top: &[(f64, f64)], base: Option<&[(f64, f64)]>, i: usize) {
+        let ok: Vec<usize> = (0..top.len()).filter(|k| top[*k].0.is_finite() && top[*k].1.is_finite()).collect();
+        let Some(first) = ok.first() else { return };
+        let mut d = String::new();
+        for (n, k) in ok.iter().enumerate() {
+            let _ = write!(d, "{}{:.1} {:.1}", if n == 0 { 'M' } else { 'L' }, top[*k].0, top[*k].1);
+        }
+        match base {
+            Some(b) => ok.iter().rev().for_each(|k| { let _ = write!(d, "L{:.1} {:.1}", b[*k].0, b[*k].1); }),
+            None => { let _ = write!(d, "V{:.1}H{:.1}", self.by(0.0), top[*first].0); }
+        }
+        let _ = write!(self.out, r#"<path d="{d}Z" fill="{}" fill-opacity="{}" clip-path="url(#c)"/>"#, color(i), if base.is_some() { ".55" } else { ".22" });
     }
     fn py(&self, v: f64) -> f64 {
         self.bottom - (v - self.y.0) / (self.y.1 - self.y.0) * (self.bottom - self.top)
@@ -191,9 +225,10 @@ impl Plot {
     fn series(&mut self, s: &LineSeries, i: usize) {
         let dash = if s.style == LineStyle::Dashed { r#" stroke-dasharray="6 4""# } else { "" };
         let style = format!(r#"stroke="{}" stroke-width="@1.8" clip-path="url(#c)"{dash}"#, color(i));
-        let (top, bottom) = (self.top, self.bottom);
-        let mut pts: Vec<(f64, f64)> =
-            s.x.iter().zip(&s.y).map(|(x, y)| (self.px(*x), if s.secondary { bottom - y * (bottom - top) } else { self.py(*y) })).collect();
+        let mut pts: Vec<(f64, f64)> = s.x.iter().zip(&s.y).map(|(x, y)| (self.px(*x), self.at(*y, s.secondary))).collect();
+        if s.area == Area::Filled {
+            self.shade(&pts, None, i);
+        }
         if s.style == LineStyle::Step {
             pts = pts.windows(2).flat_map(|w| [w[0], (w[1].0, w[0].1)]).chain(pts.last().copied()).collect();
         }
@@ -214,6 +249,14 @@ impl Plot {
         }
     }
     fn points(&mut self, p: &PointSet, i: usize, radius: f64) {
+        if !p.sizes.is_empty() {
+            // The area, and not the radius, follows the value.
+            for k in (0..p.x.len()).filter(|k| p.x[*k].is_finite() && p.y[*k].is_finite()) {
+                let r = 2.5 + radius * (p.sizes[k] / self.biggest).max(0.0).sqrt();
+                let _ = write!(self.out, r#"<circle cx="{:.1}" cy="{:.1}" r="{r:.1}" fill="{}" fill-opacity=".45" stroke="{}" clip-path="url(#c)"/>"#, self.px(p.x[k]), self.py(p.y[k]), color(i), color(i));
+            }
+            return;
+        }
         // One path with round caps instead of one node per point.
         let n = p.x.len();
         let step = n.div_ceil(MAX_POINTS).max(1);
@@ -297,12 +340,14 @@ pub fn render(c: &Chart) -> String {
     let st = &c.style;
     let (body, height, legend) = match &c.data {
         ChartData::Histogram { edges, counts, lines, markers } => histogram(edges, counts, lines, markers, st),
-        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks, st),
-        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks, st),
+        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks, !c.y2_label.is_empty(), st),
+        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks, !c.y2_label.is_empty(), st),
         ChartData::Bar { categories, series, horizontal, stacked, markers, lines } => bars(categories, series, lines, markers, *horizontal, *stacked, st),
         ChartData::Box { groups } => boxes(groups, st),
         ChartData::Means { categories, series, .. } => means(categories, series, st),
         ChartData::Heatmap { x, y, values, min, max } => heatmap(x, y, values, *min, *max),
+        ChartData::Pie { categories, values } => pie(categories, values),
+        ChartData::Matrix { names, columns, correlations, groups, codes } => matrix(names, columns, correlations, groups, codes),
         ChartData::Dendrogram { labels, merges, cut } => dendrogram(labels, merges, *cut, st),
         ChartData::Graph { nodes, edges } => graph(nodes, edges),
     };
@@ -315,6 +360,10 @@ pub fn render(c: &Chart) -> String {
     if !c.y_label.is_empty() {
         let y = (height - 40.0) / 2.0;
         let _ = write!(labels, r#"<text x="12" y="{y:.1}" text-anchor="middle" transform="rotate(-90 12 {y:.1})">{}</text>"#, escape(&c.y_label));
+    }
+    if !c.y2_label.is_empty() {
+        let (x, y) = (W - 6.0, (height - 40.0) / 2.0);
+        let _ = write!(labels, r#"<text x="{x:.0}" y="{y:.1}" text-anchor="middle" transform="rotate(-90 {x:.0} {y:.1})">{}</text>"#, escape(&c.y2_label));
     }
     let total = height + if extra > 0.0 { extra + 10.0 } else { 0.0 };
     // Clip paths need an identifier that is unique in the whole document.
@@ -452,18 +501,33 @@ fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Mar
     (p.out, 300.0, legend)
 }
 
-fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick], st: &ChartStyle) -> Drawn {
+fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick], own: bool, st: &ChartStyle) -> Drawn {
     let (mut x, mut y) = (Range::default(), Range::default());
     for s in points.iter().chain(vectors) {
         x.all(&s.x);
         y.all(&s.y);
     }
+    // Stacked series are drawn at the sum of all the previous ones.
+    let mut base: Vec<f64> = Vec::new();
+    let mut stacked: Vec<LineSeries> = Vec::new();
+    let mut right = Range::default();
     for s in lines {
         x.all(&s.x);
-        if !s.secondary {
-            y.all(&s.y);
+        let mut s = s.clone();
+        if s.area == Area::Stacked {
+            base.resize(s.y.len(), 0.0);
+            s.y.iter_mut().zip(&mut base).for_each(|(v, b)| {
+                *b += if v.is_finite() { *v } else { 0.0 };
+                *v = *b;
+            });
         }
+        if s.secondary { right.all(&s.y) } else { y.all(&s.y) }
+        if !s.area.is_none() {
+            y.add(0.0);
+        }
+        stacked.push(s);
     }
+    let lines = &stacked[..];
     for b in bands {
         x.all(&b.x);
         y.all(&b.lower);
@@ -471,6 +535,10 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     }
     markers.iter().filter(|m| m.axis == MarkerAxis::Y).for_each(|m| y.add(m.value));
     let mut p = Plot::new(x_range(st, x.padded(if points.is_empty() { 0.0 } else { 0.03 })), y_range(st, y.padded(0.05)), 320.0);
+    p.biggest = points.iter().flat_map(|s| &s.sizes).copied().fold(f64::MIN_POSITIVE, f64::max);
+    if own {
+        p.second(right.padded(0.05));
+    }
     if y_marks.is_empty() {
         p.y_axis();
     } else {
@@ -482,7 +550,7 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     let first_line = points.len();
     let line_color = |i: usize| if points.is_empty() { i } else { first_line + i };
     for (i, s) in points.iter().enumerate() {
-        p.points(s, i, if s.x.len() == 1 { 5.0 } else { 2.6 });
+        p.points(s, i, if !s.sizes.is_empty() { 22.0 * (150.0 / s.x.len() as f64).sqrt().clamp(0.25, 1.0) } else if s.x.len() == 1 { 5.0 } else { 2.6 });
         // Only the few points that were singled out carry their name.
         if i > 0 && s.x.len() <= 20 {
             for ((x, y), name) in s.x.iter().zip(&s.y).zip(&s.labels) {
@@ -492,7 +560,15 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
             }
         }
     }
+    let mut below: Option<Vec<(f64, f64)>> = None;
     for (i, s) in lines.iter().enumerate() {
+        if s.area == Area::Stacked {
+            let top: Vec<(f64, f64)> = s.x.iter().zip(&s.y).map(|(x, y)| (p.px(*x), p.py(*y))).collect();
+            let floor = p.by(0.0);
+            let base = below.take().unwrap_or_else(|| top.iter().map(|t| (t.0, floor)).collect());
+            p.shade(&top, Some(&base), line_color(i));
+            below = Some(top);
+        }
         p.series(s, line_color(i));
     }
     for v in vectors {
@@ -521,7 +597,28 @@ fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], marker
             series.iter().for_each(|s| v.add(s.values.get(i).copied().unwrap_or(f64::NAN)));
         }
     }
-    lines.iter().for_each(|l| v.all(&l.values));
+    // The lines of stacked areas are drawn at their accumulated height.
+    let mut base = vec![0.0; n];
+    let lines: Vec<BarSeries> = lines
+        .iter()
+        .map(|l| {
+            let mut l = l.clone();
+            l.values.truncate(n);
+            if l.area == Area::Stacked {
+                l.values.iter_mut().zip(&mut base).for_each(|(v, b)| {
+                    *b += if v.is_finite() { *v } else { 0.0 };
+                    *v = *b;
+                });
+            }
+            l
+        })
+        .collect();
+    // Without bars or areas nothing forces the axis to start at zero.
+    if series.is_empty() && lines.iter().all(|l| l.area.is_none()) {
+        v = Range::default();
+    }
+    let mut right = Range::default();
+    lines.iter().for_each(|l| if l.secondary { right.all(&l.values) } else { v.all(&l.values) });
     markers.iter().for_each(|m| v.add(m.value));
     let (mut lo, mut hi) = v.padded(0.04);
     if v.lo == Some(0.0) {
@@ -536,6 +633,13 @@ fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], marker
     let groups = if stacked { 1 } else { series.len().max(1) } as f64;
     let height = if horizontal { (n as f64 * (8.0 + 12.0 * groups)).clamp(80.0, 900.0) + 56.0 } else { 300.0 };
     let mut p = Plot::new((lo, hi), (lo, hi), height);
+    if lines.iter().any(|l| l.secondary) && !horizontal {
+        if right.lo.is_some_and(|l| l >= 0.0) {
+            right.add(0.0);
+        }
+        let (lo, hi) = right.padded(0.04);
+        p.second((if right.lo == Some(0.0) { 0.0 } else { lo }, hi));
+    }
     if horizontal {
         let widest = categories.iter().take(n).map(|c| c.chars().count().min(28)).max().unwrap_or(0) as f64;
         p.left = (widest * 6.2 + 14.0).max(64.0);
@@ -584,8 +688,19 @@ fn bars(categories: &[String], series: &[BarSeries], lines: &[BarSeries], marker
         let _ = write!(p.out, r#"<path d="{d}" fill="{}"/>"#, color(k));
     }
     let left = p.left;
+    let mut below: Option<Vec<(f64, f64)>> = None;
     for (k, l) in lines.iter().enumerate().filter(|_| !horizontal) {
-        let pts: Vec<(f64, f64)> = l.values.iter().take(n).enumerate().map(|(i, v)| (left + (i as f64 + 0.5) * slot, p.py(*v))).collect();
+        let pts: Vec<(f64, f64)> = l.values.iter().take(n).enumerate().map(|(i, v)| (left + (i as f64 + 0.5) * slot, p.at(*v, l.secondary))).collect();
+        match l.area {
+            Area::None => {}
+            Area::Filled => p.shade(&pts, None, series.len() + k),
+            Area::Stacked => {
+                let floor = p.by(0.0);
+                let base = below.take().unwrap_or_else(|| pts.iter().map(|t| (t.0, floor)).collect());
+                p.shade(&pts, Some(&base), series.len() + k);
+                below = Some(pts.clone());
+            }
+        }
         p.path(pts.into_iter(), &format!(r#"stroke="{}" stroke-width="@1.8" clip-path="url(#c)""#, color(series.len() + k)));
     }
     if horizontal {
@@ -617,8 +732,8 @@ fn boxes(groups: &[stataxis_core::BoxGroup], st: &ChartStyle) -> Drawn {
             c - half, c + half, c - half, color(0), color(0), c - half, c + half, color(0)
         );
         let x = i as f64 + 0.5;
-        p.points(&PointSet { name: String::new(), x: vec![x; g.outliers.len()], y: g.outliers.clone(), labels: vec![] }, 1, 2.2);
-        p.points(&PointSet { name: String::new(), x: vec![x], y: vec![g.mean], labels: vec![] }, 2, 3.0);
+        p.points(&PointSet { name: String::new(), x: vec![x; g.outliers.len()], y: g.outliers.clone(), labels: vec![], sizes: vec![] }, 1, 2.2);
+        p.points(&PointSet { name: String::new(), x: vec![x], y: vec![g.mean], labels: vec![], sizes: vec![] }, 2, 3.0);
         p.text(c, p.bottom + 15.0, "middle", &short(&g.name, (110 / groups.len().max(1)).max(4)));
     }
     (p.out, 300.0, vec![(t!("Mediana y cuartiles").into(), color(0)), (t!("Atípicos").into(), color(1)), (t!("Media").into(), color(2))])
@@ -648,13 +763,75 @@ fn means(categories: &[String], series: &[MeanSeries], st: &ChartStyle) -> Drawn
             let _ = write!(d, "M{x:.1} {a:.1}V{b:.1}M{:.1} {a:.1}h8M{:.1} {b:.1}h8", x - 4.0, x - 4.0);
         }
         let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="@1.6" clip-path="url(#c)"/>"#, color(k));
-        p.points(&PointSet { name: String::new(), x: (0..n).map(at).collect(), y: s.mean.clone(), labels: vec![] }, k, 3.2);
+        p.points(&PointSet { name: String::new(), x: (0..n).map(at).collect(), y: s.mean.clone(), labels: vec![], sizes: vec![] }, k, 3.2);
     }
     let every = n.div_ceil(16).max(1);
     for (i, c) in categories.iter().enumerate().step_by(every) {
         p.text(p.px(i as f64 + 0.5), p.bottom + 15.0, "middle", &short(c, (110 * every / n.max(1)).clamp(4, 30)));
     }
     (p.out, 300.0, shown.iter().enumerate().map(|(i, s)| (s.name.clone(), color(i))).collect())
+}
+
+/// Slices of a total with their names and shares.
+fn pie(categories: &[String], values: &[f64]) -> Drawn {
+    let total: f64 = values.iter().filter(|v| **v > 0.0).sum();
+    let (cx, cy, r) = (W / 2.0, 150.0, 112.0);
+    let mut out = String::new();
+    let mut at = 0.0;
+    for (i, v) in values.iter().enumerate().filter(|v| *v.1 > 0.0) {
+        let share = v / total;
+        let point = |f: f64, r: f64| { let a = std::f64::consts::TAU * f; (cx + r * a.sin(), cy - r * a.cos()) };
+        let ((x0, y0), (x1, y1)) = (point(at, r), point(at + share, r));
+        let shape = if share > 0.999_999 {
+            format!("M{cx:.1} {:.1}a{r} {r} 0 1 1 -.01 0Z", cy - r)
+        } else {
+            format!("M{cx:.1} {cy:.1}L{x0:.2} {y0:.2}A{r} {r} 0 {} 1 {x1:.2} {y1:.2}Z", u8::from(share > 0.5))
+        };
+        let _ = write!(out, r#"<path d="{shape}" fill="{}" stroke="var(--card)" stroke-width="1.5"/>"#, color(i));
+        if share >= 0.015 {
+            let (x, y) = point(at + share / 2.0, r + 14.0);
+            let anchor = if (x - cx).abs() < 12.0 { "middle" } else if x > cx { "start" } else { "end" };
+            let _ = write!(out, r#"<text x="{x:.1}" y="{:.1}" text-anchor="{anchor}">{} · {}</text>"#, y + 3.5, escape(&short(&categories[i], 30)), escape(&pct(share, 1)));
+        }
+        at += share;
+    }
+    // The smallest slices have no room for their name.
+    let hidden = values.iter().any(|v| *v / total < 0.015);
+    (out, 300.0, if hidden { categories.iter().enumerate().map(|(i, c)| (c.clone(), color(i))).collect() } else { vec![] })
+}
+
+/// Points below the diagonal, names on it and correlations above.
+fn matrix(names: &[String], columns: &[Vec<f64>], correlations: &[Vec<f64>], groups: &[String], codes: &[usize]) -> Drawn {
+    let k = names.len().max(1);
+    let (left, top, side) = (24.0, 10.0, (W - 48.0) / k as f64);
+    let tall = side.min(150.0);
+    let mut out = String::new();
+    let ranges: Vec<(f64, f64)> = columns.iter().map(|c| { let mut r = Range::default(); r.all(c); r.padded(0.06) }).collect();
+    for i in 0..names.len() {
+        for j in 0..names.len() {
+            let (x, y) = (left + j as f64 * side, top + i as f64 * tall);
+            let _ = write!(out, r#"<path d="M{x:.1} {y:.1}h{:.1}v{:.1}h-{:.1}Z" fill="none" class="grid"/>"#, side - 4.0, tall - 4.0, side - 4.0);
+            let middle = (x + side / 2.0 - 2.0, y + tall / 2.0 + 2.0);
+            if i == j {
+                let _ = write!(out, r#"<text x="{:.1}" y="{:.1}" text-anchor="middle" class="v" font-weight="bold">{}</text>"#, middle.0, middle.1, escape(&short(&names[i], (side / 6.5) as usize)));
+            } else if j > i {
+                let c = correlations[i][j];
+                let size = 11.0 + 9.0 * if c.is_finite() { c.abs() } else { 0.0 };
+                let _ = write!(out, r#"<text x="{:.1}" y="{:.1}" text-anchor="middle" style="font-size:{size:.0}px">{}</text>"#, middle.0, middle.1 + 2.0, escape(&num(c, 2)));
+            } else {
+                let place = |v: f64, r: (f64, f64)| (v - r.0) / (r.1 - r.0);
+                let mut drawn = vec![String::new(); groups.len() + 1];
+                for (r, (a, b)) in columns[j].iter().zip(&columns[i]).enumerate().filter(|p| p.1 .0.is_finite() && p.1 .1.is_finite()) {
+                    let g = codes.get(r).copied().unwrap_or(0).min(groups.len());
+                    let _ = write!(drawn[g], "M{:.1} {:.1}h0", x + place(*a, ranges[j]) * (side - 4.0), y + tall - 4.0 - place(*b, ranges[i]) * (tall - 4.0));
+                }
+                for (g, d) in drawn.iter().enumerate().filter(|d| !d.1.is_empty()) {
+                    let _ = write!(out, r#"<path d="{d}" stroke="{}" stroke-width="3" stroke-linecap="round" stroke-opacity=".65"/>"#, color(g));
+                }
+            }
+        }
+    }
+    (out, top + tall * k as f64 + 4.0, groups.iter().enumerate().map(|(i, g)| (g.clone(), color(i))).collect())
 }
 
 fn heatmap(x: &[String], y: &[String], values: &[Vec<f64>], min: f64, max: f64) -> Drawn {

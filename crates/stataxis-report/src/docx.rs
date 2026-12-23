@@ -97,7 +97,7 @@ impl Writer {
         self.caption(caption);
     }
 
-    fn table(&mut self, head: &[String], rows: &[Vec<String>], numeric: &[bool]) {
+    fn table(&mut self, head: &[String], rows: &[Vec<String>], numeric: &[bool], strong: &[usize]) {
         let all: Vec<usize> = (0..head.len()).collect();
         let (size, groups) = arrange(head, rows, numeric, &all);
         for (k, (columns, widths)) in groups.iter().enumerate() {
@@ -114,11 +114,11 @@ impl Writer {
             });
             self.body.push_str("</w:tblGrid>");
             let half_points = (size * 2.0).round();
-            let mut line = |cells: &[String], first: bool| {
+            let mut line = |cells: &[String], first: bool, bold: bool| {
                 self.body.push_str(if first { "<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>" } else { "<w:tr><w:trPr><w:cantSplit/></w:trPr>" });
                 for (c, w) in columns.iter().zip(widths) {
                     let align = if numeric.get(*c) == Some(&true) { r#"<w:jc w:val="right"/>"# } else { "" };
-                    let strong = if first { "<w:b/>" } else { "" };
+                    let strong = if first || bold { "<w:b/>" } else { "" };
                     let _ = write!(
                         self.body,
                         r#"<w:tc><w:tcPr><w:tcW w:w="{w:.0}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pStyle w:val="TableText"/>{align}</w:pPr><w:r><w:rPr>{strong}<w:sz w:val="{half_points}"/><w:szCs w:val="{half_points}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
@@ -127,8 +127,8 @@ impl Writer {
                 }
                 self.body.push_str("</w:tr>");
             };
-            line(head, true);
-            rows.iter().for_each(|r| line(r, false));
+            line(head, true, true);
+            rows.iter().enumerate().for_each(|(i, r)| line(r, false, strong.contains(&i)));
             self.body.push_str("</w:tbl>");
         }
         self.paragraph("Meta", "");
@@ -286,7 +286,7 @@ fn result(w: &mut Writer, r: &ResultRecord, comment: &str, parts: &BTreeMap<Stri
         let rows: Vec<Vec<String>> = (0..half)
             .map(|i| (0..pairs).flat_map(|p| items.get(i + p * half).map_or([String::new(), String::new()], |(k, v)| [k.clone(), v.clone()])).collect())
             .collect();
-        w.table(&head, &rows, &(0..2 * pairs).map(|i| i % 2 == 1).collect::<Vec<_>>());
+        w.table(&head, &rows, &(0..2 * pairs).map(|i| i % 2 == 1).collect::<Vec<_>>(), &[]);
     }
     if shown("equation") && !a.equation.is_empty() {
         w.paragraph("Normal", &bold(t!("Ecuación")));
@@ -330,7 +330,7 @@ fn table(w: &mut Writer, t: &ResultTable) {
     if head.is_empty() {
         return;
     }
-    w.table(&head, &rows, &numeric);
+    w.table(&head, &rows, &numeric, &t.strong);
     if t.rows.len() > TABLE_ROWS {
         w.paragraph("Meta", &run(&tf!("Se muestran {} de {} filas. La exportación a Excel las incluye todas.", TABLE_ROWS, t.rows.len())));
     }

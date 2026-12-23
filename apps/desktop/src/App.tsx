@@ -10,11 +10,13 @@ import { Explorer, Inspector } from "./components/Side";
 import { Topbar } from "./components/Topbar";
 import { Button, cx, Empty, IconButton, Tabs } from "./components/ui";
 import { num } from "./lib/format";
+import { isWhatIf } from "./lib/business";
 import { KIND_LABEL, NEEDS_DATA } from "./lib/methods";
 import { activeDataset, attempt, cancelRun, currentRecord, dismiss, exportReport, kindOf, run, saveProject, start, toast, useStore, type Tab } from "./lib/store";
 import { Datos } from "./modules/Datos";
 import { Informes } from "./modules/Informes";
 import { Inicio } from "./modules/Inicio";
+import { WhatIfEditor } from "./modules/Negocio";
 import { RiskEditor } from "./modules/Riesgo";
 import { LinearEditor, ScenarioEditor } from "./modules/Solver";
 
@@ -44,7 +46,7 @@ function Analysis() {
   const record = useStore(currentRecord);
   const tab = useStore((s) => s.tab);
   const dataset = useStore(activeDataset);
-  const builder = kind === "risk.monte_carlo" || kind === "optim.linear" || kind === "optim.scenarios";
+  const builder = kind === "risk.monte_carlo" || kind === "optim.linear" || kind === "optim.scenarios" || isWhatIf(kind);
   const tabs: { id: Tab; label: string }[] = [
     ...(builder ? [{ id: "modelo" as Tab, label: t("Modelo") }] : []),
     { id: "resumen", label: t("Resumen y Gráficos") },
@@ -60,7 +62,7 @@ function Analysis() {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === "modelo" ? (
-          kind === "risk.monte_carlo" ? <RiskEditor /> : kind === "optim.scenarios" ? <ScenarioEditor /> : <LinearEditor />
+          isWhatIf(kind) ? <WhatIfEditor /> : kind === "risk.monte_carlo" ? <RiskEditor /> : kind === "optim.scenarios" ? <ScenarioEditor /> : <LinearEditor />
         ) : record ? (
           <ResultView record={record} />
         ) : (
@@ -182,7 +184,7 @@ export function App() {
       </div>
     );
   if (!ready) return <div className="h-full bg-app" aria-busy="true" />;
-  const analysis = ["estadistica", "experimentos", "modelos", "riesgo", "solver"].includes(module);
+  const analysis = ["estadistica", "experimentos", "modelos", "negocio", "riesgo", "solver"].includes(module);
   const hasInspector = analysis || module === "datos";
   return (
     <div className="flex h-full flex-col">
