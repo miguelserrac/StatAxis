@@ -136,6 +136,8 @@ export interface PointSet {
   labels?: string[];
   /** Size of each bubble. */
   sizes?: number[];
+  /** The names are always written. */
+  named?: boolean;
 }
 export interface Marker {
   axis: "x" | "y";

@@ -563,7 +563,7 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     for (i, s) in points.iter().enumerate() {
         p.points(s, i, if !s.sizes.is_empty() { 22.0 * (150.0 / s.x.len() as f64).sqrt().clamp(0.25, 1.0) } else if s.x.len() == 1 { 5.0 } else { 2.6 });
         // Only the few points that were singled out carry their name.
-        if i > 0 && s.x.len() <= 20 {
+        if (i > 0 && s.x.len() <= 20) || s.named {
             for ((x, y), name) in s.x.iter().zip(&s.y).zip(&s.labels) {
                 let (px, py) = (p.px(*x), p.py(*y));
                 let (anchor, dx) = if px > W * 0.75 { ("end", -6.0) } else { ("start", 6.0) };
@@ -748,8 +748,8 @@ fn boxes(groups: &[stataxis_core::BoxGroup], st: &ChartStyle) -> Drawn {
             c - half, c + half, c - half, color(0), color(0), c - half, c + half, color(0)
         );
         let x = i as f64 + 0.5;
-        p.points(&PointSet { name: String::new(), x: vec![x; g.outliers.len()], y: g.outliers.clone(), labels: vec![], sizes: vec![] }, 1, 2.2);
-        p.points(&PointSet { name: String::new(), x: vec![x], y: vec![g.mean], labels: vec![], sizes: vec![] }, 2, 3.0);
+        p.points(&PointSet { name: String::new(), x: vec![x; g.outliers.len()], y: g.outliers.clone(), ..Default::default() }, 1, 2.2);
+        p.points(&PointSet { name: String::new(), x: vec![x], y: vec![g.mean], ..Default::default() }, 2, 3.0);
         p.text(c, p.bottom + 15.0, "middle", &short(&g.name, (110 / groups.len().max(1)).max(4)));
     }
     (p.out, 300.0, vec![(t!("Mediana y cuartiles").into(), color(0)), (t!("Atípicos").into(), color(1)), (t!("Media").into(), color(2))])
@@ -779,7 +779,7 @@ fn means(categories: &[String], series: &[MeanSeries], st: &ChartStyle) -> Drawn
             let _ = write!(d, "M{x:.1} {a:.1}V{b:.1}M{:.1} {a:.1}h8M{:.1} {b:.1}h8", x - 4.0, x - 4.0);
         }
         let _ = write!(p.out, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="@1.6" clip-path="url(#c)"/>"#, color(k));
-        p.points(&PointSet { name: String::new(), x: (0..n).map(at).collect(), y: s.mean.clone(), labels: vec![], sizes: vec![] }, k, 3.2);
+        p.points(&PointSet { name: String::new(), x: (0..n).map(at).collect(), y: s.mean.clone(), ..Default::default() }, k, 3.2);
     }
     let every = n.div_ceil(16).max(1);
     for (i, c) in categories.iter().enumerate().step_by(every) {

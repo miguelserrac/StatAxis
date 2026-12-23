@@ -17,7 +17,7 @@ pub struct SampleInfo {
     pub description: &'static str,
 }
 
-pub const SAMPLES: [SampleInfo; 10] = [
+pub const SAMPLES: [SampleInfo; 11] = [
     SampleInfo {
         name: "ventas_retail",
         title: t!("Ventas retail"),
@@ -68,6 +68,11 @@ pub const SAMPLES: [SampleInfo; 10] = [
         title: t!("Vida de rodamientos"),
         description: t!("Horas hasta el fallo de dos proveedores, con ensayos que terminaron sin fallo: Weibull y supervivencia."),
     },
+    SampleInfo {
+        name: "encuesta_clientes",
+        title: t!("Encuesta a clientes"),
+        description: t!("Nueve preguntas valoradas de 1 a 7, el canal, la edad y el gasto de tres segmentos: análisis factorial, discriminante, correspondencias y PLS."),
+    },
 ];
 
 fn z(r: &mut StatRng) -> f64 {
@@ -103,6 +108,7 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "reaccion_quimica" => reaction(&mut seeded_rng(seed, 13)),
         "mezcla_adhesivo" => adhesive(&mut seeded_rng(seed, 14)),
         "vida_rodamientos" => bearings(&mut seeded_rng(seed, 12)),
+        "encuesta_clientes" => survey(&mut seeded_rng(seed, 13)),
         _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
     };
     from_table(&table)
@@ -180,6 +186,39 @@ fn bearings(r: &mut StatRng) -> Table {
         load.push(kn);
     }
     Table::new(vec![text("proveedor", &supplier), Column::numeric("horas", hours), text("estado", &state), Column::numeric("carga_kn", load)])
+}
+
+/// Three opinions behind nine questions, which also separate the segments.
+fn survey(r: &mut StatRng) -> Table {
+    const ASKED: [(&str, usize, f64); 9] = [("precio_justo", 0, 1.1), ("ofertas", 0, 0.9), ("compensa", 0, 1.0), ("calidad", 1, 1.1), ("durabilidad", 1, 0.95), ("diseno", 1, 0.8), ("amabilidad", 2, 1.05), ("rapidez", 2, 0.85), ("soluciones", 2, 1.0)];
+    let segments = [("Básico", [0.9, -0.6, -0.1]), ("Familiar", [0.1, 0.2, 0.5]), ("Premium", [-0.8, 0.9, 0.2])];
+    let ages = ["18-34", "35-54", "55 o más"];
+    // Share of web, app and shop at each age.
+    let channels = [[0.35, 0.85], [0.45, 0.7], [0.2, 0.28]];
+    let (mut segment, mut age, mut channel) = (vec![], vec![], vec![]);
+    let mut asked: Vec<Vec<f64>> = vec![vec![]; 9];
+    let (mut spent, mut visits, mut recommends) = (vec![], vec![], vec![]);
+    for i in 0..240 {
+        let (name, center) = segments[i % 3];
+        let u = open_uniform(r);
+        let a = [[0.45, 0.8], [0.25, 0.75], [0.15, 0.55]][i % 3].iter().filter(|c| u > **c).count();
+        let u = open_uniform(r);
+        let c = channels[a].iter().filter(|c| u > **c).count();
+        let opinion = center.map(|m| m + 0.85 * z(r));
+        for ((_, k, weight), v) in ASKED.iter().zip(&mut asked) {
+            v.push((4.3 + weight * opinion[*k] + 0.75 * z(r)).round().clamp(1.0, 7.0));
+        }
+        segment.push(name);
+        age.push(ages[a]);
+        channel.push(["Web", "App", "Tienda"][c]);
+        spent.push(round((420.0 + 45.0 * opinion[0] + 130.0 * opinion[1] + 60.0 * opinion[2] + 70.0 * z(r)).max(20.0), 2));
+        visits.push((4.0 + 0.9 * opinion[0] + 0.8 * opinion[2] + 1.2 * z(r)).round().max(0.0));
+        recommends.push((6.6 + 0.5 * opinion[0] + 0.8 * opinion[1] + 1.0 * opinion[2] + 0.8 * z(r)).round().clamp(0.0, 10.0));
+    }
+    let mut cols = vec![text("segmento", &segment), text("edad", &age), text("canal", &channel)];
+    cols.extend(ASKED.iter().zip(asked).map(|((n, _, _), v)| Column::numeric(*n, v)));
+    cols.extend([Column::numeric("visitas_mes", visits), Column::numeric("recomendacion", recommends), Column::numeric("gasto_anual", spent)]);
+    Table::new(cols)
 }
 
 fn retail(r: &mut StatRng) -> Table {

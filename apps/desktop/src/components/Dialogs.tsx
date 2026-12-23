@@ -488,7 +488,13 @@ export function Palette() {
     ];
   }, []);
   const words = plain(query).split(/\s+/).filter(Boolean);
-  const found = commands.filter((c) => words.every((w) => plain(`${c.label} ${c.group}`).includes(w))).slice(0, 60);
+  // The exact name goes first, then those that contain the whole phrase.
+  const phrase = words.join(" ");
+  const distance = (c: Command) => {
+    const label = plain(c.label), name = label.slice(label.indexOf(": ") + 1).trim();
+    return name === phrase ? 0 : name.startsWith(phrase) ? 1 : label.includes(phrase) ? 2 : 3;
+  };
+  const found = commands.filter((c) => words.every((w) => plain(`${c.label} ${c.group}`).includes(w))).map((c) => [distance(c), c] as const).sort((a, b) => a[0] - b[0]).map(([, c]) => c).slice(0, 60);
   const index = Math.min(at, found.length - 1);
   useEffect(() => {
     void list.current?.children[index]?.scrollIntoView({ block: "nearest" });

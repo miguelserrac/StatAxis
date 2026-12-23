@@ -186,14 +186,14 @@ function scatterOf(p: Palette, s: PointSet, color: string, size: number, named =
     const sizes = s.sizes, widest = 44 * Math.min(1, Math.max(0.25, Math.sqrt(150 / n)));
     return { type: "scatter", name: s.name, data: s.x.map((x, i) => [x, s.y[i], sizes[i]]), symbolSize: (v: number[]) => 5 + widest * Math.sqrt(Math.max(0, v[2]) / biggest), itemStyle: { color: alpha(color, 0.45), borderColor: color, borderWidth: 1 }, label: { show: n <= 20 && Boolean(s.labels?.length), color: p.ink, fontSize: 10.5, formatter: (e: Any) => s.labels?.[e.dataIndex] ?? "" }, labelLayout: { hideOverlap: true }, z: 3 };
   }
-  return { type: "scatter", name: s.name, label: { show: named, position: "right", distance: 4, color: p.ink2, fontSize: 10.5, formatter: (e: Any) => s.labels?.[e.dataIndex] ?? "" }, labelLayout: { hideOverlap: true }, data: named ? pairs(s).map((value) => ({ value, label: { position: (value[0] ?? 0) > turn ? "left" : "right" } })) : pairs(s), symbolSize: n > 1500 ? 4 : size, large: n > 3000, largeThreshold: 3000, itemStyle: { color, opacity: n > 400 ? 0.55 : 0.85, borderColor: p.surface, borderWidth: n > 400 ? 0 : 0.75 }, z: 3 };
+  return { type: "scatter", name: s.name, label: { show: named, position: "right", distance: 4, color: p.ink2, fontSize: 10.5, formatter: (e: Any) => s.labels?.[e.dataIndex] ?? "" }, labelLayout: s.named ? { moveOverlap: "shiftY" } : { hideOverlap: true }, data: named ? pairs(s).map((value) => ({ value, label: { position: (value[0] ?? 0) > turn ? "left" : "right" } })) : pairs(s), symbolSize: n > 1500 ? 4 : size, large: n > 3000, largeThreshold: 3000, itemStyle: { color, opacity: n > 400 ? 0.55 : 0.85, borderColor: p.surface, borderWidth: n > 400 ? 0 : 0.75 }, z: 3 };
 }
 function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
   const pointsX = extent(d.points.flatMap((s) => s.x)), pointsY = extent(d.points.flatMap((s) => s.y));
   const reach = Math.max(...(pointsX ?? [0]).map(Math.abs), ...(pointsY ?? [0]).map(Math.abs)) * 0.85;
   const longest = Math.max(1e-12, ...d.vectors.flatMap((v) => v.x.map((x, i) => Math.hypot(x ?? 0, v.y[i] ?? 0))));
   const tips = d.vectors.map((v) => [((v.x[v.x.length - 1] ?? 0) / longest) * reach, ((v.y[v.y.length - 1] ?? 0) / longest) * reach]);
-  const all = (k: "x" | "y") => padded(extent([...d.points.flatMap((s) => s[k]), ...d.lines.flatMap((s) => s[k]), ...tips.map((t) => t[k === "x" ? 0 : 1]), ...d.markers.filter((m) => m.axis === k).map((m) => m.value)]));
+  const all = (k: "x" | "y") => padded(extent([...d.points.flatMap((s) => s[k]), ...d.lines.flatMap((s) => s[k]), ...tips.map((t) => (k === "x" ? t[0] * 1.3 : t[1])), ...d.markers.filter((m) => m.axis === k).map((m) => m.value)]));
   const biggest = Math.max(1e-300, ...d.points.flatMap((s) => s.sizes ?? []));
   // Scales that are not linear bring their own marks.
   const marks = c.y_ticks ?? [];
@@ -208,7 +208,7 @@ function scatter(c: Chart, d: Data<"scatter">, p: Palette): Any {
     series: [
       ...(marks.length ? [{ type: "line", data: [], silent: true, markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, lineStyle: { color: p.line, type: "solid", width: 1 }, data: marks.map((m) => ({ yAxis: m.value })) } }] : []),
       ...d.bands.map((b) => bandOf(b, p.ink3, 0.18)),
-      ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8, i > 0 && s.x.length <= 20 && Boolean(s.labels?.length), biggest, pointsX ? pointsX[0] + 0.7 * (pointsX[1] - pointsX[0]) : Infinity), ...(i === 0 ? markLines(p, d.markers) : {}) })),
+      ...d.points.map((s, i) => ({ ...scatterOf(p, s, seriesColor(p, i), 8, (s.named || (i > 0 && s.x.length <= 20)) && Boolean(s.labels?.length), biggest, pointsX ? pointsX[0] + 0.7 * (pointsX[1] - pointsX[0]) : Infinity), ...(i === 0 ? markLines(p, d.markers) : {}) })),
       ...d.lines.map((l, i) => ({ ...lineOf(l, c.style?.colors?.[d.points.length + i] || (paired ? seriesColor(p, i) : d.points.length + i < 2 ? p.series[1] : p.ink2)), tooltip: { show: false } })),
       ...(d.vectors.length
         ? [{

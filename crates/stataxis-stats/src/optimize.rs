@@ -124,9 +124,86 @@ pub fn bisect(f: impl Fn(f64) -> f64, mut lo: f64, mut hi: f64, iterations: usiz
     0.5 * (lo + hi)
 }
 
+/// Quasi-Newton minimisation of a function that returns its gradient.
+pub fn bfgs(f: impl Fn(&[f64]) -> (f64, Vec<f64>), start: &[f64], max_iter: usize, tol: f64) -> Minimum {
+    let n = start.len();
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let identity = || (0..n).map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect::<Vec<Vec<f64>>>();
+    let mut x = start.to_vec();
+    let (mut v, mut g) = f(&x);
+    let mut h = identity();
+    let mut fresh = true;
+    // Steps in a row that no longer lower the value beyond its rounding.
+    let mut idle = 0;
+    for _ in 0..max_iter {
+        if g.iter().all(|g| g.abs() <= tol) {
+            return Minimum { x, value: v, converged: true };
+        }
+        let mut d: Vec<f64> = h.iter().map(|r| -dot(r, &g)).collect();
+        if dot(&d, &g) >= 0.0 {
+            h = identity();
+            fresh = true;
+            d = g.iter().map(|g| -g).collect();
+        }
+        let slope = dot(&d, &g);
+        let longest = d.iter().fold(0.0f64, |m, d| m.max(d.abs()));
+        let mut step = if longest > 2.0 { 2.0 / longest } else { 1.0 };
+        let mut found = None;
+        for _ in 0..50 {
+            let y: Vec<f64> = x.iter().zip(&d).map(|(x, d)| x + step * d).collect();
+            let (w, k) = f(&y);
+            if w.is_finite() && w <= v + 1e-4 * step * slope + 1e-15 * v.abs() {
+                found = Some((y, w, k));
+                break;
+            }
+            step *= 0.5;
+        }
+        let Some((y, w, k)) = found else {
+            if fresh {
+                break;
+            }
+            h = identity();
+            fresh = true;
+            continue;
+        };
+        let s: Vec<f64> = y.iter().zip(&x).map(|(a, b)| a - b).collect();
+        let u: Vec<f64> = k.iter().zip(&g).map(|(a, b)| a - b).collect();
+        let su = dot(&s, &u);
+        if su > 1e-14 * (dot(&s, &s) * dot(&u, &u)).sqrt() && su > 0.0 {
+            if fresh {
+                let scale = su / dot(&u, &u);
+                h.iter_mut().flatten().for_each(|v| *v *= scale);
+            }
+            let hu: Vec<f64> = h.iter().map(|r| dot(r, &u)).collect();
+            let c = (1.0 + dot(&u, &hu) / su) / su;
+            for i in 0..n {
+                for j in 0..n {
+                    h[i][j] += c * s[i] * s[j] - (hu[i] * s[j] + s[i] * hu[j]) / su;
+                }
+            }
+            fresh = false;
+        }
+        idle = if v - w <= 1e-15 * v.abs().max(1e-3) { idle + 1 } else { 0 };
+        (x, v, g) = (y, w, k);
+        if idle == 5 {
+            break;
+        }
+    }
+    let converged = g.iter().all(|g| g.abs() <= tol.sqrt());
+    Minimum { x, value: v, converged }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rosenbrock_with_its_gradient() {
+        let f = |x: &[f64]| ((1.0 - x[0]).powi(2) + 100.0 * (x[1] - x[0] * x[0]).powi(2), vec![-2.0 * (1.0 - x[0]) - 400.0 * x[0] * (x[1] - x[0] * x[0]), 200.0 * (x[1] - x[0] * x[0])]);
+        let r = bfgs(f, &[-1.2, 1.0], 200, 1e-10);
+        assert!(r.converged && (r.x[0] - 1.0).abs() < 1e-8 && (r.x[1] - 1.0).abs() < 1e-8);
+        assert!(!bfgs(f, &[-1.2, 1.0], 3, 1e-10).converged);
+    }
 
     #[test]
     fn rosenbrock() {

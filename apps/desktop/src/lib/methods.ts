@@ -1,5 +1,5 @@
 import {
-  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartNoAxesColumnDecreasing, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Hourglass, Layers, LineChart, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
+  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartNoAxesColumnDecreasing, ChartScatter, CircleDot, Combine, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Hourglass, Layers, LineChart, Link2, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
   Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Triangle, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
@@ -73,12 +73,15 @@ const measures = (d: DatasetInfo | null) => {
   const real = (d?.columns ?? []).filter((c) => c.kind === "number").map((c) => c.name);
   return real.length ? real : columnsOf(d, "number");
 };
+/** Every number except the identifiers. */
+const quantities = (d: DatasetInfo | null) => columnsOf(d, "number").filter((n) => !ORDER.test(n));
 const dateOf = (d: DatasetInfo | null) => d?.columns.find((c) => c.kind === "date")?.name ?? null;
 
 const alpha = (): Field => ({ key: "alpha", label: t("Significación (α)"), type: "number", min: 0.001, max: 0.5, step: 0.01 });
 const group = (): Field => ({ key: "group", label: t("Agrupar por"), type: "column", accept: "any", optional: true });
 const time = (): Field => ({ key: "time", label: t("Fecha u orden"), type: "column", accept: "date", optional: true, help: t("Vacío: se usa el orden de las filas.") });
 
+const colour = (): Field => ({ key: "group", label: t("Colorear por"), type: "column", accept: "any", optional: true });
 const bins = (): Field => ({ key: "bins", label: t("Intervalos del histograma"), type: "number", integer: true, min: 2, max: 200, optional: true, placeholder: t("Automático") });
 const confidence = (): Field => ({ key: "confidence", label: t("Nivel de confianza"), type: "select", numeric: true, options: [["0.9", "90 %"], ["0.95", "95 %"], ["0.99", "99 %"]] });
 
@@ -630,6 +633,62 @@ localized(() => {
       ],
       defaults: (d) => ({ columns: measures(d), standardize: true, group: columnsOf(d, "text")[0] ?? null }),
     },
+    "models.factors": {
+      kind: "models.factors",
+      fields: [
+        { key: "columns", label: t("Variables"), type: "columns", accept: "number" },
+        { key: "factors", label: t("Número de factores"), type: "number", integer: true, min: 1, optional: true, placeholder: t("Autovalor mayor que 1") },
+        { key: "extraction", label: t("Extracción"), type: "select", options: [["ml", t("Máxima verosimilitud")], ["minres", t("Mínimos residuos")], ["components", t("Componentes principales")]] },
+        { key: "rotation", label: t("Rotación"), type: "select", options: [["varimax", "Varimax"], ["quartimax", "Quartimax"], ["promax", t("Promax (factores correlacionados)")], ["none", t("Sin rotar")]] },
+        colour(),
+      ],
+      defaults: (d) => ({ columns: quantities(d), factors: null, extraction: "ml", rotation: "varimax", group: columnsOf(d, "text")[0] ?? null }),
+    },
+    "models.discriminant": {
+      kind: "models.discriminant",
+      fields: [
+        { key: "group", label: t("Grupo que se quiere predecir"), type: "column", accept: "any", help: t("Las filas sin grupo se clasifican con la regla obtenida.") },
+        { key: "columns", label: t("Variables"), type: "columns", accept: "number" },
+        { key: "priors", label: t("Probabilidad previa de cada grupo"), type: "select", options: [["proportional", t("Según su tamaño")], ["equal", t("La misma")]] },
+        { key: "quadratic", label: t("Regla cuadrática"), type: "toggle", ribbon: true, help: t("Cada grupo con su propia matriz de covarianzas.") },
+      ],
+      defaults: (d) => ({ group: columnsOf(d, "text")[0] ?? "", columns: quantities(d), priors: "proportional", quadratic: false }),
+    },
+    "models.correspondence": {
+      kind: "models.correspondence",
+      fields: [
+        { key: "columns", label: t("Categorías"), type: "columns", accept: "any", help: t("Con más de dos columnas el análisis es múltiple.") },
+        { key: "count", label: t("Número de casos de cada fila"), type: "column", accept: "number", optional: true, placeholder: t("Uno por fila") },
+      ],
+      defaults: (d) => ({ columns: columnsOf(d, "text").slice(d && columnsOf(d, "text").length > 2 ? 1 : 0).slice(0, 2), count: null }),
+    },
+    "models.canonical": {
+      kind: "models.canonical",
+      fields: [
+        { key: "x", label: t("Primer conjunto"), type: "columns", accept: "number" },
+        { key: "y", label: t("Segundo conjunto"), type: "columns", accept: "number" },
+        colour(),
+      ],
+      defaults: (d) => {
+        const all = quantities(d);
+        const last = all.length > 5 ? 3 : Math.max(1, Math.floor(all.length / 2));
+        return { x: all.slice(0, -last), y: all.slice(-last), group: columnsOf(d, "text")[0] ?? null };
+      },
+    },
+    "models.pls": {
+      kind: "models.pls",
+      fields: [
+        { key: "y", label: t("Respuestas"), type: "columns", accept: "number" },
+        { key: "x", label: t("Predictores"), type: "columns", accept: "number", help: t("Pueden ser muchos y estar muy correlacionados.") },
+        { key: "components", label: t("Componentes"), type: "number", integer: true, min: 1, optional: true, placeholder: t("Los que mejor predicen") },
+        colour(),
+      ],
+      defaults: (d) => {
+        const all = quantities(d);
+        const y = measures(d).filter((n) => all.includes(n)).at(-1) ?? all.at(-1);
+        return { y: y ? [y] : [], x: all.filter((n) => n !== y), components: null, group: columnsOf(d, "text")[0] ?? null };
+      },
+    },
     "models.cluster": {
       kind: "models.cluster",
       fields: [
@@ -880,9 +939,24 @@ localized(() => {
         label: t("Multivariante"),
         items: [
           { label: "PCA", icon: ChartScatter, kind: "models.pca" },
-          { label: "K-Means", icon: CircleDot, kind: "models.cluster", preset: { method: "kmeans" } },
-          { label: t("Jerárquico"), icon: Network, kind: "models.cluster", preset: { method: "hierarchical" } },
-          { label: "DBSCAN", icon: Boxes, kind: "models.cluster", preset: { method: "dbscan" } },
+          { label: t("Análisis factorial"), icon: Combine, kind: "models.factors" },
+          {
+            label: t("Agrupar"), icon: CircleDot, kind: "models.cluster",
+            menu: [
+              { label: "K-Means", icon: CircleDot, kind: "models.cluster", preset: { method: "kmeans" } },
+              { label: t("Jerárquico"), icon: Network, kind: "models.cluster", preset: { method: "hierarchical" } },
+              { label: "DBSCAN", icon: Boxes, kind: "models.cluster", preset: { method: "dbscan" } },
+              { label: t("Discriminante"), icon: Split, kind: "models.discriminant" },
+            ],
+          },
+          {
+            label: t("Relacionar"), icon: Link2, kind: "models.correspondence",
+            menu: [
+              { label: t("Correspondencias"), icon: Grid3x3, kind: "models.correspondence" },
+              { label: t("Correlación canónica"), icon: Link2, kind: "models.canonical" },
+              { label: t("Mínimos cuadrados parciales (PLS)"), icon: TrendingUp, kind: "models.pls" },
+            ],
+          },
         ],
       },
       {
@@ -965,6 +1039,11 @@ localized(() => {
     "models.regression": t("Regresión lineal"),
     "models.logistic": t("Regresión logística"),
     "models.pca": t("Componentes principales"),
+    "models.factors": t("Análisis factorial"),
+    "models.discriminant": t("Análisis discriminante"),
+    "models.correspondence": t("Correspondencias"),
+    "models.canonical": t("Correlación canónica"),
+    "models.pls": t("Mínimos cuadrados parciales"),
     "models.cluster": t("Clustering"),
     "models.decompose": t("Descomposición"),
     "models.forecast": t("Pronóstico"),

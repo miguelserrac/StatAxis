@@ -15,6 +15,7 @@ pub mod general;
 pub mod glm;
 pub mod linear;
 pub mod logistic;
+pub mod multivariate;
 pub mod pca;
 pub mod regularized;
 pub mod selection;

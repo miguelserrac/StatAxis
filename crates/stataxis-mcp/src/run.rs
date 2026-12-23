@@ -4,7 +4,7 @@ use stataxis_core::{t, tf};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
-use stataxis_models::{analysis as models, anova as factorial, curve, doe, general, glm, selection, subsets, ts_analysis as series};
+use stataxis_models::{analysis as models, anova as factorial, curve, doe, general, glm, multivariate, selection, subsets, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
 use stataxis_stats::{analysis as stats, inference, pivot, plot, quality, samples, tabulation};
@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 51] = [
+pub const KINDS: [(&str, Data); 56] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -57,6 +57,11 @@ pub const KINDS: [(&str, Data); 51] = [
     ("models.regression", Data::Required),
     ("models.logistic", Data::Required),
     ("models.pca", Data::Required),
+    ("models.factors", Data::Required),
+    ("models.discriminant", Data::Required),
+    ("models.correspondence", Data::Required),
+    ("models.canonical", Data::Required),
+    ("models.pls", Data::Required),
     ("models.cluster", Data::Required),
     ("models.decompose", Data::Required),
     ("models.forecast", Data::Required),
@@ -172,6 +177,11 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "models.regression" => models::regression(t()?, &parse(params)?, ctx),
         "models.logistic" => models::logistic(t()?, &parse(params)?, ctx),
         "models.pca" => models::principal_components(t()?, &parse(params)?, ctx),
+        "models.factors" => multivariate::factors::factor_analysis(t()?, &parse(params)?),
+        "models.discriminant" => multivariate::discriminant::discriminant(t()?, &parse(params)?),
+        "models.correspondence" => multivariate::correspondence::correspondence(t()?, &parse(params)?),
+        "models.canonical" => multivariate::canonical::canonical_correlation(t()?, &parse(params)?),
+        "models.pls" => multivariate::partial::partial_least_squares(t()?, &parse(params)?),
         "models.cluster" => models::clustering(t()?, &parse(params)?, ctx),
         "models.decompose" => series::decomposition(t()?, &parse(params)?, ctx),
         "models.forecast" => series::forecast(t()?, &parse(params)?, ctx),

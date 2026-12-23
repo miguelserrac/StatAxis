@@ -362,7 +362,7 @@ impl Band {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PointSet {
     pub name: String,
     #[serde(with = "nan_vec")]
@@ -375,6 +375,9 @@ pub struct PointSet {
     /// Size of each bubble; empty when all the points are equal.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sizes: Vec<f64>,
+    /// Whether the labels are always written, as in a map of categories.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
 }
 
 impl PointSet {
@@ -399,7 +402,15 @@ impl PointSet {
             y: idx.iter().map(|i| y[*i]).collect(),
             labels: Vec::new(),
             sizes: if sizes.is_empty() { Vec::new() } else { idx.iter().map(|i| sizes[*i]).collect() },
+            named: false,
         }
+    }
+
+    /// Writes the names next to the points.
+    pub fn named(mut self, labels: Vec<String>) -> Self {
+        self = self.labelled(labels);
+        self.named = true;
+        self
     }
 
     /// Labels are dropped when the points were thinned out.
