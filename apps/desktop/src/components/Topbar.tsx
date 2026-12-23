@@ -96,12 +96,12 @@ export function Topbar() {
   const dark = settings.theme === "dark";
   const window = getCurrentWindow();
   return (
-    <header data-tauri-drag-region className="mica relative z-20 flex h-10 shrink-0 items-center gap-3 border-b border-line pl-3 max-[1340px]:gap-2 max-[1120px]:gap-1.5">
+    <header data-tauri-drag-region className="mica relative z-20 flex h-10 shrink-0 items-center gap-3 border-b border-line pl-3 max-[1340px]:gap-2 max-[1160px]:gap-1.5">
       <span data-tauri-drag-region className="flex shrink-0 items-center gap-2">
         <span aria-hidden className="pointer-events-none flex h-5 w-5 items-center justify-center rounded-sm bg-accent text-[10px] font-bold text-on-accent">SA</span>
         <b className="pointer-events-none font-semibold max-[1240px]:hidden">StatAxis</b>
       </span>
-      <span className="flex w-40 shrink-0 items-center max-[1340px]:w-28 max-[1120px]:w-20">
+      <span className="flex w-40 shrink-0 items-center max-[1340px]:w-28 max-[1160px]:w-20">
         <TextInput label={t("Nombre del proyecto")} title={name} placeholder={t("Proyecto sin título")} className="!border-transparent !bg-transparent hover:!border-line-strong" value={name} onChange={(v) => v.trim() && updateProject({ name: v.trim() })} />
         {dirty && <span title={t("Cambios sin guardar")} className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />}
       </span>
@@ -111,7 +111,7 @@ export function Topbar() {
             key={m.id}
             type="button"
             aria-current={module === m.id ? "page" : undefined}
-            className={cx("relative px-2.5 hover:bg-hover max-[1440px]:px-2 max-[1120px]:px-[5px]", module === m.id ? "font-semibold after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-accent" : "text-ink-2")}
+            className={cx("relative px-2.5 hover:bg-hover max-[1440px]:px-2 max-[1160px]:px-[5px]", module === m.id ? "font-semibold after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-accent" : "text-ink-2")}
             onClick={() => goTo(m.id)}
           >
             {m.label}
@@ -132,7 +132,7 @@ export function Topbar() {
       <IconButton icon={Settings2} label={t("Ajustes")} onClick={() => useStore.setState({ dialog: "settings" })} />
       <div className="flex h-full shrink-0">
         {([[Minus, t("Minimizar"), () => window.minimize()], [Square, t("Maximizar o restaurar"), () => window.toggleMaximize()], [X, t("Cerrar"), () => window.close()]] as const).map(([Icon, label, run]) => (
-          <button key={label} type="button" aria-label={label} className={cx("flex h-full w-11 items-center justify-center max-[1120px]:w-9", Icon === X ? "hover:bg-[#c42b1c] hover:text-white" : "hover:bg-hover")} onClick={() => void run()}>
+          <button key={label} type="button" aria-label={label} className={cx("flex h-full w-11 items-center justify-center max-[1160px]:w-9", Icon === X ? "hover:bg-[#c42b1c] hover:text-white" : "hover:bg-hover")} onClick={() => void run()}>
             <Icon size={Icon === X ? 15 : Icon === Minus ? 14 : 11} strokeWidth={1.5} aria-hidden />
           </button>
         ))}

@@ -17,7 +17,7 @@ pub struct SampleInfo {
     pub description: &'static str,
 }
 
-pub const SAMPLES: [SampleInfo; 6] = [
+pub const SAMPLES: [SampleInfo; 8] = [
     SampleInfo {
         name: "ventas_retail",
         title: t!("Ventas retail"),
@@ -47,6 +47,16 @@ pub const SAMPLES: [SampleInfo; 6] = [
         name: "experimento_monedas",
         title: t!("Experimento de las monedas"),
         description: t!("Diseño factorial completo de 72 lanzamientos con cinco factores, una interacción y dos anómalos: ANOVA y condiciones óptimas."),
+    },
+    SampleInfo {
+        name: "proceso_ejes",
+        title: t!("Mecanizado de ejes"),
+        description: t!("Treinta muestras de cinco cajas con el diámetro y la longitud de un eje y las piezas defectuosas: cartas de control y capacidad."),
+    },
+    SampleInfo {
+        name: "vida_rodamientos",
+        title: t!("Vida de rodamientos"),
+        description: t!("Horas hasta el fallo de dos proveedores, con ensayos que terminaron sin fallo: Weibull y supervivencia."),
     },
 ];
 
@@ -79,9 +89,43 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "dcf_proyecto_industrial" => project(&mut seeded_rng(seed, 4)),
         "activos_cartera" => assets(&mut seeded_rng(seed, 5)),
         "experimento_monedas" => coins(&mut seeded_rng(seed, 9)),
+        "proceso_ejes" => shafts(&mut seeded_rng(seed, 11)),
+        "vida_rodamientos" => bearings(&mut seeded_rng(seed, 12)),
         _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
     };
     from_table(&table)
+}
+
+/// A process that drifts for two samples and recovers.
+fn shafts(r: &mut StatRng) -> Table {
+    let mut c: [Vec<f64>; 6] = Default::default();
+    for i in 0..150 {
+        let sample = i / 5 + 1;
+        let shift = if (23..=24).contains(&sample) { 0.022 } else { 0.0 };
+        let d = 0.01 * z(r);
+        let defects = (0..100).filter(|_| open_uniform(r) < if shift > 0.0 { 0.07 } else { 0.025 }).count();
+        for (c, v) in c.iter_mut().zip([f64::from(i + 1), f64::from(sample), round(25.0 + shift + d, 3), round(120.0 + 1.5 * d + 0.04 * z(r), 2), 100.0, defects as f64]) {
+            c.push(v);
+        }
+    }
+    let names = ["caja", "muestra", "diametro", "longitud", "revisadas", "defectuosas"];
+    Table::new(names.iter().zip(c).map(|(n, c)| Column::numeric(*n, c)).collect())
+}
+
+/// Weibull lives of two suppliers in a test that stops at 2000 hours.
+fn bearings(r: &mut StatRng) -> Table {
+    let (mut supplier, mut hours, mut state, mut load) = (vec![], vec![], vec![], vec![]);
+    for i in 0..80 {
+        let b = i % 2 == 1;
+        let kn = [8.0, 10.0, 12.0][(i / 2) % 3];
+        let scale = if b { 1900.0 } else { 1350.0 } * (10.0f64 / kn).powf(0.8);
+        let life = scale * (-open_uniform(r).ln()).powf(1.0 / if b { 2.4 } else { 1.7 });
+        supplier.push(if b { "B" } else { "A" });
+        hours.push(round(life.min(2000.0), 0).max(1.0));
+        state.push(if life > 2000.0 { "sin fallo" } else { "fallo" });
+        load.push(kn);
+    }
+    Table::new(vec![text("proveedor", &supplier), Column::numeric("horas", hours), text("estado", &state), Column::numeric("carga_kn", load)])
 }
 
 fn retail(r: &mut StatRng) -> Table {

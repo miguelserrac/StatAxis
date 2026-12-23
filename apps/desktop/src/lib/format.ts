@@ -21,6 +21,12 @@ export function auto(value: number): string {
   return num(value, a >= 1000 ? 1 : a >= 10 ? 2 : 4);
 }
 
+/** Six significant digits, for values that differ in the last ones. */
+export function fine(value: number): string {
+  const a = Math.abs(value);
+  return Number.isInteger(value) || !Number.isFinite(value) || a < 1e-4 || a >= 1e12 ? auto(value) : num(value, Math.min(9, Math.max(0, 5 - Math.floor(Math.log10(a)))));
+}
+
 export const pct = (v: number, decimals = 2) => `${num(v * 100, decimals)}${language() === "es" ? " %" : "%"}`;
 
 export function display(v: Cell | undefined, format: NumberFormat = "auto"): string {
@@ -36,6 +42,8 @@ export function display(v: Cell | undefined, format: NumberFormat = "auto"): str
       return v < 0.001 ? `< 0${marks().decimal}001` : num(v, 4);
     case "money":
       return num(v, 2);
+    case "fine":
+      return fine(v);
     default:
       return auto(v);
   }

@@ -1,5 +1,5 @@
 import {
-  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, ListOrdered, Network, PieChart, Scale,
+  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartScatter, CircleDot, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Layers, LineChart, ListChecks, ListOrdered, Network, PackageCheck, PieChart, Ruler, Scale,
   Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
@@ -7,7 +7,7 @@ import { firstOf, DISTRIBUTIONS } from "./distributions.ts";
 import { quoted } from "./format";
 import type { DatasetInfo, Json } from "./types";
 
-export type ModuleId = "inicio" | "datos" | "estadistica" | "experimentos" | "modelos" | "negocio" | "riesgo" | "solver" | "informes";
+export type ModuleId = "inicio" | "datos" | "estadistica" | "experimentos" | "calidad" | "modelos" | "negocio" | "riesgo" | "solver" | "informes";
 
 export let MODULES: { id: ModuleId; label: string }[];
 localized(() => {
@@ -16,6 +16,7 @@ localized(() => {
     { id: "datos", label: t("Datos") },
     { id: "estadistica", label: t("Estadística") },
     { id: "experimentos", label: t("Experimentos") },
+    { id: "calidad", label: t("Calidad") },
     { id: "modelos", label: t("Modelos") },
     { id: "negocio", label: t("Negocio") },
     { id: "riesgo", label: t("Riesgo") },
@@ -26,7 +27,7 @@ localized(() => {
 
 const EXPERIMENTS = ["models.balance", "models.general", "models.anova", "models.transformations", "models.anova_halves"];
 export const moduleOf = (kind: string): ModuleId =>
-  EXPERIMENTS.includes(kind) ? "experimentos" : ({ stats: "estadistica", models: "modelos", business: "negocio", risk: "riesgo", optim: "solver" })[kind.split(".")[0]] as ModuleId;
+  EXPERIMENTS.includes(kind) ? "experimentos" : ({ stats: "estadistica", quality: "calidad", models: "modelos", business: "negocio", risk: "riesgo", optim: "solver" })[kind.split(".")[0]] as ModuleId;
 
 export type Accept = "number" | "text" | "date" | "any";
 export interface Field {
@@ -139,6 +140,14 @@ const curves = (): [string, string][] => [
   ["s_curve", t("Curva S")], ["double_reciprocal", t("Doble inverso")], ["squared_y_reciprocal_x", t("Cuadrado de Y, inverso de X")], ["squared_x", t("Cuadrado de X")], ["sqrt_y_squared_x", t("Raíz de Y, cuadrado de X")],
   ["log_y_squared_x", t("Log de Y, cuadrado de X")], ["reciprocal_y_squared_x", t("Inverso de Y, cuadrado de X")], ["double_squared", t("Doble cuadrado")], ["logistic", t("Logístico")], ["log_probit", t("Log probit")],
 ];
+/** First column whose name says what it is. */
+const named = (d: DatasetInfo | null, pattern: RegExp, accept: Accept = "any") => columnsOf(d, accept).find((c) => pattern.test(c)) ?? null;
+const SUBGROUP = /^(muestra|subgrupo|lote|turno|sample|subgroup|batch|shift)/i;
+const COUNT = /^(defect|fallo|rechaz|reject|fail|nonconf)/i;
+const INSPECTED = /^(revisad|inspec|tama|size|checked|n$)/i;
+const subgroup = (when?: (p: Json) => boolean): Field => ({ key: "subgroup", label: t("Subgrupo"), type: "column", accept: "any", optional: true, placeholder: t("Filas consecutivas"), when });
+const size = (when: (p: Json) => boolean): Field => ({ key: "size", label: t("Medidas por subgrupo"), type: "number", integer: true, min: 1, max: 1000, when });
+const isCount = (p: Json) => ["p", "np", "c", "u"].includes(p.chart);
 const twoSample = (p: Json) => ["auto", "t_student", "t_welch", "mann_whitney"].includes(p.test);
 
 export let METHODS: Record<string, Method>;
@@ -268,6 +277,77 @@ localized(() => {
         alpha(),
       ],
       defaults: (d) => ({ columns: measures(d).slice(0, 10), method: "pearson", alpha: 0.05 }),
+    },
+    "quality.control": {
+      kind: "quality.control",
+      fields: [
+        { key: "chart", label: t("Carta"), type: "select", options: [["xbar_r", t("X̄-R: medias y recorridos")], ["xbar_s", t("X̄-S: medias y desviaciones")], ["i_mr", t("I-MR: datos individuales")], ["p", t("p: proporción defectuosa")], ["np", t("np: unidades defectuosas")], ["c", t("c: número de defectos")], ["u", t("u: defectos por unidad")], ["ewma", "EWMA"], ["cusum", "CUSUM"], ["t2", t("T²: varias variables")]] },
+        { key: "columns", label: t("Medidas"), type: "columns", accept: "number", when: (p) => !isCount(p), help: t("Con varias columnas cada fila es un subgrupo; en T² son las variables.") },
+        subgroup((p) => !isCount(p) && p.chart !== "i_mr" && (p.chart === "t2" || (p.columns ?? []).length < 2)),
+        size((p) => !isCount(p) && p.chart !== "i_mr" && !p.subgroup && (p.chart === "t2" || (p.columns ?? []).length < 2)),
+        { key: "counts", label: t("Recuentos"), type: "column", accept: "number", when: isCount, help: t("Unidades defectuosas o defectos de cada muestra.") },
+        { key: "inspected", label: t("Unidades inspeccionadas"), type: "column", accept: "number", optional: true, placeholder: t("Siempre las mismas"), when: (p) => isCount(p) && p.chart !== "c" },
+        { key: "inspected_size", label: t("Unidades por muestra"), type: "number", min: 0, when: (p) => isCount(p) && p.chart !== "c" && !p.inspected },
+        { key: "rules", label: t("Reglas"), type: "select", options: [["western_electric", "Western Electric"], ["nelson", "Nelson"], ["limits", t("Solo los límites")]], when: (p) => !["ewma", "cusum", "t2"].includes(p.chart) },
+        { key: "lambda", label: t("Peso λ de la última media"), type: "number", min: 0.01, max: 1, step: 0.05, slider: true, when: (p) => p.chart === "ewma" },
+        { key: "slack", label: t("Holgura k (σ)"), type: "number", min: 0, when: (p) => p.chart === "cusum" },
+        { key: "decision", label: t("Límite de decisión h (σ)"), type: "number", min: 0.1, when: (p) => p.chart === "cusum" },
+        { key: "alpha", label: t("Riesgo de falsa alarma"), type: "number", min: 0.0001, max: 0.2, when: (p) => p.chart === "t2" },
+        { key: "width", label: t("Anchura de los límites (σ)"), type: "number", min: 0.5, max: 6, when: (p) => !["cusum", "t2"].includes(p.chart) },
+        { key: "center", label: t("Centro conocido"), type: "number", optional: true, placeholder: t("Estimar"), when: (p) => p.chart !== "t2" },
+        { key: "sigma", label: t("Desviación típica conocida"), type: "number", min: 0, optional: true, placeholder: t("Estimar"), when: (p) => !isCount(p) && p.chart !== "t2" },
+      ],
+      defaults: (d) => ({ chart: "xbar_r", columns: measures(d).slice(0, 1), subgroup: named(d, SUBGROUP), size: 5, counts: named(d, COUNT, "number") ?? "", inspected: named(d, INSPECTED, "number"), inspected_size: 100, rules: "western_electric", lambda: 0.2, slack: 0.5, decision: 5, alpha: 0.0027, width: 3, center: null, sigma: null }),
+    },
+    "quality.capability": {
+      kind: "quality.capability",
+      fields: [
+        { key: "columns", label: t("Medidas"), type: "columns", accept: "number", help: t("Con varias columnas cada fila es un subgrupo.") },
+        subgroup((p) => (p.columns ?? []).length < 2),
+        size((p) => !p.subgroup && (p.columns ?? []).length < 2),
+        { key: "lower", label: t("Límite inferior de especificación"), type: "number", optional: true, placeholder: t("Sin límite") },
+        { key: "upper", label: t("Límite superior de especificación"), type: "number", optional: true, placeholder: t("Sin límite") },
+        { key: "target", label: t("Valor nominal"), type: "number", optional: true, placeholder: t("Opcional: calcula Cpm") },
+        { key: "family", label: t("Distribución"), type: "select", options: DISTRIBUTIONS.map((x) => [x.id, x.label]) },
+        { key: "within", label: t("Desviación a corto plazo"), type: "select", options: [["pooled", t("Combinada de los subgrupos")], ["range", t("Media de los recorridos")], ["std", t("Media de las desviaciones")], ["moving_range", t("Recorrido móvil")]], when: (p) => p.family === "normal" },
+        { key: "goal", label: t("Cpk mínimo exigido"), type: "number", min: 0.1 },
+        confidence(),
+      ],
+      defaults: (d) => ({ columns: measures(d).slice(0, 1), subgroup: named(d, SUBGROUP), size: 5, lower: null, upper: null, target: null, family: "normal", within: "pooled", goal: 1.33, confidence: 0.95 }),
+    },
+    "quality.gage": {
+      kind: "quality.gage",
+      fields: [
+        { key: "measure", label: t("Medida"), type: "column", accept: "number" },
+        { key: "part", label: t("Pieza"), type: "column", accept: "any" },
+        { key: "operator", label: t("Operador"), type: "column", accept: "any" },
+        { key: "nested", label: t("Cada operador mide piezas distintas"), type: "toggle", help: t("Estudio anidado, como en un ensayo destructivo.") },
+        { key: "tolerance", label: t("Tolerancia"), type: "number", min: 0, optional: true, placeholder: t("LSE − LIE") },
+        { key: "pool", label: t("Valor p para conservar la interacción"), type: "number", min: 0, max: 1, step: 0.05, when: (p) => !p.nested },
+        { key: "multiple", label: t("Desviaciones que abarca la variación"), type: "number", min: 1, max: 10 },
+      ],
+      defaults: (d) => {
+        const measure = measures(d).at(-1) ?? "";
+        const rest = columnsOf(d, "any").filter((c) => c !== measure);
+        const part = rest.find((c) => /^(pieza|part|muestra)/i.test(c)) ?? rest[0] ?? "";
+        return { measure, part, operator: rest.find((c) => /^(operador|operator|inspector|evaluador|appraiser)/i.test(c)) ?? rest.find((c) => c !== part) ?? "", nested: false, tolerance: null, pool: 0.25, multiple: 6 };
+      },
+    },
+    "quality.acceptance": {
+      kind: "quality.acceptance",
+      fields: [
+        { key: "plan", label: t("Inspección"), type: "select", options: [["attributes", t("Por atributos: contar defectuosas")], ["variables", t("Por variables: medir")]] },
+        { key: "aql", label: t("Proporción defectuosa aceptable (AQL)"), type: "number", min: 0.00001, max: 0.5, step: 0.001 },
+        { key: "ltpd", label: t("Proporción defectuosa rechazable (LTPD)"), type: "number", min: 0.0001, max: 0.99, step: 0.01 },
+        { key: "alpha", label: t("Riesgo del productor (α)"), type: "number", min: 0.001, max: 0.49, step: 0.01 },
+        { key: "beta", label: t("Riesgo del consumidor (β)"), type: "number", min: 0.001, max: 0.49, step: 0.01 },
+        { key: "lot", label: t("Tamaño del lote"), type: "number", integer: true, min: 2, optional: true, placeholder: t("Muy grande") },
+        { key: "n", label: t("Tamaño de muestra"), type: "number", integer: true, min: 1, optional: true, placeholder: t("Calcular") },
+        { key: "c", label: t("Defectuosas admitidas"), type: "number", integer: true, min: 0, optional: true, placeholder: t("Calcular"), when: (p) => p.plan === "attributes" },
+        { key: "k", label: t("Constante de aceptación k"), type: "number", optional: true, placeholder: t("Calcular"), when: (p) => p.plan === "variables" },
+        { key: "known_sigma", label: t("Desviación típica conocida"), type: "toggle", when: (p) => p.plan === "variables" },
+      ],
+      defaults: () => ({ plan: "attributes", aql: 0.01, ltpd: 0.06, alpha: 0.05, beta: 0.1, lot: null, n: null, c: null, k: null, known_sigma: false }),
     },
     "models.balance": {
       kind: "models.balance",
@@ -583,6 +663,49 @@ localized(() => {
         ],
       },
     ],
+    calidad: [
+      {
+        label: t("Cartas de control"),
+        items: [
+          {
+            label: t("Medidas"), icon: Activity, kind: "quality.control",
+            menu: [
+              { label: "X̄-R", icon: Activity, kind: "quality.control", preset: { chart: "xbar_r" } },
+              { label: "X̄-S", icon: Activity, kind: "quality.control", preset: { chart: "xbar_s" } },
+              { label: t("I-MR (individuales)"), icon: LineChart, kind: "quality.control", preset: { chart: "i_mr" } },
+              { label: t("T² (varias variables)"), icon: Grid3x3, kind: "quality.control", preset: { chart: "t2" } },
+            ],
+          },
+          {
+            label: t("Atributos"), icon: ListOrdered, kind: "quality.control",
+            menu: [
+              { label: t("p (proporción)"), icon: PieChart, kind: "quality.control", preset: { chart: "p" } },
+              { label: t("np (unidades)"), icon: BarChart3, kind: "quality.control", preset: { chart: "np" } },
+              { label: t("c (defectos)"), icon: BarChart3, kind: "quality.control", preset: { chart: "c" } },
+              { label: t("u (defectos por unidad)"), icon: BarChart3, kind: "quality.control", preset: { chart: "u" } },
+            ],
+          },
+          {
+            label: t("Cambios pequeños"), icon: TrendingUp, kind: "quality.control",
+            menu: [
+              { label: "EWMA", icon: Spline, kind: "quality.control", preset: { chart: "ewma" } },
+              { label: "CUSUM", icon: TrendingUp, kind: "quality.control", preset: { chart: "cusum" } },
+            ],
+          },
+        ],
+      },
+      {
+        label: t("Proceso y medida"),
+        items: [
+          { label: t("Capacidad"), icon: Target, kind: "quality.capability" },
+          { label: t("Estudio R&R"), icon: Ruler, kind: "quality.gage" },
+        ],
+      },
+      {
+        label: t("Recepción"),
+        items: [{ label: t("Muestreo de aceptación"), icon: PackageCheck, kind: "quality.acceptance" }],
+      },
+    ],
     modelos: [
       {
         label: t("Regresión"),
@@ -682,6 +805,10 @@ localized(() => {
     "stats.tabulation": t("Tablas de frecuencias"),
     "stats.intervals": t("Intervalos de confianza"),
     "stats.distribution": t("Calculadora de distribuciones"),
+    "quality.control": t("Carta de control"),
+    "quality.capability": t("Capacidad del proceso"),
+    "quality.gage": t("Estudio R&R"),
+    "quality.acceptance": t("Muestreo de aceptación"),
     "models.balance": t("Equilibrio de los órdenes"),
     "models.anova": t("ANOVA multifactorial"),
     "models.transformations": t("Transformaciones de la respuesta"),
@@ -715,4 +842,4 @@ localized(() => {
 });
 /** Results that hold a model the comparison understands. */
 export const COMPARABLE = ["models.anova", "models.regression", "models.selection", "models.simple", "models.polynomial", "models.nonlinear", "models.general"];
-export const NEEDS_DATA = (kind: string) => ["stats", "models", "business"].includes(kind.split(".")[0]) && !["stats.distribution", "stats.proportions", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);
+export const NEEDS_DATA = (kind: string) => ["stats", "models", "business", "quality"].includes(kind.split(".")[0]) && !["quality.acceptance", "stats.distribution", "stats.proportions", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);

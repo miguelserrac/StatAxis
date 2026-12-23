@@ -7,7 +7,7 @@ use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError,
 use stataxis_models::{analysis as models, anova as factorial, curve, general, glm, selection, subsets, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
-use stataxis_stats::{analysis as stats, inference, pivot, plot, samples, tabulation};
+use stataxis_stats::{analysis as stats, inference, pivot, plot, quality, samples, tabulation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Data {
@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 40] = [
+pub const KINDS: [(&str, Data); 44] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -29,6 +29,10 @@ pub const KINDS: [(&str, Data); 40] = [
     ("stats.tabulation", Data::Required),
     ("stats.intervals", Data::Required),
     ("stats.distribution", Data::None),
+    ("quality.control", Data::Required),
+    ("quality.capability", Data::Required),
+    ("quality.gage", Data::Required),
+    ("quality.acceptance", Data::None),
     ("models.balance", Data::Required),
     ("models.anova", Data::Required),
     ("models.transformations", Data::Required),
@@ -133,6 +137,10 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "stats.correlation" => stats::correlation(t()?, &parse(params)?),
         "stats.intervals" => inference::intervals(t()?, &parse(params)?),
         "stats.distribution" => inference::distribution(&parse(params)?),
+        "quality.control" => quality::control::control(t()?, &parse(params)?),
+        "quality.capability" => quality::capability::capability(t()?, &parse(params)?),
+        "quality.gage" => quality::gage::gage(t()?, &parse(params)?),
+        "quality.acceptance" => quality::acceptance::acceptance(&parse(params)?),
         "models.balance" => factorial::balance(t()?, &parse(params)?),
         "models.anova" => factorial::anova(t()?, &parse(params)?, ctx),
         "models.transformations" => factorial::transformations(t()?, &parse(params)?, ctx),

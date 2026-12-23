@@ -15,6 +15,7 @@ pub mod normality;
 pub mod nonparametric;
 pub mod pivot;
 pub mod plot;
+pub mod quality;
 pub mod samples;
 pub mod optimize;
 pub mod studentized;

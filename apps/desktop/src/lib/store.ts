@@ -105,7 +105,7 @@ export const useStore = create<State>(() => ({
   path: null,
   dirty: false,
   module: "inicio",
-  kind: { estadistica: "stats.describe", experimentos: "models.anova", modelos: "models.regression", negocio: "business.pivot", riesgo: "risk.monte_carlo", solver: "optim.linear" },
+  kind: { estadistica: "stats.describe", experimentos: "models.anova", calidad: "quality.control", modelos: "models.regression", negocio: "business.pivot", riesgo: "risk.monte_carlo", solver: "optim.linear" },
   current: {},
   drafts: {},
   filters: {},

@@ -30,6 +30,16 @@ pub fn auto(value: f64) -> String {
     }
 }
 
+/// Six significant digits, for values that differ in the last ones.
+pub fn fine(value: f64) -> String {
+    let a = value.abs();
+    if value.fract() == 0.0 || !(1e-4..1e12).contains(&a) {
+        auto(value)
+    } else {
+        num(value, (5.0 - a.log10().floor()).clamp(0.0, 9.0) as usize)
+    }
+}
+
 pub fn pct(fraction: f64, decimals: usize) -> String {
     if !fraction.is_finite() {
         return "—".into();

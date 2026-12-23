@@ -19,9 +19,10 @@ fn number(f: NumberFormat, v: f64) -> Format {
         NumberFormat::Percent => "0.00%",
         NumberFormat::PValue => "0.0000",
         NumberFormat::Money => "#,##0.00",
-        NumberFormat::Auto if v.fract() == 0.0 && v.abs() < 1e12 => "#,##0",
+        NumberFormat::Auto | NumberFormat::Fine if v.fract() == 0.0 && v.abs() < 1e12 => "#,##0",
         NumberFormat::Auto if v.abs() >= 1e12 || v.abs() < 1e-4 => "0.000E+00",
         NumberFormat::Auto => "#,##0.0000",
+        NumberFormat::Fine => "#,##0.000000",
     })
 }
 

@@ -112,6 +112,7 @@ impl Cell {
                     }
                 }
                 NumberFormat::Money => crate::format::num(*v, 2),
+                NumberFormat::Fine => crate::format::fine(*v),
             },
         }
     }
@@ -126,6 +127,8 @@ pub enum NumberFormat {
     Percent,
     PValue,
     Money,
+    /// Six significant digits, for limits and tolerances.
+    Fine,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

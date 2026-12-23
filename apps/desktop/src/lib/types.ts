@@ -1,7 +1,7 @@
 // Mirror of the structures defined in the engine crates.
 
 export type Status = "ok" | "warn" | "violated";
-export type NumberFormat = "auto" | "integer" | "percent" | "p_value" | "money";
+export type NumberFormat = "auto" | "integer" | "percent" | "p_value" | "money" | "fine";
 export type Cell = null | boolean | number | string;
 export type ColumnKind = "number" | "integer" | "text" | "boolean" | "date";
 export type Json = Record<string, any>;

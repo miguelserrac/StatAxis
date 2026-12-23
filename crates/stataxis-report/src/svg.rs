@@ -340,8 +340,8 @@ pub fn render(c: &Chart) -> String {
     let st = &c.style;
     let (body, height, legend) = match &c.data {
         ChartData::Histogram { edges, counts, lines, markers } => histogram(edges, counts, lines, markers, st),
-        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks, !c.y2_label.is_empty(), st),
-        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks, !c.y2_label.is_empty(), st),
+        ChartData::Line { series, bands, points, markers, x_axis } => xy(points, series, bands, markers, &[], *x_axis, &c.y_ticks, !c.y2_label.is_empty(), false, st),
+        ChartData::Scatter { points, lines, bands, markers, vectors } => xy(points, lines, bands, markers, vectors, AxisKind::Value, &c.y_ticks, !c.y2_label.is_empty(), true, st),
         ChartData::Bar { categories, series, horizontal, stacked, markers, lines } => bars(categories, series, lines, markers, *horizontal, *stacked, st),
         ChartData::Box { groups } => boxes(groups, st),
         ChartData::Means { categories, series, .. } => means(categories, series, st),
@@ -501,7 +501,7 @@ fn histogram(edges: &[f64], counts: &[f64], lines: &[LineSeries], markers: &[Mar
     (p.out, 300.0, legend)
 }
 
-fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick], own: bool, st: &ChartStyle) -> Drawn {
+fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Marker], vectors: &[PointSet], kind: AxisKind, y_marks: &[Tick], own: bool, guides: bool, st: &ChartStyle) -> Drawn {
     let (mut x, mut y) = (Range::default(), Range::default());
     for s in points.iter().chain(vectors) {
         x.all(&s.x);
@@ -548,7 +548,8 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
         p.band(b, i);
     }
     let first_line = points.len();
-    let line_color = |i: usize| if points.is_empty() { i } else { first_line + i };
+    // Over a cloud of points, guides stay in grey as on screen.
+    let line_color = |i: usize| if points.is_empty() { i } else if guides && first_line + i > 1 && st.colors.get(first_line + i).is_none_or(String::is_empty) { COLORS } else { first_line + i };
     for (i, s) in points.iter().enumerate() {
         p.points(s, i, if !s.sizes.is_empty() { 22.0 * (150.0 / s.x.len() as f64).sqrt().clamp(0.25, 1.0) } else if s.x.len() == 1 { 5.0 } else { 2.6 });
         // Only the few points that were singled out carry their name.
@@ -582,6 +583,7 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     p.x_axis(kind);
     let mut legend: Vec<(String, String)> = points.iter().enumerate().map(|(i, s)| (s.name.clone(), color(i))).collect();
     legend.extend(lines.iter().enumerate().map(|(i, s)| (s.name.clone(), color(line_color(i)))));
+    legend.dedup_by(|a, b| a == b);
     (p.out, 320.0, legend)
 }
 
