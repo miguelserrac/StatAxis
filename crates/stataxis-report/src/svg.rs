@@ -182,7 +182,7 @@ impl Plot {
         for t in marks.iter().filter(|t| t.value >= lo && t.value <= hi) {
             let y = self.py(t.value);
             self.line(self.left, y, self.right, y, r#"class="grid""#);
-            self.text(self.left - 6.0, y + 3.5, "end", &t.label);
+            self.text(self.left - 6.0, y + 3.5, "end", &short(&t.label, 28));
         }
     }
     fn x_marks(&mut self, marks: &[Tick]) {
@@ -550,6 +550,9 @@ fn xy(points: &[PointSet], lines: &[LineSeries], bands: &[Band], markers: &[Mark
     if y_marks.is_empty() {
         p.y_axis();
     } else {
+        // Names, such as those of the terms of a model, need more room.
+        let widest = y_marks.iter().map(|t| t.label.chars().count().min(28)).max().unwrap_or(0) as f64;
+        p.left = (widest * 6.2 + 14.0).max(64.0);
         p.y_marks(y_marks);
     }
     for (i, b) in bands.iter().enumerate() {

@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../lib/i18n";
-import { COMPARABLE, FAMILIES, KIND_LABEL, METHODS, type RibbonItem } from "../lib/methods";
+import { COMPARABLE, FAMILIES, KIND_LABEL, METHODS, SAVES_COLUMNS, type RibbonItem } from "../lib/methods";
 import {
   activeDataset, attempt, choose, currentRecord, emptyLinear, emptyRisk, exportReport, keep, kindOf, loadDataset, newProject, newTable, openProject, patch, pin, printReport, redoEdit, replaceDraft, run, saveProject, selectDataset, undoEdit, useStore, editColumn, exportTable, type Dialog, type ReportFormat,
 } from "../lib/store";
@@ -185,7 +185,7 @@ function Analysis() {
         <Item compact icon={pinned ? PinOff : Pin} label={pinned ? t("Desfijar") : t("Fijar en informe")} active={pinned} disabled={!record} onClick={() => pin(record!.id)} />
         <ExportMenu record={record} />
         {COMPARABLE.includes(kind) && <Item compact icon={CopyPlus} label={t("Conservar")} title={t("La próxima ejecución crea otro resultado y no sustituye a este")} active={Boolean(record && s.kept.includes(record.id))} disabled={!record} onClick={() => keep(record!.id)} />}
-        {["models.regression", "models.logistic", "models.anova"].includes(kind) && <Item compact icon={TableProperties} label={t("Guardar en la tabla")} disabled={!record} onClick={() => useStore.setState({ dialog: "save_columns" })} />}
+        {SAVES_COLUMNS.includes(kind) && <Item compact icon={TableProperties} label={t("Guardar en la tabla")} disabled={!record} onClick={() => useStore.setState({ dialog: "save_columns" })} />}
         <Item compact icon={BookmarkPlus} label={t("Guardar análisis")} onClick={() => useStore.setState({ dialog: "save_model" })} />
       </Group>
     </>

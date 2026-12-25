@@ -4,7 +4,7 @@ use stataxis_core::{t, tf};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use stataxis_core::{AnalysisResult, Result, ResultRecord, RunContext, StatError, Table};
-use stataxis_models::{analysis as models, anova as factorial, curve, doe, eco_analysis as eco, general, glm, multivariate, selection, subsets, ts_analysis as series};
+use stataxis_models::{analysis as models, anova as factorial, curve, doe, eco_analysis as eco, general, glm, multivariate, selection, subsets, survival, ts_analysis as series};
 use stataxis_optim::{analysis as linear, portfolio, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
 use stataxis_stats::{analysis as stats, inference, pivot, plot, power, quality, samples, tabulation};
@@ -17,7 +17,7 @@ pub enum Data {
 }
 
 /// Every analysis with its need for a dataset.
-pub const KINDS: [(&str, Data); 63] = [
+pub const KINDS: [(&str, Data); 65] = [
     ("stats.describe", Data::Required),
     ("stats.normality", Data::Required),
     ("stats.fit_distribution", Data::Required),
@@ -37,6 +37,8 @@ pub const KINDS: [(&str, Data); 63] = [
     ("quality.acceptance", Data::None),
     ("quality.life", Data::Required),
     ("quality.survival", Data::Required),
+    ("quality.cox", Data::Required),
+    ("quality.life_regression", Data::Required),
     ("models.balance", Data::Required),
     ("models.anova", Data::Required),
     ("models.transformations", Data::Required),
@@ -120,6 +122,8 @@ pub fn savable(r: &ResultRecord) -> Vec<(&'static str, &'static str)> {
         "models.regression" if !penalised => RESIDUALS.to_vec(),
         "models.anova" => RESIDUALS.to_vec(),
         "models.logistic" => vec![("fitted", t!("PROBABILIDAD"))],
+        "quality.cox" => vec![("linear", t!("PREDICTOR_LINEAL")), ("risk", t!("RIESGO_RELATIVO")), ("martingale", t!("MARTINGALA")), ("deviance", t!("RES_DESVIACION")), ("influence", t!("INFLUENCIA"))],
+        "quality.life_regression" => vec![("median", t!("VIDA_MEDIANA")), ("standardized", t!("RESIDUOS_EST")), ("cox_snell", t!("COX_SNELL"))],
         _ => vec![],
     }
 }
@@ -134,6 +138,8 @@ pub fn columns(r: &ResultRecord, table: &Table, ctx: &RunContext) -> Result<(Vec
             (d.rows, vec![f.residuals, f.fitted, f.studentized, f.leverage, f.cooks_distance])
         }
         "models.anova" => factorial::fitted(table, &parse(&r.params)?)?,
+        "quality.cox" => survival::cox_analysis::fitted(table, &parse(&r.params)?, ctx)?,
+        "quality.life_regression" => survival::aft_analysis::fitted(table, &parse(&r.params)?, ctx)?,
         "models.logistic" => {
             let (rows, p) = models::logistic_probabilities(table, &parse(&r.params)?)?;
             (rows, vec![p])
@@ -162,6 +168,8 @@ pub fn execute(kind: &str, params: &Value, table: Option<&Table>, payload_of: &d
         "quality.acceptance" => quality::acceptance::acceptance(&parse(params)?),
         "quality.life" => quality::life::life(t()?, &parse(params)?),
         "quality.survival" => quality::survival::survival(t()?, &parse(params)?),
+        "quality.cox" => survival::cox_analysis::cox(t()?, &parse(params)?, ctx),
+        "quality.life_regression" => survival::aft_analysis::life_regression(t()?, &parse(params)?, ctx),
         "models.balance" => factorial::balance(t()?, &parse(params)?),
         "models.anova" => factorial::anova(t()?, &parse(params)?, ctx),
         "models.transformations" => factorial::transformations(t()?, &parse(params)?, ctx),

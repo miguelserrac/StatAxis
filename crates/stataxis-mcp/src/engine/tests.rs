@@ -282,3 +282,44 @@ fn the_business_tools_run_on_a_table() {
     let r = e.run(serde_json::from_value(json!({ "kind": "business.goal_seek", "params": model })).unwrap(), Origin::Gui, CancellationToken::new()).unwrap();
     assert!((r.result.metric("solution").unwrap() - 15.0).abs() < 1e-9);
 }
+
+/// Reference values from the R package `survival` 3.x with the same samples.
+#[test]
+fn survival_models_run_on_the_samples_and_fill_the_table() {
+    let e = Engine::new().unwrap();
+    let load = |name: &str| e.load(DataSource::Sample { name: name.into(), seed: None }, None, vec![]).unwrap();
+    let close = |a: &Value, b: f64| assert!((a.as_f64().unwrap() - b).abs() < 1e-6, "{a} {b}");
+    let run = |kind: &str, d: &DatasetInfo, params: Value, filter: Option<&str>| e.run(RunRequest { kind: kind.into(), params, dataset_id: Some(d.id.clone()), filter: filter.map(Into::into), ..Default::default() }, Origin::Gui, CancellationToken::new()).unwrap();
+
+    let d = load("seguimiento_pacientes");
+    let cox = run("quality.cox", &d, json!({ "time": "meses", "status": "estado", "failed": "recaída", "covariates": ["tratamiento", "edad", "estadio", "marcador", "cirugia"] }), Some("edad>=50"));
+    let v = json!(cox.result);
+    let table = |v: &Value, id: &str| v["tables"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["rows"].clone();
+    for (k, b) in [-0.398605641626, 0.028234656048, 0.449896499546, 0.75183068963, 0.348431633535, -0.013700857343].into_iter().enumerate() {
+        close(&table(&v, "coefficients")[k][1], b);
+    }
+    // cox.zph with its default transformation: surgery is not proportional.
+    for (k, chi) in [0.90273768494, 2.50873346664, 1.16529300891, 1.06011455147, 12.9352121638, 16.4271362591].into_iter().enumerate() {
+        close(&table(&v, "proportional")[k][1], chi);
+    }
+    let keys: Vec<String> = e.savable(&cox.id).unwrap().into_iter().map(|c| c.0).collect();
+    assert_eq!(keys, ["linear", "risk", "martingale", "deviance", "influence"]);
+    let t = e.save_columns(&cox.id, &keys).unwrap();
+    let at = t.columns.iter().position(|c| c.name == "RES_DESVIACION").unwrap();
+    let rows = e.rows(&d.id, 0, 7).unwrap();
+    for (row, dev) in [(0, -0.919529676141), (1, -0.32185508213), (4, 0.062406973006), (5, 2.256342261303)] {
+        close(&rows[row][at], dev);
+    }
+    assert!(rows[2][at].is_null() && rows[3][at].is_null(), "patients under 50 are filtered out");
+
+    let d = load("ensayo_acelerado");
+    let life = run("quality.life_regression", &d, json!({ "time": "desde", "upper": "hasta", "covariates": ["temperatura", "tension"], "changes": { "temperatura": "arrhenius_celsius", "tension": "inverse_power" } }), None);
+    for (k, b) in [0.22914364282, 0.70127478626, -2.69979832834, 0.53740657657].into_iter().enumerate() {
+        close(&table(&json!(life.result), "coefficients")[k][1], b);
+    }
+    let t = e.save_columns(&life.id, &["median".into()]).unwrap();
+    assert_eq!(t.columns.last().unwrap().name, "VIDA_MEDIANA");
+    for (row, median) in [4675.0209301, 1405.618919, 476.8543323, 2559.4465736].into_iter().enumerate() {
+        assert!((e.rows(&d.id, row, 1).unwrap()[0][t.columns.len() - 1].as_f64().unwrap() / median - 1.0).abs() < 1e-6);
+    }
+}

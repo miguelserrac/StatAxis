@@ -5,7 +5,7 @@ use crate::run::{data_need, Data};
 use schemars::{JsonSchema, SchemaGenerator};
 use serde_json::{json, Value};
 use stataxis_core::{t, tf, Result, StatError};
-use stataxis_models::{analysis as models, anova as factorial, curve, doe, eco_analysis as eco, general, glm, multivariate, selection, subsets, ts_analysis as series};
+use stataxis_models::{analysis as models, anova as factorial, curve, doe, eco_analysis as eco, general, glm, multivariate, selection, subsets, survival, ts_analysis as series};
 use stataxis_optim::{portfolio, problem, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
 use stataxis_stats::{analysis as stats, inference, pivot, plot, power, quality, samples, tabulation};
@@ -72,6 +72,8 @@ pub fn entries() -> Vec<Entry> {
         entry::<quality::acceptance::AcceptanceParams>("quality.acceptance", t!("Planes de muestreo de aceptación")),
         entry::<quality::life::LifeParams>("quality.life", t!("Fiabilidad: distribuciones de vida con censura y percentiles")),
         entry::<quality::survival::SurvivalParams>("quality.survival", t!("Kaplan-Meier y log-rank")),
+        entry::<survival::cox_analysis::CoxParams>("quality.cox", t!("Regresión de Cox: razones de riesgos, riesgos proporcionales y curvas predichas")),
+        entry::<survival::aft_analysis::LifeRegressionParams>("quality.life_regression", t!("Regresión de datos de vida: Weibull, exponencial, lognormal y log-logística con covariables, censura y factores de aceleración")),
         entry::<factorial::BalanceParams>("models.balance", t!("Equilibrio de los órdenes aleatorios de un diseño")),
         entry::<factorial::AnovaParams>("models.anova", t!("ANOVA multifactorial con comparaciones de medias")),
         entry::<factorial::AnovaParams>("models.transformations", t!("Comparación de transformaciones de la respuesta del ANOVA")),

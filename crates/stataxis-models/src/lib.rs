@@ -23,6 +23,7 @@ pub mod regularized;
 pub mod selection;
 pub mod smoothing;
 pub mod subsets;
+pub mod survival;
 pub mod ts_analysis;
 pub mod tsa;
 pub mod vector;

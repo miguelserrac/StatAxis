@@ -84,8 +84,11 @@ function Levels({ params, dataset, value, onChange }: { params: Json; dataset: D
   return <MultiPick options={levels} value={value} onChange={(v) => onChange(v.slice(-2))} max={120} />;
 }
 
+/** Interactions of two of the columns. */
+const pairs = (names: string[]) => names.flatMap((a, i) => names.slice(i + 1).map((b) => `${a}:${b}`));
+
 /** One of the values that a column takes; the first one until another is chosen. */
-function Level({ column, prefer, dataset, label, value, onChange }: { column: string | null; prefer?: RegExp; dataset: DatasetInfo | null; label: string; value: string | null; onChange: (v: string) => void }) {
+function Level({ column, prefer, none, dataset, label, value, onChange }: { column: string | null; prefer?: RegExp; none?: string; dataset: DatasetInfo | null; label: string; value: string | null; onChange: (v: string | null) => void }) {
   const [levels, setLevels] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
@@ -97,9 +100,99 @@ function Level({ column, prefer, dataset, label, value, onChange }: { column: st
   }, [dataset?.id, column]);
   const known = value !== null && levels.includes(value);
   useEffect(() => {
-    if (levels.length && !known) onChange(levels.find((l) => prefer?.test(l)) ?? levels[0]);
+    if (levels.length && !known && (none === undefined || value !== null)) onChange(none !== undefined ? null : (levels.find((l) => prefer?.test(l)) ?? levels[0]));
   }, [levels, known]);
+  if (none !== undefined) return <Select label={label} value={known ? value : ""} options={[["", none], ...levels.map((l): [string, string] => [l, l])]} onChange={(v) => onChange(v || null)} />;
   return <Select label={label} value={known ? value : (levels[0] ?? "")} options={levels.map((l): [string, string] => [l, l])} onChange={onChange} />;
+}
+
+/** Values that each column takes, by column. */
+function useLevels(dataset: DatasetInfo | null, columns: string[]): Record<string, string[]> {
+  const [levels, setLevels] = useState<Record<string, string[]>>({});
+  const key = JSON.stringify(columns);
+  useEffect(() => {
+    let live = true;
+    setLevels({});
+    if (dataset) Promise.all(columns.map((c) => call<[string[], number][]>("table_levels", { id: dataset.id, columns: [c] }).then((l): [string, string[]] => [c, l.map(([v]) => v[0])]))).then((l) => live && setLevels(Object.fromEntries(l)), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [dataset?.id, key]);
+  return levels;
+}
+/** Covariates that a model takes as categories, and as numbers. */
+function split(params: Json, dataset: DatasetInfo | null): { categories: string[]; numbers: string[] } {
+  const numeric = columnsOf(dataset, "number");
+  const isNumber = (c: string) => numeric.includes(c) && !params.categorical?.includes(c);
+  const all = (params.covariates ?? []) as string[];
+  return { categories: all.filter((c) => !isNumber(c)), numbers: all.filter(isNumber) };
+}
+
+/** Level with which the others of each categorical covariate are compared. */
+function References({ params, dataset, value, onChange }: { params: Json; dataset: DatasetInfo | null; value: Record<string, string>; onChange: (v: Json) => void }) {
+  const { categories } = split(params, dataset);
+  const levels = useLevels(dataset, categories);
+  return (
+    <div className="space-y-1.5">
+      {categories.map((c) => (
+        <div key={c} className="grid grid-cols-2 items-center gap-1.5">
+          <span className="truncate" title={c}>{c}</span>
+          <Select label={t("Nivel de referencia de {}", c)} value={levels[c]?.includes(value[c]) ? value[c] : (levels[c]?.[0] ?? "")} options={(levels[c] ?? []).map((l): [string, string] => [l, l])} onChange={(l) => onChange({ ...value, [c]: l })} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const CHANGES = (): [string, string][] => [["none", t("Sin transformar")], ["arrhenius_celsius", t("Arrhenius (°C)")], ["arrhenius_kelvin", t("Arrhenius (K)")], ["arrhenius_fahrenheit", t("Arrhenius (°F)")], ["inverse_power", t("Potencia inversa")]];
+
+/** How each numeric covariate acts on life. */
+function Changes({ params, dataset, value, onChange }: { params: Json; dataset: DatasetInfo | null; value: Record<string, string>; onChange: (v: Json) => void }) {
+  return (
+    <div className="space-y-1.5">
+      {split(params, dataset).numbers.map((c) => (
+        <div key={c} className="grid grid-cols-2 items-center gap-1.5">
+          <span className="truncate" title={c}>{c}</span>
+          <Select label={t("Transformación de {}", c)} value={value[c] ?? "none"} options={CHANGES()} onChange={(v) => onChange({ ...value, [c]: v })} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface Profile { name: string; values: Record<string, number | string> }
+
+/** Values of the covariates at which a model predicts. */
+function Profiles({ params, dataset, value, naming, onChange }: { params: Json; dataset: DatasetInfo | null; value: Profile[]; naming: (n: number) => string; onChange: (v: Profile[]) => void }) {
+  const { categories, numbers } = split(params, dataset);
+  const levels = useLevels(dataset, categories);
+  const set = (i: number, c: Partial<Profile>) => onChange(value.map((p, j) => (j === i ? { ...p, ...c } : p)));
+  const put = (i: number, column: string, v: number | string | null) => {
+    const { [column]: _, ...rest } = value[i].values;
+    set(i, { values: v === null || v === "" ? rest : { ...rest, [column]: v } });
+  };
+  return (
+    <div className="space-y-2">
+      {value.map((p, i) => (
+        <div key={i} className="space-y-1.5 rounded-sm border border-line bg-subtle p-2">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5">
+            <TextInput label={t("Nombre")} value={p.name} onChange={(name) => set(i, { name })} />
+            <IconButton icon={Trash2} label={t("Quitar")} onClick={() => onChange(value.filter((_, j) => j !== i))} />
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(params.covariates as string[]).map((c) => (
+              <Labeled key={c} label={c}>
+                {numbers.includes(c)
+                  ? <NumberInput optional label={`${p.name}: ${c}`} placeholder={t("media")} value={typeof p.values[c] === "number" ? (p.values[c] as number) : null} onChange={(v) => put(i, c, v)} />
+                  : <Select label={`${p.name}: ${c}`} value={levels[c]?.includes(String(p.values[c])) ? String(p.values[c]) : ""} options={[["", t("referencia")], ...(levels[c] ?? []).map((l): [string, string] => [l, l])]} onChange={(v) => put(i, c, v)} />}
+              </Labeled>
+            ))}
+          </div>
+        </div>
+      ))}
+      <Button icon={Plus} disabled={!params.covariates?.length || value.length >= 12} onClick={() => onChange([...value, { name: naming(value.length + 1), values: value.length ? value[value.length - 1].values : {} }])}>{t("Añadir")}</Button>
+    </div>
+  );
 }
 
 function OrderField({ value, onChange }: { value: Json | null; onChange: (v: Json | null) => void }) {
@@ -232,6 +325,20 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
     if (f.key === "response" && params.factors?.includes(v)) changes.factors = params.factors.filter((x: string) => x !== v);
     const factors = (changes.factors ?? params.factors) as string[] | undefined;
     for (const k of ["excluded", "swapped"]) if (factors && params[k] && f.key !== k) changes[k] = params[k].filter((e: string) => e.split(":").every((x) => factors.includes(x)));
+    // What was said of a covariate that leaves the model goes with it.
+    if (f.key === "covariates" || f.key === "strata") {
+      const covariates = (changes.covariates ?? params.covariates ?? []) as string[];
+      const usable = [...covariates, ...((changes.strata ?? params.strata ?? []) as string[])];
+      if (params.interactions) changes.interactions = params.interactions.filter((e: string) => pairs(usable).includes(e));
+      if (params.profiles) changes.profiles = params.profiles.map((p: Profile) => ({ ...p, values: Object.fromEntries(Object.entries(p.values).filter(([c]) => covariates.includes(c))) }));
+      for (const k of ["categorical", "time_varying"]) if (params[k]) changes[k] = params[k].filter((c: string) => covariates.includes(c));
+      for (const k of ["references", "changes"]) if (params[k]) changes[k] = Object.fromEntries(Object.entries(params[k]).filter(([c]) => covariates.includes(c)));
+    }
+    if (f.key === "categorical") {
+      const turned = (c: string) => (v as string[]).includes(c) !== Boolean(params.categorical?.includes(c));
+      if (params.profiles) changes.profiles = params.profiles.map((p: Profile) => ({ ...p, values: Object.fromEntries(Object.entries(p.values).filter(([c]) => !turned(c))) }));
+      for (const k of ["references", "changes"]) if (params[k]) changes[k] = Object.fromEntries(Object.entries(params[k]).filter(([c]) => !turned(c)));
+    }
     patch(kind, changes);
   };
   if (f.type === "toggle")
@@ -243,6 +350,8 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
         {f.help && <span className="mt-0.5 block pl-[22px] text-[11px] leading-snug text-ink-3">{f.help}</span>}
       </div>
     );
+  if (f.key === "categorical" && !columnsOf(dataset, "number").some((c) => params[f.from!]?.includes(c))) return null;
+  if ((f.type === "references" && !split(params, dataset).categories.length) || (f.type === "changes" && !split(params, dataset).numbers.length)) return null;
   const input = () => {
     switch (f.type) {
       case "column": {
@@ -250,7 +359,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
         return <Select label={f.label} value={value ?? ""} options={f.optional ? [["", f.placeholder ?? t("Ninguna")], ...names] : names} onChange={(v) => set(v || null)} />;
       }
       case "columns":
-        return <MultiPick options={f.from ? (params[f.from] ?? []) : columnsOf(dataset, f.accept ?? "any")} value={(value ?? []).filter((v: string) => !f.from || (params[f.from] ?? []).includes(v))} onChange={set} />;
+        return <MultiPick options={f.from ? columnsOf(dataset, f.accept ?? "any").filter((c) => params[f.from!]?.includes(c)) : columnsOf(dataset, f.accept ?? "any")} value={(value ?? []).filter((v: string) => !f.from || (params[f.from] ?? []).includes(v))} onChange={set} />;
       case "select":
         return <Select label={f.label} value={String(value)} options={f.options!} onChange={(v) => set(f.numeric ? Number(v) : v)} />;
       case "number":
@@ -265,13 +374,21 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
       case "levels":
         return <Levels params={params} dataset={dataset} value={value ?? []} onChange={set} />;
       case "level":
-        return <Level label={f.label} column={params[f.of!]} prefer={f.prefer} dataset={dataset} value={value ?? null} onChange={set} />;
+        return <Level label={f.label} column={params[f.of!]} prefer={f.prefer} none={f.optional ? f.placeholder : undefined} dataset={dataset} value={value ?? null} onChange={set} />;
       case "choices":
         return <Choices options={f.options!} value={value ?? []} onChange={set} />;
       case "effects":
         return <Effects params={params} value={value ?? []} onChange={set} />;
       case "goals":
         return <Goals dataset={dataset} factors={params.factors ?? []} value={value ?? []} onChange={set} />;
+      case "references":
+        return <References params={params} dataset={dataset} value={value ?? {}} onChange={set} />;
+      case "changes":
+        return <Changes params={params} dataset={dataset} value={value ?? {}} onChange={set} />;
+      case "products":
+        return <Choices options={pairs([...(params.covariates ?? []), ...(params.strata ?? [])]).map((e): [string, string] => [e, e.replace(":", " \u00d7 ")])} value={value ?? []} onChange={set} />;
+      case "profiles":
+        return <Profiles params={params} dataset={dataset} value={value ?? []} naming={f.naming!} onChange={set} />;
       case "results":
         return <Results value={value ?? []} onChange={set} />;
       case "distribution":
@@ -287,7 +404,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
     }
   };
   // A label element would steal the clicks of composed controls.
-  const composed = ["columns", "formula", "levels", "order", "choices", "effects", "results", "goals", "distribution"].includes(f.type) || f.slider;
+  const composed = ["columns", "formula", "levels", "order", "choices", "effects", "results", "goals", "distribution", "references", "changes", "products", "profiles"].includes(f.type) || f.slider;
   if (composed)
     return (
       <div>

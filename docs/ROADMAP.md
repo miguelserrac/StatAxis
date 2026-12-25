@@ -18,14 +18,14 @@
 
 ## Etapa 1: supervivencia
 
-- [ ] Regresión de Cox: covariables numéricas y categóricas, interacciones, estratos, empates de Efron y Breslow, formato inicio-fin
-- [ ] Contrastes de Wald, razón de verosimilitudes y puntuación, concordancia y AIC
-- [ ] Riesgos proporcionales con residuos de Schoenfeld, por variable y global, y sugerencias cuando falla
-- [ ] Residuos de martingala y de desviación, influencia, supervivencia basal, curvas para perfiles y gráfico de bosque
-- [ ] Avisos de pocos eventos por variable, separación y falta de convergencia
-- [ ] Regresión de datos de vida: Weibull, exponencial, lognormal y log-logística con censura por la derecha, por la izquierda y por intervalo
-- [ ] Factores de aceleración, Arrhenius, potencia inversa, percentiles de vida, probabilidad de los residuos y comparación de distribuciones
-- [ ] Muestras sintéticas de supervivencia
+- [x] Regresión de Cox: covariables numéricas y categóricas, interacciones, estratos, empates de Efron y Breslow, formato inicio-fin
+- [x] Contrastes de Wald, razón de verosimilitudes y puntuación, concordancia y AIC
+- [x] Riesgos proporcionales con residuos de Schoenfeld, por variable y global, y sugerencias cuando falla
+- [x] Residuos de martingala y de desviación, influencia, supervivencia basal, curvas para perfiles y gráfico de bosque
+- [x] Avisos de pocos eventos por variable, separación y falta de convergencia
+- [x] Regresión de datos de vida: Weibull, exponencial, lognormal y log-logística con censura por la derecha, por la izquierda y por intervalo
+- [x] Factores de aceleración, Arrhenius, potencia inversa, percentiles de vida, probabilidad de los residuos y comparación de distribuciones
+- [x] Muestras sintéticas de supervivencia
 
 ## Etapa 2: contrastes que faltan
 

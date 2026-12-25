@@ -77,7 +77,7 @@ pub struct LifeParams {
 
 /// Logarithms of the density and of the survival of the standard variable of
 /// `ln(t)`.
-fn standard(model: Model, z: f64) -> (f64, f64) {
+pub fn standard(model: Model, z: f64) -> (f64, f64) {
     match model {
         Model::Lognormal => {
             let tail = norm_cdf(-z);
@@ -94,7 +94,7 @@ fn standard(model: Model, z: f64) -> (f64, f64) {
 }
 
 /// Position of a probability of failure in the standard variable.
-fn position(model: Model, p: f64) -> f64 {
+pub fn position(model: Model, p: f64) -> f64 {
     match model {
         Model::Lognormal => norm_quantile(p),
         Model::Loglogistic => (p / (1.0 - p)).ln(),
@@ -324,7 +324,7 @@ impl Fit {
 }
 
 /// Median ranks of the failures, corrected for the units withdrawn before.
-fn ranks(l: &Lives) -> Vec<(f64, f64)> {
+pub fn ranks(l: &Lives) -> Vec<(f64, f64)> {
     let n = l.time.len() as f64;
     let mut order: Vec<usize> = (0..l.time.len()).collect();
     order.sort_by(|a, b| l.time[*a].total_cmp(&l.time[*b]).then(l.failed[*b].cmp(&l.failed[*a])));
@@ -340,7 +340,7 @@ fn ranks(l: &Lives) -> Vec<(f64, f64)> {
 }
 
 /// Round values between two decimal logarithms.
-fn powers((lo, hi): (f64, f64)) -> Vec<Tick> {
+pub fn powers((lo, hi): (f64, f64)) -> Vec<Tick> {
     let steps: [&[f64]; 4] = [&[1.0], &[1.0, 2.0, 5.0], &[1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.0], &[1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 7.0, 8.0, 9.0]];
     let mut out = vec![];
     for s in steps {

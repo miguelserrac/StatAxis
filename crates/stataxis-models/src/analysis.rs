@@ -73,7 +73,7 @@ pub(crate) fn by_x(x: &[f64], ys: &[&[f64]]) -> (Vec<f64>, Vec<Vec<f64>>) {
 }
 
 /// Moving average used as a visual guide in the residual plots.
-fn smooth(x: &[f64], y: &[f64]) -> LineSeries {
+pub(crate) fn smooth(x: &[f64], y: &[f64]) -> LineSeries {
     let (x, ys) = by_x(x, &[y]);
     let n = x.len();
     let w = (n / 5).max(3).min(n);

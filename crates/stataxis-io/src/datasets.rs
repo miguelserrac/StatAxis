@@ -17,7 +17,7 @@ pub struct SampleInfo {
     pub description: &'static str,
 }
 
-pub const SAMPLES: [SampleInfo; 12] = [
+pub const SAMPLES: [SampleInfo; 14] = [
     SampleInfo {
         name: "ventas_retail",
         title: t!("Ventas retail"),
@@ -74,6 +74,16 @@ pub const SAMPLES: [SampleInfo; 12] = [
         description: t!("Horas hasta el fallo de dos proveedores, con ensayos que terminaron sin fallo: Weibull y supervivencia."),
     },
     SampleInfo {
+        name: "seguimiento_pacientes",
+        title: t!("Seguimiento de pacientes"),
+        description: t!("Meses hasta la recaída de 260 pacientes con censura, tratamiento, edad, estadio y un marcador; el efecto de la cirugía cambia con el tiempo: regresión de Cox."),
+    },
+    SampleInfo {
+        name: "ensayo_acelerado",
+        title: t!("Ensayo de vida acelerado"),
+        description: t!("Aislantes sometidos a tres temperaturas y tres tensiones con inspecciones cada 100 horas, así que cada fallo solo se conoce entre dos límites: Arrhenius y potencia inversa."),
+    },
+    SampleInfo {
         name: "encuesta_clientes",
         title: t!("Encuesta a clientes"),
         description: t!("Nueve preguntas valoradas de 1 a 7, el canal, la edad y el gasto de tres segmentos: análisis factorial, discriminante, correspondencias y PLS."),
@@ -113,6 +123,8 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "reaccion_quimica" => reaction(&mut seeded_rng(seed, 13)),
         "mezcla_adhesivo" => adhesive(&mut seeded_rng(seed, 14)),
         "vida_rodamientos" => bearings(&mut seeded_rng(seed, 12)),
+        "seguimiento_pacientes" => patients(&mut seeded_rng(seed, 17)),
+        "ensayo_acelerado" => stress(&mut seeded_rng(seed, 18)),
         "economia_trimestral" => economy(&mut seeded_rng(seed, 16)),
         "encuesta_clientes" => survey(&mut seeded_rng(seed, 13)),
         _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
@@ -192,6 +204,68 @@ fn bearings(r: &mut StatRng) -> Table {
         load.push(kn);
     }
     Table::new(vec![text("proveedor", &supplier), Column::numeric("horas", hours), text("estado", &state), Column::numeric("carga_kn", load)])
+}
+
+/// Relapses under two treatments. Surgery raises the risk at first and lowers
+/// it later, so its hazard is not proportional.
+fn patients(r: &mut StatRng) -> Table {
+    let stages = ["I", "II", "III"];
+    let (mut id, mut arm, mut age, mut stage, mut marker, mut surgery, mut months, mut state) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+    for i in 0..260 {
+        let treated = i % 2 == 1;
+        let a = round((61.0 + 10.0 * z(r)).clamp(28.0, 88.0), 0);
+        let s = match open_uniform(r) {
+            u if u < 0.4 => 0,
+            u if u < 0.75 => 1,
+            _ => 2,
+        };
+        let m = round(2.0 + 0.8 * z(r), 2);
+        let cut = open_uniform(r) < 0.45;
+        let risk = 0.03 * (a - 61.0) + [0.0, 0.45, 1.0][s] + 0.35 * (m - 2.0) - if treated { 0.6 } else { 0.0 };
+        // Weibull with another shape after surgery.
+        let (scale, shape) = if cut { (34.0, 0.75) } else { (30.0, 1.7) };
+        let life: f64 = scale * (-open_uniform(r).ln() / risk.exp()).powf(1.0 / shape);
+        // Recruitment lasts two years and the study five.
+        let end = 60.0 - 24.0 * open_uniform(r);
+        let lost = -90.0 * open_uniform(r).ln();
+        let seen = life.min(end).min(lost);
+        id.push(f64::from(i + 1));
+        arm.push(if treated { "nuevo" } else { "control" });
+        age.push(a);
+        stage.push(stages[s]);
+        marker.push(m);
+        surgery.push(if cut { "sí" } else { "no" });
+        months.push(round(seen, 1).max(0.1));
+        state.push(if life <= seen { "recaída" } else { "censura" });
+    }
+    Table::new(vec![
+        Column::numeric("paciente", id),
+        text("tratamiento", &arm),
+        Column::numeric("edad", age),
+        text("estadio", &stage),
+        Column::numeric("marcador", marker),
+        text("cirugia", &surgery),
+        Column::numeric("meses", months),
+        text("estado", &state),
+    ])
+}
+
+/// Weibull lives with an activation energy of 0.65 eV and an inverse power of
+/// 2.5, looked at every 100 hours during 3000.
+fn stress(r: &mut StatRng) -> Table {
+    let (mut kelvin, mut volts, mut from, mut to) = (vec![], vec![], vec![], vec![]);
+    for i in 0..108 {
+        let (c, v) = ([85.0, 105.0, 125.0][i % 3], [200.0, 250.0, 300.0][(i / 3) % 3]);
+        let speed = 0.65 / 8.617_333_262e-5 * (1.0 / (c + 273.15) - 1.0 / 378.15) - 2.5 * (v / 250.0f64).ln();
+        let life = 900.0 * speed.exp() * (-open_uniform(r).ln()).powf(1.0 / 2.2);
+        let last = (life / 100.0).floor() * 100.0;
+        kelvin.push(c);
+        volts.push(v);
+        // Failed before the first inspection, between two or not at all.
+        from.push(if last < 100.0 { f64::NAN } else { last.min(3000.0) });
+        to.push(if last >= 3000.0 { f64::NAN } else { last + 100.0 });
+    }
+    Table::new(vec![Column::numeric("temperatura", kelvin), Column::numeric("tension", volts), Column::numeric("desde", from), Column::numeric("hasta", to)])
 }
 
 /// Three opinions behind nine questions, which also separate the segments.

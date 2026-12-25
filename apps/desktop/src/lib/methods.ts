@@ -1,5 +1,5 @@
 import {
-  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartNoAxesColumnDecreasing, ChartScatter, CircleDot, Combine, Dices, FlaskConical, GitCompare, GitFork, Grid3x3, Hourglass, Layers, LineChart, Link2, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
+  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartNoAxesColumnDecreasing, ChartScatter, CircleDot, Combine, Dices, FlaskConical, Gauge, GitCompare, GitFork, Grid3x3, HeartPulse, Hourglass, Layers, LineChart, Link2, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
   Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Triangle, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
@@ -33,7 +33,7 @@ export type Accept = "number" | "text" | "date" | "any";
 export interface Field {
   key: string;
   label: string;
-  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "text" | "texts" | "levels" | "level" | "order" | "choices" | "effects" | "distribution" | "results" | "goals";
+  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "text" | "texts" | "levels" | "level" | "order" | "choices" | "effects" | "distribution" | "results" | "goals" | "references" | "products" | "changes" | "profiles";
   accept?: Accept;
   options?: [string, string][];
   optional?: boolean;
@@ -55,6 +55,8 @@ export interface Field {
   from?: string;
   /** Value chosen at first among those offered. */
   prefer?: RegExp;
+  /** Name of each profile until another is written. */
+  naming?: (n: number) => string;
 }
 export interface Method {
   kind: string;
@@ -69,7 +71,7 @@ export function columnsOf(d: DatasetInfo | null | undefined, accept: Accept): st
     .map((c) => c.name);
 }
 /** Names of the columns that a result writes in its table, in both languages. */
-const SAVED = /^(RESIDUOS|RESIDUALS|PREDICHOS|PREDICTED|RESIDUOS_EST|STD_RESIDUALS|LEVERAGE|COOK|PROBABILIDAD|PROBABILITY)(_\d+)?$/;
+const SAVED = /^(RESIDUOS|RESIDUALS|PREDICHOS|PREDICTED|RESIDUOS_EST|STD_RESIDUALS|LEVERAGE|COOK|PROBABILIDAD|PROBABILITY|PREDICTOR_LINEAL|LINEAR_PREDICTOR|RIESGO_RELATIVO|RELATIVE_RISK|MARTINGALA|MARTINGALE|RES_DESVIACION|DEVIANCE_RES|INFLUENCIA|INFLUENCE|VIDA_MEDIANA|MEDIAN_LIFE|COX_SNELL)(_\d+)?$/;
 /** The table without the columns saved from results: they are never the starting point of another analysis. */
 export function original<D extends DatasetInfo | null>(d: D): D {
   const columns = d?.columns.filter((c) => !SAVED.test(c.name)) ?? [];
@@ -181,7 +183,9 @@ const curves = (): [string, string][] => [
 const named = (d: DatasetInfo | null, pattern: RegExp, accept: Accept = "any") => columnsOf(d, accept).find((c) => pattern.test(c)) ?? null;
 const SUBGROUP = /^(muestra|subgrupo|lote|turno|sample|subgroup|batch|shift)/i;
 const STATUS = /^(estado|status|event|censur|cens|fallo|failed|fin$|resultado)/i;
-const FAILED = /^(1|s[ií]|yes|true|verdadero|fall(o|ó|ado|a)|fail(ed|ure)?|f|muert[oe]|dead|event[o]?)$/i;
+const FAILED = /^(1|s[ií]|yes|true|verdadero|fall(o|ó|ado|a)|fail(ed|ure)?|f|muert[oe]|fallecid[oa]|exitus|dead|death|died|event[o]?|recaída|recaida|relapsed?|recurrence)$/i;
+const HEAT = /^temp/i;
+const STRESS = /^(tensi[oó]n|volt|carga|load|esfuerzo|stress|presi[oó]n|pressure)/i;
 const COUNT = /^(defect|fallo|rechaz|reject|fail|nonconf)/i;
 const INSPECTED = /^(revisad|inspec|tama|size|checked|n$)/i;
 const subgroup = (when?: (p: Json) => boolean): Field => ({ key: "subgroup", label: t("Subgrupo"), type: "column", accept: "any", optional: true, placeholder: t("Filas consecutivas"), when });
@@ -198,8 +202,18 @@ const lives = (): Field[] => [
 const lifeStart = (d: DatasetInfo | null): Json => {
   const numbers = columnsOf(d, "number");
   const status = columnsOf(d, "any").find((c) => STATUS.test(c)) ?? null;
-  const time = numbers.find((c) => c !== status && /^(tiempo|horas|ciclos|vida|duraci|dias|días|time|hours|cycles|life|days|km)/i.test(c)) ?? numbers.find((c) => c !== status) ?? "";
+  const time = numbers.find((c) => c !== status && /^(tiempo|horas|ciclos|vida|duraci|dias|días|semanas|meses|años|seguimiento|time|hours|cycles|life|days|weeks|months|years|follow|km)/i.test(c)) ?? numbers.find((c) => c !== status) ?? "";
   return { time, status, failed: null, group: columnsOf(d, "text").find((c) => c !== status) ?? null };
+};
+
+/** Time, state and covariates that the names of the columns suggest. */
+const survivors = (d: DatasetInfo | null) => {
+  const { time: first, status } = lifeStart(d);
+  const from = named(d, /^(desde|inicio|entrada|from|start|entry|lower)/i, "number");
+  const upper = named(d, /^(hasta|fin|salida|to$|end|stop|upper)/i, "number");
+  const id = named(d, /^(id|paciente|sujeto|unidad|patient|subject|unit)(\b|_|$)/i);
+  const covariates = columnsOf(d, "any").filter((c) => ![...(from && upper ? [from, upper] : [first]), status, id].includes(c) && !ORDER.test(c) && d!.columns.find((x) => x.name === c)!.kind !== "date").slice(0, 8);
+  return { time: first, limits: from && upper ? [from, upper] : null, status, covariates, id };
 };
 
 export let METHODS: Record<string, Method>;
@@ -444,8 +458,8 @@ localized(() => {
       fields: [
         ...lives(),
         { key: "distribution", label: t("Distribución"), type: "select", options: [["weibull", t("Weibull de 2 parámetros")], ["weibull3", t("Weibull de 3 parámetros")], ["exponential", t("Exponencial")], ["lognormal", t("Lognormal")], ["loglogistic", t("Log-logística")]] },
-        { key: "percentiles", label: t("Percentiles (% de fallos)"), type: "numbers", help: t("El 10 da la vida B10.") },
-        { key: "times", label: t("Fiabilidad en los tiempos"), type: "numbers", placeholder: "500; 1000" },
+        { key: "percentiles", label: t("Percentiles (% de fallos)"), type: "values", min: 0, max: 100, help: t("El 10 da la vida B10.") },
+        { key: "times", label: t("Fiabilidad en los tiempos"), type: "values", placeholder: "500; 1000" },
         confidence(),
       ],
       defaults: (d) => ({ ...lifeStart(d), distribution: "weibull", percentiles: [1, 5, 10, 50, 90], times: [], confidence: 0.95 }),
@@ -454,6 +468,59 @@ localized(() => {
       kind: "quality.survival",
       fields: [...lives(), confidence()],
       defaults: (d) => ({ ...lifeStart(d), confidence: 0.95 }),
+    },
+    "quality.cox": {
+      kind: "quality.cox",
+      fields: [
+        { key: "time", label: t("Tiempo"), type: "column", accept: "number", help: t("Hasta el evento o hasta el final de la observación.") },
+        { key: "entry", label: t("Entrada en observación"), type: "column", accept: "number", optional: true, placeholder: t("Todas desde el origen"), help: t("Para entradas tardías o covariables que cambian: una fila por periodo, de la entrada al tiempo.") },
+        { key: "status", label: t("Estado al terminar"), type: "column", accept: "any", optional: true, placeholder: t("Todas con evento") },
+        { key: "failed", label: t("Valor que significa evento"), type: "level", of: "status", prefer: FAILED, when: (p) => Boolean(p.status), help: t("Las demás filas quedan censuradas.") },
+        { key: "covariates", label: t("Covariables"), type: "columns", accept: "any" },
+        { key: "categorical", label: t("Números tratados como categorías"), type: "columns", from: "covariates", accept: "number", when: (p) => p.covariates?.length > 0 },
+        { key: "references", label: t("Nivel de referencia"), type: "references" },
+        { key: "interactions", label: t("Interacciones"), type: "products", when: (p) => (p.covariates?.length ?? 0) + (p.strata?.length ?? 0) > 1 },
+        { key: "strata", label: t("Estratos"), type: "columns", accept: "any", help: t("Cada combinación tiene su propio riesgo basal, sin estimar su efecto.") },
+        { key: "time_varying", label: t("Efectos que cambian con el tiempo"), type: "columns", from: "covariates", accept: "any", when: (p) => p.covariates?.length > 0 },
+        { key: "time_function", label: t("Forma del cambio"), type: "select", options: [["log", t("Con el logaritmo del tiempo")], ["linear", t("Lineal con el tiempo")]], when: (p) => p.time_varying?.length > 0 },
+        { key: "profiles", label: t("Perfiles para predecir"), type: "profiles", naming: (n) => t("Perfil {}", n), help: t("Lo que quede vacío toma la media o el nivel de referencia.") },
+        { key: "times", label: t("Supervivencia en los tiempos"), type: "values", placeholder: t("Cuartiles de los eventos") },
+        { key: "ties", label: t("Eventos empatados"), type: "select", options: [["efron", "Efron"], ["breslow", "Breslow"]] },
+        { key: "transform", label: t("Tiempo en el contraste de riesgos proporcionales"), type: "select", options: [["km", t("Uno menos Kaplan-Meier")], ["identity", t("Sin transformar")], ["rank", t("Rango")], ["log", t("Logaritmo")]] },
+        { key: "id", label: t("Identificador del sujeto"), type: "column", accept: "any", optional: true, help: t("Necesario si un sujeto ocupa varias filas.") },
+        { key: "robust", label: t("Errores típicos robustos"), type: "toggle", help: t("Agrupados por el identificador, si se indica.") },
+        confidence(),
+      ],
+      defaults: (d) => {
+        const { time, status, covariates, limits, id } = survivors(d);
+        return { time: limits?.[1] ?? time, entry: limits?.[0] ?? null, status, failed: null, covariates, categorical: [], references: {}, interactions: [], strata: [], time_varying: [], time_function: "log", profiles: [], times: [], ties: "efron", transform: "km", id, robust: false, confidence: 0.95 };
+      },
+    },
+    "quality.life_regression": {
+      kind: "quality.life_regression",
+      fields: [
+        { key: "time", label: t("Duración o inicio del intervalo"), type: "column", accept: "number" },
+        { key: "upper", label: t("Final del intervalo"), type: "column", accept: "number", optional: true, placeholder: t("No hay intervalos"), help: t("Sin final, la unidad seguía en marcha; sin inicio, falló antes del final; iguales, el tiempo es exacto.") },
+        { key: "status", label: t("Estado al terminar"), type: "column", accept: "any", optional: true, placeholder: t("Todas fallaron"), when: (p) => !p.upper },
+        { key: "failed", label: t("Valor que indica fallo"), type: "level", of: "status", prefer: FAILED, when: (p) => Boolean(p.status) && !p.upper, help: t("Las demás filas son unidades retiradas sin fallo (censuradas).") },
+        { key: "left", label: t("Valor que indica fallo anterior"), type: "level", of: "status", optional: true, placeholder: t("Ninguno"), when: (p) => Boolean(p.status) && !p.upper, help: t("La unidad ya había fallado al mirarla: censura por la izquierda.") },
+        { key: "covariates", label: t("Covariables"), type: "columns", accept: "any" },
+        { key: "categorical", label: t("Números tratados como categorías"), type: "columns", from: "covariates", accept: "number", when: (p) => p.covariates?.length > 0 },
+        { key: "changes", label: t("Transformación de la carga"), type: "changes" },
+        { key: "references", label: t("Nivel de referencia"), type: "references" },
+        { key: "interactions", label: t("Interacciones"), type: "products", when: (p) => p.covariates?.length > 1 },
+        { key: "distribution", label: t("Distribución"), type: "select", options: [["weibull", "Weibull"], ["exponential", t("Exponencial")], ["lognormal", t("Lognormal")], ["loglogistic", t("Log-logística")]] },
+        { key: "profiles", label: t("Condiciones para predecir"), type: "profiles", naming: (n) => (n === 1 ? t("Uso") : t("Condición {}", n)), help: t("Los factores de aceleración se refieren a la primera. Lo que quede vacío toma la media o el nivel de referencia.") },
+        { key: "percentiles", label: t("Percentiles (% de fallos)"), type: "values", min: 0, max: 100, help: t("El 10 da la vida B10.") },
+        { key: "times", label: t("Fiabilidad en los tiempos"), type: "values", placeholder: "500; 1000" },
+        confidence(),
+      ],
+      defaults: (d) => {
+        const { time, limits, status, covariates } = survivors(d);
+        const numbers = covariates.filter((c) => columnsOf(d, "number").includes(c));
+        const changes = Object.fromEntries([...numbers.filter((c) => HEAT.test(c)).map((c) => [c, "arrhenius_celsius"]), ...numbers.filter((c) => STRESS.test(c)).map((c) => [c, "inverse_power"])]);
+        return { time: limits?.[0] ?? time, upper: limits?.[1] ?? null, status, failed: null, left: null, covariates, categorical: [], references: {}, interactions: [], changes, distribution: "weibull", profiles: [], percentiles: [1, 10, 50, 90], times: [], confidence: 0.95 };
+      },
     },
     "models.balance": {
       kind: "models.balance",
@@ -1003,6 +1070,8 @@ localized(() => {
         items: [
           { label: t("Vida útil"), icon: Hourglass, kind: "quality.life" },
           { label: t("Supervivencia"), icon: ChartNoAxesColumnDecreasing, kind: "quality.survival" },
+          { label: t("Regresión de Cox"), icon: HeartPulse, kind: "quality.cox" },
+          { label: t("Vida con covariables"), icon: Gauge, kind: "quality.life_regression" },
         ],
       },
       {
@@ -1147,6 +1216,8 @@ localized(() => {
     "quality.acceptance": t("Muestreo de aceptación"),
     "quality.life": t("Vida útil"),
     "quality.survival": t("Supervivencia"),
+    "quality.cox": t("Regresión de Cox"),
+    "quality.life_regression": t("Regresión de datos de vida"),
     "models.balance": t("Equilibrio de los órdenes"),
     "models.anova": t("ANOVA multifactorial"),
     "models.transformations": t("Transformaciones de la respuesta"),
@@ -1195,4 +1266,6 @@ localized(() => {
 });
 /** Results that hold a model the comparison understands. */
 export const COMPARABLE = ["models.anova", "models.regression", "models.selection", "models.simple", "models.polynomial", "models.nonlinear", "models.general", "models.surface", "models.mixture"];
+/** Analyses whose results can be written in the table with `F9`. */
+export const SAVES_COLUMNS = ["models.regression", "models.logistic", "models.anova", "quality.cox", "quality.life_regression"];
 export const NEEDS_DATA = (kind: string) => ["stats", "models", "business", "quality"].includes(kind.split(".")[0]) && !["quality.acceptance", "stats.distribution", "stats.proportions", "stats.power", "stats.precision", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);
