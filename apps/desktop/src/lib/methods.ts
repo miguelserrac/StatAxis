@@ -323,7 +323,8 @@ localized(() => {
       ],
       defaults: (d) => {
         const texts = columnsOf(d, "text");
-        return { test: "friedman", columns: repeatedColumns("friedman", d), long: false, value: measures(d).at(-1) ?? null, condition: texts[0] ?? null, subject: columnsOf(d, "any").find((c) => SUBJECT.test(c)) ?? texts[1] ?? null, positive: null, method: "auto", correction: "holm", alpha: 0.05 };
+        const subject = columnsOf(d, "any").find((c) => SUBJECT.test(c)) ?? texts[1] ?? null;
+        return { test: "friedman", columns: repeatedColumns("friedman", d), long: false, value: measures(d).at(-1) ?? null, condition: texts.find((c) => c !== subject) ?? null, subject, positive: null, method: "auto", correction: "holm", alpha: 0.05 };
       },
       adapt: (p, d) => ({ columns: repeatedColumns(p.test, d, p.columns), correction: p.test !== "friedman" && p.correction === "nemenyi" ? "holm" : p.correction }),
     },

@@ -39,7 +39,8 @@
 
 ## Cierre
 
-- [ ] README en inglés y capturas
+- [x] README en inglés y capturas de lo nuevo
+- [x] Repaso en la interfaz de los análisis nuevos en español e inglés, con tablas hechas a mano, formato largo e informes en Word
 
 # Versión 0.2.0
 

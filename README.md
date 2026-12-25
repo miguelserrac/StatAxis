@@ -83,6 +83,22 @@ The state of every feature is listed in [docs/ROADMAP.md](docs/ROADMAP.md) (in S
     <td align="center"><sub>Cointegration and other econometric tests</sub></td>
     <td align="center"><sub>Monte Carlo risk simulation</sub></td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/cox-regression.png" alt="Cox regression with a forest plot of the hazard ratios and survival curves of two profiles" /></td>
+    <td><img src="docs/screenshots/life-regression.png" alt="Weibull regression of an accelerated life test with temperature and voltage" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Cox regression with survival curves for the profiles you choose</sub></td>
+    <td align="center"><sub>Accelerated life test extrapolated to the conditions of use</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/repeated-measures.png" alt="Friedman test of three repeated measures with Kendall's W" /></td>
+    <td><img src="docs/screenshots/outliers.png" alt="Generalized ESD test with two outliers and buttons to exclude them" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Repeated measures with Kendall's W and pairwise comparisons</sub></td>
+    <td align="center"><sub>Outliers, excluded with the filter and never deleted</sub></td>
+  </tr>
 </table>
 
 ![Time series forecast in the dark theme](docs/screenshots/forecast-dark.png)

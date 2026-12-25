@@ -1761,6 +1761,7 @@
  "Los residuos se apartan de la normal: los intervalos son aproximados.": "The residuals depart from the normal: the intervals are approximate.",
  "Los residuos son compatibles con una normal.": "The residuals are compatible with a normal distribution.",
  "Los residuos ya son compatibles con la normalidad sin transformar ({}). No hace falta complicar el modelo.": "The residuals are already compatible with normality without transforming ({}). There is no need to complicate the model.",
+ "Los resultados, las condiciones y los sujetos deben estar en tres columnas distintas.": "The results, the conditions and the subjects must be in three different columns.",
  "Los riesgos deben estar entre 0 y 50 %.": "Risks must be between 0 and 50 %.",
  "Los tiempos de «{}» deben ser mayores que cero para ajustar una distribución de vida.": "The times in \"{}\" must be greater than zero to fit a life distribution.",
  "Los tiempos deben ser números.": "Times must be numbers.",

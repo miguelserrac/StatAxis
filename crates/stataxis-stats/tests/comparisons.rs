@@ -86,6 +86,8 @@ fn one_row_for_each_measure_gives_the_same() {
     let r = run!(repeated, &make(value.clone()), p.clone()).unwrap();
     assert_eq!(metric(&r, "n"), 11.0);
     assert!(text(&r).ends_with(": 1."));
+    // The three columns must be different.
+    assert!(run!(repeated, &make(value.clone()), json!({ "test": "friedman", "long": true, "value": "valor", "condition": "quien", "subject": "quien" })).is_err());
     // Two values of a subject in the same condition are an error.
     who[1] = 0.0;
     let mut again = what.clone();

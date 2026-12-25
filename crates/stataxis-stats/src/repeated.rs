@@ -229,6 +229,9 @@ fn layout(table: &Table, p: &RepeatedParams, known: &dyn Fn(&str, usize) -> Resu
     }
     let need = |c: &Option<String>, what: &str| c.clone().filter(|c| !c.is_empty()).ok_or_else(|| StatError::invalid(tf!("Indica la columna de {}.", what)));
     let (value, condition, subject) = (need(&p.value, t!("los resultados"))?, need(&p.condition, t!("las condiciones"))?, need(&p.subject, t!("los sujetos"))?);
+    if value == condition || value == subject || condition == subject {
+        return Err(StatError::invalid(t!("Los resultados, las condiciones y los sujetos deben estar en tres columnas distintas.")));
+    }
     let (c, s) = (table.factor(&condition)?, table.factor(&subject)?);
     if c.levels.len() > 50 {
         return Err(StatError::invalid(tf!("«{}» tiene {} grupos; el máximo es 50. Elige una variable categórica.", condition, c.levels.len())));
