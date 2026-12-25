@@ -29,12 +29,13 @@
 
 ## Etapa 2: contrastes que faltan
 
-- [ ] Friedman con W de Kendall y comparaciones por parejas
-- [ ] McNemar exacto y asintótico, y Q de Cochran
-- [ ] Dunnett en el ANOVA de uno y de varios factores
-- [ ] Kappa de Cohen simple y ponderada, y kappa de Fleiss
-- [ ] Alfa de Cronbach
-- [ ] Grubbs y ESD generalizado
+- [x] Friedman con W de Kendall y comparaciones por parejas
+- [x] McNemar exacto y asintótico, y Q de Cochran
+- [x] Dunnett en el ANOVA de uno y de varios factores
+- [x] Kappa de Cohen simple y ponderada, y kappa de Fleiss
+- [x] Alfa de Cronbach
+- [x] Grubbs y ESD generalizado
+- [x] Muestra sintética con medidas repetidas, evaluadores, una escala y dos valores anómalos
 
 ## Cierre
 

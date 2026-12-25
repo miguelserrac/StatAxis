@@ -8,7 +8,7 @@ use stataxis_core::{t, tf, Result, StatError};
 use stataxis_models::{analysis as models, anova as factorial, curve, doe, eco_analysis as eco, general, glm, multivariate, selection, subsets, survival, ts_analysis as series};
 use stataxis_optim::{portfolio, problem, scenarios};
 use stataxis_risk::{analysis as risk, whatif};
-use stataxis_stats::{analysis as stats, inference, pivot, plot, power, quality, samples, tabulation};
+use stataxis_stats::{agreement, analysis as stats, inference, outliers, repeated, pivot, plot, power, quality, samples, tabulation};
 
 pub struct Entry {
     pub kind: &'static str,
@@ -58,6 +58,10 @@ pub fn entries() -> Vec<Entry> {
         entry::<stats::FitParams>("stats.fit_distribution", t!("Ajuste de distribuciones")),
         entry::<stats::HypothesisParams>("stats.hypothesis_test", t!("Comparación de grupos y tablas de contingencia")),
         entry::<stats::CorrelationParams>("stats.correlation", t!("Matriz de correlación")),
+        entry::<repeated::RepeatedParams>("stats.repeated", t!("Medidas repetidas: Friedman, McNemar y Q de Cochran")),
+        entry::<agreement::KappaParams>("stats.agreement", t!("Acuerdo entre evaluadores: kappa de Cohen y de Fleiss")),
+        entry::<agreement::AlphaParams>("stats.reliability", t!("Fiabilidad de una escala: alfa de Cronbach")),
+        entry::<outliers::OutlierParams>("stats.outliers", t!("Valores anómalos: Grubbs y ESD generalizado")),
         entry::<samples::OneSampleParams>("stats.one_sample", t!("Una muestra: t, signos, rangos y varianza")),
         entry::<samples::TwoSampleParams>("stats.two_sample", t!("Dos muestras o pares: medias, medianas y varianzas")),
         entry::<samples::ProportionParams>("stats.proportions", t!("Contrastes de una o dos proporciones")),

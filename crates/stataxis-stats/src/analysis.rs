@@ -15,16 +15,16 @@ use serde_json::json;
 use stataxis_core::format::{auto, num, p_value, pct};
 use stataxis_core::{
     AnalysisResult, AssumptionCheck, Band, BarSeries, Cell, Chart, ChartData, LineSeries, Marker, Metric, Module,
-    NumberFormat as Nf, PointSet, QuickAction, Result, ResultTable, Section, StatError, Status, Table,
+    NumberFormat as Nf, PointSet, QuickAction, Result, ResultTable, Section, StatError, Status, Table, Tick,
 };
 
 pub(crate) type Groups = Vec<(String, Vec<f64>)>;
 
-fn default_alpha() -> f64 {
+pub(crate) fn default_alpha() -> f64 {
     0.05
 }
 
-fn check_alpha(alpha: f64) -> Result<()> {
+pub(crate) fn check_alpha(alpha: f64) -> Result<()> {
     if alpha > 0.0 && alpha < 0.5 {
         Ok(())
     } else {
@@ -677,6 +677,9 @@ pub struct HypothesisParams {
     /// Corrección de Dunn tras Kruskal-Wallis.
     #[serde(default)]
     pub correction: Correction,
+    /// Con más de dos grupos, el de control: los demás se comparan solo con él (Dunnett tras el ANOVA). Vacío para comparar todas las parejas.
+    #[serde(default)]
+    pub control: Option<String>,
 }
 
 pub fn hypothesis_test(t: &Table, p: &HypothesisParams) -> Result<AnalysisResult> {
@@ -828,13 +831,13 @@ fn group_summary(out: &mut AnalysisResult, groups: &Groups, group: &str, value: 
     }
 }
 
-fn p_metric(p: f64, alpha: f64) -> Metric {
+pub(crate) fn p_metric(p: f64, alpha: f64) -> Metric {
     Metric::new("p_value", t!("Valor p"), p)
         .format(Nf::PValue)
         .tone(if p < alpha { Status::Ok } else { Status::Warn })
 }
 
-fn verdict(p: f64, alpha: f64, yes: &str, no: &str) -> String {
+pub(crate) fn verdict(p: f64, alpha: f64, yes: &str, no: &str) -> String {
     if p < alpha {
         tf!("{} ({}, por debajo de α = {}).", yes, p_value(p), num(alpha, 2))
     } else {
@@ -842,7 +845,7 @@ fn verdict(p: f64, alpha: f64, yes: &str, no: &str) -> String {
     }
 }
 
-fn size_word(v: f64, cuts: [f64; 3]) -> &'static str {
+pub(crate) fn size_word(v: f64, cuts: [f64; 3]) -> &'static str {
     let a = v.abs();
     if a < cuts[0] {
         t!("despreciable")
@@ -936,12 +939,15 @@ fn anova(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<(
         table.push(vec![t!("Total").into(), (a.ss_between + a.ss_within).into(), (a.df_between + a.df_within).into(), Cell::Null, Cell::Null, Cell::Null]);
         out.tables.push(table);
     }
-    let post = means::tukey_hsd(g, welch, p.alpha)?;
-    let name = if welch { "Games-Howell" } else { "Tukey HSD" };
+    let against = control(p, g)?;
+    let (post, name) = match against {
+        Some(c) => (means::against_control(g, c, welch, p.alpha)?, if welch { t!("Welch (Bonferroni)") } else { "Dunnett" }),
+        None => (means::tukey_hsd(g, welch, p.alpha)?, if welch { "Games-Howell" } else { "Tukey HSD" }),
+    };
     let mut table = ResultTable::new(
         "post_hoc",
-        &tf!("Comparaciones múltiples · {}", name),
-        &[(t!("Grupo A"), Nf::Auto), (t!("Grupo B"), Nf::Auto), (t!("Diferencia"), Nf::Auto), (t!("IC inf."), Nf::Auto), (t!("IC sup."), Nf::Auto), ("q", Nf::Auto), (t!("p ajustado"), Nf::PValue), (t!("Significativa"), Nf::Auto)],
+        &post_title(name, against.is_some()),
+        &[(if against.is_some() { t!("Grupo") } else { t!("Grupo A") }, Nf::Auto), (if against.is_some() { t!("Control") } else { t!("Grupo B") }, Nf::Auto), (t!("Diferencia"), Nf::Auto), (t!("IC inf."), Nf::Auto), (t!("IC sup."), Nf::Auto), (if against.is_some() { "t" } else { "q" }, Nf::Auto), (t!("p ajustado"), Nf::PValue), (t!("Significativa"), Nf::Auto)],
     );
     for c in &post {
         table.push(vec![c.a.as_str().into(), c.b.as_str().into(), c.difference.into(), c.ci_low.into(), c.ci_high.into(), c.statistic.into(), c.p_adjusted.into(), (c.p_adjusted < p.alpha).into()]);
@@ -962,7 +968,37 @@ fn anova(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result<(
         tf!("El factor explica el {} de la variabilidad (η²); el efecto es {}.", pct(a.eta_squared, 1), size_word(a.eta_squared, [0.01, 0.06, 0.14])),
         post_text(name, &pairs, post.len()),
     ];
+    if against.is_some() {
+        let level = pct(1.0 - p.alpha, 0);
+        let rows: Vec<(String, [f64; 3])> = post.iter().map(|c| (c.a.clone(), [c.difference, c.ci_low, c.ci_high])).collect();
+        out.charts.push(differences_chart("control", &tf!("Diferencias con el control «{}»", post[0].b), &tf!("Diferencia en {}", p.value), &tf!("IC {}", level), &rows));
+    }
     Ok(())
+}
+
+/// Position of the control group, if the comparisons are only with it.
+fn control(p: &HypothesisParams, g: &Groups) -> Result<Option<usize>> {
+    let Some(name) = p.control.as_ref().filter(|c| !c.is_empty()) else { return Ok(None) };
+    g.iter().position(|g| g.0 == *name).map(Some).ok_or_else(|| StatError::invalid(tf!("El grupo de control «{}» no está en los datos que se analizan.", name)))
+}
+
+fn post_title(name: &str, control: bool) -> String {
+    if control { tf!("Comparaciones con el control · {}", name) } else { tf!("Comparaciones múltiples · {}", name) }
+}
+
+/// Differences with their intervals around zero: one row for each, from top to bottom.
+pub fn differences_chart(id: &str, title: &str, label: &str, level: &str, rows: &[(String, [f64; 3])]) -> Chart {
+    let at = |i: usize| (rows.len() - i) as f64;
+    let (mut x, mut y) = (vec![], vec![]);
+    for (i, r) in rows.iter().enumerate() {
+        x.extend([r.1[1], r.1[2], f64::NAN]);
+        y.extend([at(i), at(i), f64::NAN]);
+    }
+    let names = rows.iter().map(|r| format!("{}: {} ({} – {})", r.0, auto(r.1[0]), auto(r.1[1]), auto(r.1[2]))).collect();
+    let points = PointSet::new(t!("Diferencia"), &rows.iter().map(|r| r.1[0]).collect::<Vec<_>>(), &(0..rows.len()).map(at).collect::<Vec<_>>()).labelled(names);
+    let mut c = Chart::new(id, title, ChartData::Scatter { points: vec![points], lines: vec![LineSeries { name: level.into(), x, y, ..LineSeries::default() }], bands: vec![], markers: vec![Marker::x(0.0, "")], vectors: vec![] }).labels(label, "");
+    c.y_ticks = rows.iter().enumerate().rev().map(|(i, r)| Tick { value: at(i), label: r.0.clone() }).collect();
+    c
 }
 
 fn post_text(name: &str, pairs: &[String], total: usize) -> String {
@@ -983,15 +1019,16 @@ fn kruskal(out: &mut AnalysisResult, p: &HypothesisParams, g: &Groups) -> Result
         p_metric(k.p_value, p.alpha),
         Metric::new("epsilon_squared", "ε²", k.epsilon_squared),
     ];
-    let post = dunn(g, p.correction)?;
+    let against = control(p, g)?;
+    let post = dunn(g, p.correction, against)?;
     let name = match p.correction {
         Correction::Holm => "Dunn (Holm)",
         Correction::Bonferroni => "Dunn (Bonferroni)",
     };
     let mut table = ResultTable::new(
         "post_hoc",
-        &tf!("Comparaciones múltiples · {}", name),
-        &[(t!("Grupo A"), Nf::Auto), (t!("Grupo B"), Nf::Auto), (t!("Dif. de rangos medios"), Nf::Auto), ("z", Nf::Auto), (t!("Valor p"), Nf::PValue), (t!("p ajustado"), Nf::PValue), (t!("Significativa"), Nf::Auto)],
+        &post_title(name, against.is_some()),
+        &[(if against.is_some() { t!("Grupo") } else { t!("Grupo A") }, Nf::Auto), (if against.is_some() { t!("Control") } else { t!("Grupo B") }, Nf::Auto), (t!("Dif. de rangos medios"), Nf::Auto), ("z", Nf::Auto), (t!("Valor p"), Nf::PValue), (t!("p ajustado"), Nf::PValue), (t!("Significativa"), Nf::Auto)],
     );
     for c in &post {
         table.push(vec![c.a.as_str().into(), c.b.as_str().into(), c.rank_difference.into(), c.z.into(), c.p_value.into(), c.p_adjusted.into(), (c.p_adjusted < p.alpha).into()]);
@@ -1371,7 +1408,7 @@ mod tests {
     }
 
     fn params(test: TestKind, value: &str) -> HypothesisParams {
-        HypothesisParams { test, value: value.into(), group: Some("grupo".into()), second: None, levels: vec![], alpha: 0.05, correction: Correction::Holm }
+        HypothesisParams { test, value: value.into(), group: Some("grupo".into()), second: None, levels: vec![], alpha: 0.05, correction: Correction::Holm, control: None }
     }
 
     #[test]

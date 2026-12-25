@@ -323,3 +323,45 @@ fn survival_models_run_on_the_samples_and_fill_the_table() {
         assert!((e.rows(&d.id, row, 1).unwrap()[0][t.columns.len() - 1].as_f64().unwrap() / median - 1.0).abs() < 1e-6);
     }
 }
+
+/// Reference values from R: `friedman.test`, `mcnemar.test`, `irr`, `psych::alpha`
+/// and `outliers::grubbs.test` with the same filtered sample.
+#[test]
+fn repeated_measures_agreement_and_outliers_run_on_the_sample() {
+    let e = Engine::new().unwrap();
+    let d = e.load(DataSource::Sample { name: "rehabilitacion".into(), seed: None }, None, vec![]).unwrap();
+    let run = |kind: &str, params: Value, filter: &str| e.run(RunRequest { kind: kind.into(), params, dataset_id: Some(d.id.clone()), filter: Some(filter.into()), ..Default::default() }, Origin::Gui, CancellationToken::new()).unwrap();
+    let some = "paciente>10";
+    let metric = |r: &ResultRecord, key: &str| json!(r.result)["metrics"].as_array().unwrap().iter().find(|m| m["key"] == key).unwrap()["value"].as_f64().unwrap();
+    let close = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 1e-7, "{a} {b}");
+
+    let r = run("stats.repeated", json!({ "test": "friedman", "columns": ["dolor_inicio", "dolor_mes1", "dolor_mes3"] }), some);
+    close(metric(&r, "chi2"), 44.4804469274);
+    close(metric(&r, "p_value"), 2.19378303378e-10);
+    let r = run("stats.repeated", json!({ "test": "mcnemar", "columns": ["camina_inicio", "camina_mes3"], "positive": "sí", "method": "asymptotic" }), some);
+    close(metric(&r, "p_value"), 6.33424836662e-05);
+    let raters = json!(["radiologo_a", "radiologo_b", "radiologo_c"]);
+    close(metric(&run("stats.agreement", json!({ "columns": raters }), some), "kappa"), 0.358885978216);
+    let r = run("stats.agreement", json!({ "columns": ["radiologo_a", "radiologo_b"], "weights": "quadratic", "order": ["leve", "moderado", "grave"] }), some);
+    close(metric(&r, "kappa"), 0.662813102119);
+
+    let r = run("stats.reliability", json!({ "columns": ["item_1", "item_2", "item_3", "item_4", "item_5"], "reversed": ["item_5"] }), some);
+    close(metric(&r, "alpha"), 0.859358646963);
+    let t = e.save_columns(&r.id, &["score".into()]).unwrap();
+    assert_eq!(t.columns.last().unwrap().name, "PUNTUACION");
+    let rows = e.rows(&d.id, 9, 2).unwrap();
+    // Patient 11 answered 3, 4, 5, 3 and 3, which between 1 and 7 becomes 5.
+    assert!(rows[0].last().unwrap().is_null() && rows[1].last().unwrap() == 4.0, "{rows:?}");
+
+    // The two slips go away with the filter, and nothing is left to find.
+    let r = run("stats.outliers", json!({ "column": "fuerza_kg", "id": "paciente" }), some);
+    close(metric(&r, "statistic"), 4.5837926392);
+    close(metric(&r, "p_value"), 8.49134899061e-06);
+    let r = run("stats.outliers", json!({ "column": "fuerza_kg", "id": "paciente", "method": "esd" }), some);
+    let action = r.result.assumptions.iter().find(|a| a.key == "anomalies").and_then(|a| a.action.clone()).unwrap();
+    assert_eq!(action.filter.as_deref(), Some("paciente<>23 & paciente<>48"));
+    let r = run("stats.outliers", json!({ "column": "fuerza_kg" }), "(paciente>10) & (paciente<>23 & paciente<>48)");
+    close(metric(&r, "statistic"), 2.68848351846);
+    close(metric(&r, "p_value"), 0.254179387115);
+    assert_eq!(e.rows(&d.id, 0, 100).unwrap().len(), 60);
+}

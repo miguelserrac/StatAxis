@@ -3,6 +3,7 @@
 use stataxis_core::{t, tf};
 use crate::descriptive::{mean, median, variance};
 use crate::dist::{f_sf, t_quantile, t_two_sided};
+use crate::dunnett::Dunnett;
 use crate::studentized::{studentized_range_critical, studentized_range_sf};
 use stataxis_core::{Result, StatError};
 
@@ -192,6 +193,34 @@ pub fn tukey_hsd(groups: &[(String, Vec<f64>)], welch: bool, alpha: f64) -> Resu
         }
     }
     Ok(out)
+}
+
+/// Every group against one: Dunnett, or Welch's contrasts with Bonferroni's
+/// correction when the variances differ.
+pub fn against_control(groups: &[(String, Vec<f64>)], control: usize, welch: bool, alpha: f64) -> Result<Vec<Comparison>> {
+    let an = anova(groups)?;
+    let c = &groups[control].1;
+    let (nc, k) = (c.len() as f64, groups.len() as f64 - 1.0);
+    let others: Vec<&(String, Vec<f64>)> = groups.iter().enumerate().filter(|(i, _)| *i != control).map(|(_, g)| g).collect();
+    let dunnett = Dunnett::groups(c.len(), &others.iter().map(|g| g.1.len()).collect::<Vec<_>>(), an.df_within);
+    let common = if welch { 0.0 } else { dunnett.critical(alpha) };
+    Ok(others
+        .iter()
+        .map(|(name, g)| {
+            let n = g.len() as f64;
+            let difference = mean(g) - mean(c);
+            let (sa, sb) = (variance(g) / n, variance(c) / nc);
+            let se = if welch { (sa + sb).sqrt() } else { (an.ms_within * (1.0 / n + 1.0 / nc)).sqrt() };
+            let t = difference / se;
+            let (crit, p) = if welch {
+                let df = (sa + sb).powi(2) / (sa * sa / (n - 1.0) + sb * sb / (nc - 1.0));
+                (t_quantile(1.0 - alpha / (2.0 * k), df), (k * t_two_sided(t, df)).min(1.0))
+            } else {
+                (common, dunnett.sf(t.abs()))
+            };
+            Comparison { a: name.clone(), b: groups[control].0.clone(), difference, ci_low: difference - crit * se, ci_high: difference + crit * se, statistic: t, p_adjusted: p }
+        })
+        .collect())
 }
 
 /// Levene's test. With `center_median` it is the Brown-Forsythe variant.

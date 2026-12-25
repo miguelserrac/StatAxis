@@ -138,7 +138,7 @@ function Analysis() {
     if (!preset) return true;
     const t = Object.entries(preset)[0];
     const value = params[t[0]];
-    if (t[0] === "test") return ({ auto: ["auto"], t_welch: ["t_welch", "t_student", "t_paired"], anova: ["anova", "anova_welch"], kruskal_wallis: ["kruskal_wallis", "mann_whitney", "wilcoxon"], chi_square: ["chi_square", "fisher_exact"] } as Record<string, string[]>)[t[1]]?.includes(value);
+    if (t[0] === "test" && kind === "stats.hypothesis_test") return ({ auto: ["auto"], t_welch: ["t_welch", "t_student", "t_paired"], anova: ["anova", "anova_welch"], kruskal_wallis: ["kruskal_wallis", "mann_whitney", "wilcoxon"], chi_square: ["chi_square", "fisher_exact"] } as Record<string, string[]>)[t[1]]?.includes(value);
     if (kind === "models.regression") return t[1] === "ols" ? ["ols", "wls"].includes(value) : ["ridge", "lasso", "elastic_net"].includes(value);
     return value === t[1];
   };

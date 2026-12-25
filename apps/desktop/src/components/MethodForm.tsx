@@ -1,5 +1,5 @@
-import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../lib/i18n";
 import { call } from "../lib/api";
 import { editable, num, parseNumber, quoted } from "../lib/format";
@@ -88,16 +88,9 @@ function Levels({ params, dataset, value, onChange }: { params: Json; dataset: D
 const pairs = (names: string[]) => names.flatMap((a, i) => names.slice(i + 1).map((b) => `${a}:${b}`));
 
 /** One of the values that a column takes; the first one until another is chosen. */
-function Level({ column, prefer, none, dataset, label, value, onChange }: { column: string | null; prefer?: RegExp; none?: string; dataset: DatasetInfo | null; label: string; value: string | null; onChange: (v: string | null) => void }) {
-  const [levels, setLevels] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    setLevels([]);
-    if (dataset && column) call<[string[], number][]>("table_levels", { id: dataset.id, columns: [column] }).then((l) => live && setLevels(l.map(([v]) => v[0])), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [dataset?.id, column]);
+function Level({ columns, prefer, none, dataset, label, value, onChange }: { columns: string[]; prefer?: RegExp; none?: string; dataset: DatasetInfo | null; label: string; value: string | null; onChange: (v: string | null) => void }) {
+  const found = useLevels(dataset, columns);
+  const levels = useMemo(() => together(found), [found]);
   const known = value !== null && levels.includes(value);
   useEffect(() => {
     if (levels.length && !known && (none === undefined || value !== null)) onChange(none !== undefined ? null : (levels.find((l) => prefer?.test(l)) ?? levels[0]));
@@ -120,6 +113,28 @@ function useLevels(dataset: DatasetInfo | null, columns: string[]): Record<strin
   }, [dataset?.id, key]);
   return levels;
 }
+/** Values of several columns, without repeats and in order. */
+const together = (levels: Record<string, string[]>) =>
+  [...new Set(Object.values(levels).flat())].sort((a, b) => (Number.isFinite(Number(a)) && Number.isFinite(Number(b)) ? Number(a) - Number(b) : a < b ? -1 : 1));
+
+/** Values of some columns, put in order with the arrows. */
+function Ranking({ columns, dataset, value, onChange }: { columns: string[]; dataset: DatasetInfo | null; value: string[]; onChange: (v: string[]) => void }) {
+  const levels = together(useLevels(dataset, columns));
+  const list = [...value.filter((v) => levels.includes(v)), ...levels.filter((l) => !value.includes(l))];
+  const swap = (i: number) => onChange(list.map((v, k) => (k === i ? list[i + 1] : k === i + 1 ? list[i] : v)));
+  return (
+    <ol className="divide-y divide-line rounded-sm border border-line-strong bg-surface">
+      {list.map((l, i) => (
+        <li key={l} className="flex items-center gap-1 px-2 py-0.5">
+          <span className="num w-5 text-ink-3">{i + 1}</span>
+          <span className="min-w-0 flex-1 truncate" title={l}>{l}</span>
+          <IconButton icon={ArrowUp} size={13} label={t("Subir {}", l)} disabled={i === 0} onClick={() => swap(i - 1)} />
+          <IconButton icon={ArrowDown} size={13} label={t("Bajar {}", l)} disabled={i === list.length - 1} onClick={() => swap(i)} />
+        </li>
+      ))}
+    </ol>
+  );
+}
 /** Covariates that a model takes as categories, and as numbers. */
 function split(params: Json, dataset: DatasetInfo | null): { categories: string[]; numbers: string[] } {
   const numeric = columnsOf(dataset, "number");
@@ -129,8 +144,7 @@ function split(params: Json, dataset: DatasetInfo | null): { categories: string[
 }
 
 /** Level with which the others of each categorical covariate are compared. */
-function References({ params, dataset, value, onChange }: { params: Json; dataset: DatasetInfo | null; value: Record<string, string>; onChange: (v: Json) => void }) {
-  const { categories } = split(params, dataset);
+function References({ categories, dataset, value, onChange }: { categories: string[]; dataset: DatasetInfo | null; value: Record<string, string>; onChange: (v: Json) => void }) {
   const levels = useLevels(dataset, categories);
   return (
     <div className="space-y-1.5">
@@ -325,6 +339,10 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
     if (f.key === "response" && params.factors?.includes(v)) changes.factors = params.factors.filter((x: string) => x !== v);
     const factors = (changes.factors ?? params.factors) as string[] | undefined;
     for (const k of ["excluded", "swapped"]) if (factors && params[k] && f.key !== k) changes[k] = params[k].filter((e: string) => e.split(":").every((x) => factors.includes(x)));
+    if (factors && params.controls) changes.controls = Object.fromEntries(Object.entries((changes.controls ?? params.controls) as Json).filter(([c]) => factors.includes(c)));
+    // What was said of a column that leaves goes with it.
+    if (f.key === "columns" && params.reversed) changes.reversed = params.reversed.filter((c: string) => (v as string[]).includes(c));
+    if (f.key === "test" && METHODS[kind].adapt) Object.assign(changes, METHODS[kind].adapt({ ...params, ...changes }, dataset));
     // What was said of a covariate that leaves the model goes with it.
     if (f.key === "covariates" || f.key === "strata") {
       const covariates = (changes.covariates ?? params.covariates ?? []) as string[];
@@ -351,7 +369,9 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
       </div>
     );
   if (f.key === "categorical" && !columnsOf(dataset, "number").some((c) => params[f.from!]?.includes(c))) return null;
-  if ((f.type === "references" && !split(params, dataset).categories.length) || (f.type === "changes" && !split(params, dataset).numbers.length)) return null;
+  // Every factor of a design is a category; of the covariates, only some.
+  const referred: string[] = f.type !== "references" ? [] : f.key === "controls" ? (params.factors ?? []) : split(params, dataset).categories;
+  if ((f.type === "references" && !referred.length) || (f.type === "changes" && !split(params, dataset).numbers.length)) return null;
   const input = () => {
     switch (f.type) {
       case "column": {
@@ -374,7 +394,9 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
       case "levels":
         return <Levels params={params} dataset={dataset} value={value ?? []} onChange={set} />;
       case "level":
-        return <Level label={f.label} column={params[f.of!]} prefer={f.prefer} none={f.optional ? f.placeholder : undefined} dataset={dataset} value={value ?? null} onChange={set} />;
+        return <Level label={f.label} columns={[params[f.of!] ?? []].flat()} prefer={f.prefer} none={f.optional ? f.placeholder : undefined} dataset={dataset} value={value ?? null} onChange={set} />;
+      case "ranking":
+        return <Ranking columns={params[f.of!] ?? []} dataset={dataset} value={value ?? []} onChange={set} />;
       case "choices":
         return <Choices options={f.options!} value={value ?? []} onChange={set} />;
       case "effects":
@@ -382,7 +404,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
       case "goals":
         return <Goals dataset={dataset} factors={params.factors ?? []} value={value ?? []} onChange={set} />;
       case "references":
-        return <References params={params} dataset={dataset} value={value ?? {}} onChange={set} />;
+        return <References categories={referred} dataset={dataset} value={value ?? {}} onChange={set} />;
       case "changes":
         return <Changes params={params} dataset={dataset} value={value ?? {}} onChange={set} />;
       case "products":
@@ -404,7 +426,7 @@ export function FieldInput({ kind, field: f, params, dataset }: { kind: string; 
     }
   };
   // A label element would steal the clicks of composed controls.
-  const composed = ["columns", "formula", "levels", "order", "choices", "effects", "results", "goals", "distribution", "references", "changes", "products", "profiles"].includes(f.type) || f.slider;
+  const composed = ["columns", "formula", "levels", "order", "choices", "effects", "results", "goals", "distribution", "references", "changes", "products", "profiles", "ranking"].includes(f.type) || f.slider;
   if (composed)
     return (
       <div>

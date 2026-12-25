@@ -132,6 +132,8 @@ interface Anomaly {
   filter: string;
   studentized: number;
   severe: boolean;
+  /** What to say of it, when it is not a residual. */
+  text?: string;
 }
 /** Rows with an extreme residual, to leave them out one by one or together. */
 function Anomalies({ record }: { record: ResultRecord }) {
@@ -143,7 +145,7 @@ function Anomalies({ record }: { record: ResultRecord }) {
   return (
     <section className="card mb-3 overflow-hidden">
       <header className="flex min-h-8 flex-wrap items-center gap-2 border-b border-line px-3 py-1">
-        <h3 className="flex-1 font-semibold">{t("Residuos anómalos")}</h3>
+        <h3 className="flex-1 font-semibold">{(record.payload?.anomalies_title as string | undefined) ?? t("Residuos anómalos")}</h3>
         {severe.length > 0 && severe.length < list.length && <Button disabled={busy} onClick={() => exclude(severe)}>{t("Excluir los de |t| > 3 ({})", severe.length)}</Button>}
         <Button disabled={busy} onClick={() => exclude(list)}>{t("Excluir todos ({})", list.length)}</Button>
       </header>
@@ -152,7 +154,7 @@ function Anomalies({ record }: { record: ResultRecord }) {
           <li key={a.filter} className="flex items-center gap-3 px-3 py-1">
             <StatusIcon status={a.severe ? "violated" : "warn"} />
             <span className="selectable min-w-0 flex-1 truncate">{a.label}</span>
-            <span className="num text-ink-2">{t("residuo estudentizado {}", num(a.studentized, 2))}</span>
+            <span className="num text-ink-2">{a.text ?? t("residuo estudentizado {}", num(a.studentized, 2))}</span>
             <Button disabled={busy} title={t("Repite el análisis sin esta fila; los datos no se borran")} onClick={() => exclude([a])}>{t("Excluir")}</Button>
           </li>
         ))}
@@ -398,6 +400,7 @@ export function ResultView({ record }: { record: ResultRecord }) {
         <>
           <Assumptions record={record} />
           <Interpretation record={record} />
+          {record.kind === "stats.outliers" && <Anomalies record={record} />}
           {record.equation && <Equation text={record.equation} />}
           <ChartsGrid record={record} section="summary" />
           {record.payload?.thresholds && <ThresholdPanel record={record} />}
@@ -408,7 +411,7 @@ export function ResultView({ record }: { record: ResultRecord }) {
       {tab === "diagnosticos" && (
         <>
           <Assumptions record={record} all />
-          <Anomalies record={record} />
+          {record.kind !== "stats.outliers" && <Anomalies record={record} />}
           <Block record={record} section="diagnostics" />
           {!has("diagnostics") && !record.assumptions.length && none}
         </>

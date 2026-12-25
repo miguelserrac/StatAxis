@@ -137,13 +137,19 @@ pub struct SignTest {
 /// Sign test of a median of zero. Zeros are dropped; `None` when all are.
 pub fn sign_test(d: &[f64]) -> Option<SignTest> {
     let (above, below) = (d.iter().filter(|v| **v > 0.0).count(), d.iter().filter(|v| **v < 0.0).count());
+    sign_counts(above, below).map(|(lower, upper)| SignTest { above, below, lower, upper })
+}
+
+/// Chance of as few or fewer signs above, and as few or fewer below, when both
+/// are equally likely; `None` without any.
+pub fn sign_counts(above: usize, below: usize) -> Option<(f64, f64)> {
     let n = above + below;
     // Sum of the binomial with p = 1/2 up to k successes.
     let up_to = |k: usize| {
         let ln = |k: usize| ln_gamma(n as f64 + 1.0) - ln_gamma(k as f64 + 1.0) - ln_gamma((n - k) as f64 + 1.0) - n as f64 * std::f64::consts::LN_2;
         (0..=k).map(|k| ln(k).exp()).sum::<f64>().min(1.0)
     };
-    (n > 0).then(|| SignTest { above, below, lower: up_to(above), upper: up_to(below) })
+    (n > 0).then(|| (up_to(above), up_to(below)))
 }
 
 /// Removes the last digits, where a subtraction leaves noise that would undo ties.
@@ -262,7 +268,8 @@ pub struct DunnComparison {
     pub p_adjusted: f64,
 }
 
-pub fn dunn(groups: &[(String, Vec<f64>)], correction: Correction) -> Result<Vec<DunnComparison>> {
+/// Dunn's comparisons of every pair, or of every group with the control.
+pub fn dunn(groups: &[(String, Vec<f64>)], correction: Correction, control: Option<usize>) -> Result<Vec<DunnComparison>> {
     let kw = kruskal_wallis(groups)?;
     let all: Vec<f64> = groups.iter().flat_map(|g| g.1.iter().copied()).collect();
     let n = all.len() as f64;
@@ -271,6 +278,12 @@ pub fn dunn(groups: &[(String, Vec<f64>)], correction: Correction) -> Result<Vec
     let mut out = Vec::new();
     for i in 0..groups.len() {
         for j in i + 1..groups.len() {
+            let (i, j) = match control {
+                None => (i, j),
+                Some(c) if c == i => (j, i),
+                Some(c) if c == j => (i, j),
+                Some(_) => continue,
+            };
             let diff = kw.mean_ranks[i] - kw.mean_ranks[j];
             let se = (base * (1.0 / groups[i].1.len() as f64 + 1.0 / groups[j].1.len() as f64)).sqrt();
             let z = diff / se;
@@ -332,7 +345,7 @@ mod tests {
         let k = kruskal_wallis(&g).unwrap();
         assert!((k.h - 7.2).abs() < 1e-12);
         assert!((k.p_value - (-3.6f64).exp()).abs() < 1e-12);
-        let d = dunn(&g, Correction::Bonferroni).unwrap();
+        let d = dunn(&g, Correction::Bonferroni, None).unwrap();
         // z = -6 / sqrt(7.5 * 2 / 3)
         assert!((d[1].z + 6.0 / 5f64.sqrt()).abs() < 1e-12);
         assert!((d[1].p_adjusted - 3.0 * d[1].p_value).abs() < 1e-15);

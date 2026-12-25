@@ -1,21 +1,22 @@
 //! Multifactor ANOVA from the design to the best conditions.
 
 use crate::analysis::{action, check, check_alpha};
-use crate::factorial::{contains, differences, means, optimum, simplify, Choice, Comparison, Data, Fit, Goal, Optimum, Step, Term};
+use crate::factorial::{against, contains, differences, means, optimum, simplify, Choice, Comparison, Data, Fit, Goal, Optimum, Step, Term};
+use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use stataxis_core::format::{auto, num, p_value, pct};
-use stataxis_core::table::ColumnData;
 use stataxis_core::{
     t, tf, AnalysisResult, AssumptionCheck, Cell, Chart, ChartData, LineSeries, Marker, MeanSeries, Metric, Module, NumberFormat as Nf, PointSet, Result,
     ResultTable, RunContext, Section, StatError, Status, Table,
 };
-use stataxis_stats::analysis::{probability_paper, Statistic};
+use stataxis_stats::analysis::{differences_chart, probability_paper, Statistic};
 use stataxis_stats::descriptive::{box_group, summarize, variance};
 use stataxis_stats::dist::t_quantile;
 use stataxis_stats::means::levene;
 use stataxis_stats::normality::recommended;
+use stataxis_stats::outliers::identify;
 use stataxis_stats::transform::{box_cox, estimate_with};
 use stataxis_stats::variances::{variance_ratio, VarianceRatio};
 
@@ -122,6 +123,9 @@ pub struct AnovaParams {
     pub confidence: f64,
     #[serde(default)]
     pub comparison: Comparison,
+    /// Con Dunnett, nivel de control de cada factor. Sin indicarlo, el primero.
+    #[serde(default)]
+    pub controls: BTreeMap<String, String>,
     /// Qué se busca en las condiciones óptimas.
     #[serde(default)]
     pub goal: Goal,
@@ -219,6 +223,13 @@ pub fn anova(table: &Table, p: &AnovaParams, ctx: &RunContext) -> Result<Analysi
     let s = study(table, p)?;
     ctx.check()?;
     let (d, f) = (&s.data, &s.fit);
+    if p.comparison == Comparison::Dunnett {
+        for f in &d.factors {
+            if let Some(c) = p.controls.get(&f.name).filter(|c| !f.levels.contains(c)) {
+                return Err(StatError::invalid(tf!("El nivel de control «{}» no está en los datos de «{}» que se analizan.", c, f.name)));
+            }
+        }
+    }
     let shown = s.scale.name(&p.response);
     let mut out = AnalysisResult::new(Module::Models, tf!("ANOVA multifactorial · {}", shown));
     let model = f.terms.iter().map(|t| d.name(t)).collect::<Vec<_>>().join(" + ");
@@ -242,7 +253,7 @@ pub fn anova(table: &Table, p: &AnovaParams, ctx: &RunContext) -> Result<Analysi
     ctx.check()?;
     let anomalies = residual_results(&mut out, table, &s, p, &shown)?;
     let uneven = variance_results(&mut out, &s, &shown);
-    let best = optimum(d, f, p.goal, p.comparison, p.confidence)?;
+    let best = optimum(d, f, p.goal, p.comparison.of_means(), p.confidence)?;
     if let Some(o) = &best {
         optimum_results(&mut out, &s, p, o, uneven);
     }
@@ -325,7 +336,8 @@ fn effects_text(d: &Data, f: &Fit) -> String {
 fn mean_results(out: &mut AnalysisResult, s: &Study, p: &AnovaParams, shown: &str) {
     let (d, f) = (&s.data, &s.fit);
     let level = pct(p.confidence, 0);
-    let method = p.comparison.label();
+    let method = p.comparison.of_means().label();
+    let dunnett = p.comparison == Comparison::Dunnett;
     let transformed = s.scale.kind != Transform::None;
     let mut heads = vec![
         (t!("Efecto"), Nf::Auto),
@@ -342,13 +354,18 @@ fn mean_results(out: &mut AnalysisResult, s: &Study, p: &AnovaParams, shown: &st
     let mut table = ResultTable::new("means", &tf!("Medias por mínimos cuadrados con intervalos {} al {}", method, level), &heads);
     let mut pairs = ResultTable::new(
         "comparisons",
-        &tf!("Comparación de medias por parejas ({} al {})", method, level),
-        &[(t!("Efecto"), Nf::Auto), (t!("Pareja"), Nf::Auto), (t!("Diferencia"), Nf::Auto), (t!("Límite ±"), Nf::Auto), (t!("Significativa"), Nf::Auto)],
+        &if dunnett { tf!("Comparación de cada media con el control (Dunnett al {})", level) } else { tf!("Comparación de medias por parejas ({} al {})", method, level) },
+        &[(t!("Efecto"), Nf::Auto), (t!("Pareja"), Nf::Auto), (t!("Diferencia"), Nf::Auto), (t!("Límite ±"), Nf::Auto), (t!("p ajustado"), Nf::PValue), (t!("Significativa"), Nf::Auto)],
     );
+    if !dunnett {
+        pairs.columns.remove(4);
+    }
+    // Level of control of each factor.
+    let control: Vec<usize> = d.factors.iter().map(|f| p.controls.get(&f.name).and_then(|c| f.levels.iter().position(|l| l == c)).unwrap_or(0)).collect();
     let chart = |data: ChartData, name: &str, x: &str| Chart::new(&format!("means:{name}"), tf!("Medias e intervalos {} al {} · {}", method, level, name), data).labels(x, shown);
-    let mut charts = Vec::new();
+    let (mut charts, mut against_charts) = (Vec::new(), Vec::new());
     for term in &f.terms {
-        let cells = means(d, f, term, p.comparison, p.confidence);
+        let cells = means(d, f, term, p.comparison.of_means(), p.confidence);
         let name = d.name(term);
         let label = |levels: &[usize]| term.iter().zip(levels).map(|(f, l)| d.factors[*f].levels[*l].as_str()).collect::<Vec<_>>().join(" · ");
         for c in cells.iter().take(200) {
@@ -358,7 +375,20 @@ fn mean_results(out: &mut AnalysisResult, s: &Study, p: &AnovaParams, shown: &st
             }
             table.push(row);
         }
-        if cells.len() <= 30 && pairs.rows.len() < 600 {
+        if dunnett && (2..=30).contains(&cells.len()) {
+            let own: Vec<usize> = term.iter().map(|f| control[*f]).collect();
+            let list = against(f, &cells, cells.iter().position(|c| c.levels == own).unwrap_or(0), p.confidence);
+            for (x, pv) in &list {
+                pairs.push(vec![name.as_str().into(), format!("{} - {}", label(&cells[x.a].levels), label(&cells[x.b].levels)).into(), x.difference.into(), x.margin.into(), (*pv).into(), Cell::Bool(x.difference.abs() > x.margin)]);
+            }
+            if let [only] = term[..] {
+                let rows: Vec<(String, [f64; 3])> = list.iter().map(|(x, _)| (label(&cells[x.a].levels), [x.difference, x.difference - x.margin, x.difference + x.margin])).collect();
+                let base = &d.factors[only].levels[control[only]];
+                if !rows.is_empty() {
+                    against_charts.push(differences_chart(&format!("control:{name}"), &tf!("{}: diferencias con el control «{}»", name, base), &tf!("Diferencia en {}", shown), &tf!("IC {}", level), &rows));
+                }
+            }
+        } else if !dunnett && cells.len() <= 30 && pairs.rows.len() < 600 {
             for x in differences(f, &cells, p.comparison, p.confidence) {
                 pairs.push(vec![name.as_str().into(), format!("{} - {}", label(&cells[x.a].levels), label(&cells[x.b].levels)).into(), x.difference.into(), x.margin.into(), Cell::Bool(x.difference.abs() > x.margin)]);
             }
@@ -395,33 +425,9 @@ fn mean_results(out: &mut AnalysisResult, s: &Study, p: &AnovaParams, shown: &st
     // Interactions first: they change how simple effects are read.
     charts.sort_by_key(|c| usize::from(!c.id.contains(':') || !c.id["means:".len()..].contains(':')));
     out.charts.extend(charts);
+    out.charts.extend(against_charts);
     out.tables.push(table);
     out.tables.push(pairs);
-}
-
-fn quoted(name: &str) -> String {
-    let plain = name.chars().count() > 2 && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit());
-    if plain { name.into() } else { format!("`{name}`") }
-}
-
-/// Label of every row and the condition that leaves it out.
-fn identify(table: &Table, id: Option<&String>, rows: &[usize]) -> Result<Vec<(String, String)>> {
-    let by_row = |r: usize| (tf!("Fila {}", table.row_number(r)), format!("fila()<>{}", table.row_number(r)));
-    let Some(name) = id.filter(|i| !i.is_empty()) else { return Ok(rows.iter().map(|r| by_row(*r)).collect()) };
-    let f = table.factor(name)?;
-    let mut uses = vec![0usize; f.levels.len()];
-    f.codes.iter().flatten().for_each(|c| uses[*c] += 1);
-    let text = matches!(table.column(name)?.data, ColumnData::Categorical { .. });
-    Ok(rows
-        .iter()
-        .map(|r| match f.codes[*r] {
-            Some(c) if uses[c] == 1 => {
-                let v = &f.levels[c];
-                (format!("{name} {v}"), if text { format!("{}<>\"{}\"", quoted(name), v.replace('"', "\"\"")) } else { format!("{}<>{v}", quoted(name)) })
-            }
-            _ => by_row(*r),
-        })
-        .collect())
 }
 
 fn scatter(points: Vec<PointSet>, markers: Vec<Marker>) -> ChartData {

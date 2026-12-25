@@ -329,7 +329,10 @@ impl Data {
         let (null, score) = (l, quadratic(&covariance, &u));
         let mut infinite = vec![None; p];
         let mut iterations = 0;
-        while p > 0 {
+        loop {
+            if p == 0 {
+                break;
+            }
             ctx.check()?;
             let step = times(&covariance, &u);
             let gain = dot(&step, &u);

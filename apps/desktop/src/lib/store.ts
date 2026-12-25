@@ -202,7 +202,11 @@ export function choose(kind: string, preset?: Json) {
   const module = moduleOf(kind);
   set((s) => ({ module, kind: { ...s.kind, [module]: kind } }));
   draft(kind);
-  if (preset) patch(kind, preset);
+  if (preset) {
+    patch(kind, preset);
+    const adapt = METHODS[kind].adapt;
+    if (adapt) patch(kind, adapt(draft(kind), activeDataset(get())));
+  }
   goTo(module);
 }
 

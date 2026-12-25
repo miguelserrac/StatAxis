@@ -17,7 +17,7 @@ pub struct SampleInfo {
     pub description: &'static str,
 }
 
-pub const SAMPLES: [SampleInfo; 14] = [
+pub const SAMPLES: [SampleInfo; 15] = [
     SampleInfo {
         name: "ventas_retail",
         title: t!("Ventas retail"),
@@ -84,6 +84,11 @@ pub const SAMPLES: [SampleInfo; 14] = [
         description: t!("Aislantes sometidos a tres temperaturas y tres tensiones con inspecciones cada 100 horas, así que cada fallo solo se conoce entre dos límites: Arrhenius y potencia inversa."),
     },
     SampleInfo {
+        name: "rehabilitacion",
+        title: t!("Programa de rehabilitación"),
+        description: t!("Dolor y movilidad de 60 pacientes en tres visitas, una escala de cinco ítems, la valoración de tres radiólogos y una medida con dos anotaciones erróneas: Friedman, McNemar, Cochran, kappa, alfa de Cronbach y anómalos."),
+    },
+    SampleInfo {
         name: "encuesta_clientes",
         title: t!("Encuesta a clientes"),
         description: t!("Nueve preguntas valoradas de 1 a 7, el canal, la edad y el gasto de tres segmentos: análisis factorial, discriminante, correspondencias y PLS."),
@@ -125,6 +130,7 @@ pub fn generate(name: &str, seed: Option<u64>) -> Result<DataFrame> {
         "vida_rodamientos" => bearings(&mut seeded_rng(seed, 12)),
         "seguimiento_pacientes" => patients(&mut seeded_rng(seed, 17)),
         "ensayo_acelerado" => stress(&mut seeded_rng(seed, 18)),
+        "rehabilitacion" => rehabilitation(&mut seeded_rng(seed, 19)),
         "economia_trimestral" => economy(&mut seeded_rng(seed, 16)),
         "encuesta_clientes" => survey(&mut seeded_rng(seed, 13)),
         _ => return Err(StatError::NotFound(tf!("el conjunto de ejemplo «{}»", name))),
@@ -248,6 +254,48 @@ fn patients(r: &mut StatRng) -> Table {
         Column::numeric("meses", months),
         text("estado", &state),
     ])
+}
+
+/// Three visits of the same patients, a scale with its last item worded the
+/// other way round, three raters of one X-ray and a strength with two slips.
+fn rehabilitation(r: &mut StatRng) -> Table {
+    let grades = ["leve", "moderado", "grave"];
+    let (mut id, mut strength) = (vec![], vec![]);
+    let (mut pain, mut walks, mut items, mut raters) = (vec![vec![]; 3], vec![vec![]; 3], vec![vec![]; 5], vec![vec![]; 3]);
+    for i in 0..60 {
+        id.push(f64::from(i + 1));
+        let own = z(r);
+        for (v, drop) in pain.iter_mut().zip([0.0, 1.1, 2.0]) {
+            v.push(round((6.2 + 1.2 * own - drop + 1.1 * z(r)).clamp(0.0, 10.0), 0));
+        }
+        for (v, gain) in walks.iter_mut().zip([-0.4, 0.5, 0.8]) {
+            v.push(if gain - 0.7 * own + 0.8 * z(r) > 0.0 { "sí" } else { "no" });
+        }
+        let mood = z(r);
+        for (k, v) in items.iter_mut().enumerate() {
+            let x = 4.0 + if k == 4 { -1.0 } else { 1.0 } * mood + [0.8, 0.9, 0.8, 1.0, 1.1][k] * z(r);
+            v.push(round(x.clamp(1.0, 7.0), 0));
+        }
+        let damage = 1.0 + 0.9 * z(r);
+        for (v, lean) in raters.iter_mut().zip([0.0, 0.1, 0.35]) {
+            v.push(grades[(damage + lean + 0.35 * z(r)).round().clamp(0.0, 2.0) as usize]);
+        }
+        let s = round(31.0 + 3.6 * z(r), 1);
+        // A decimal point in the wrong place and another unit.
+        strength.push(match i {
+            22 => round(s * 2.0, 1),
+            47 => round(s * 2.2, 1),
+            _ => s,
+        });
+    }
+    let mut columns = vec![Column::numeric("paciente", id)];
+    let visits = ["inicio", "mes1", "mes3"];
+    columns.extend(pain.into_iter().zip(visits).map(|(v, n)| Column::numeric(format!("dolor_{n}"), v)));
+    columns.extend(walks.iter().zip(visits).map(|(v, n)| text(&format!("camina_{n}"), v)));
+    columns.extend(items.into_iter().enumerate().map(|(k, v)| Column::numeric(format!("item_{}", k + 1), v)));
+    columns.extend(raters.iter().zip(["a", "b", "c"]).map(|(v, n)| text(&format!("radiologo_{n}"), v)));
+    columns.push(Column::numeric("fuerza_kg", strength));
+    Table::new(columns)
 }
 
 /// Weibull lives with an activation energy of 0.65 eV and an inverse power of

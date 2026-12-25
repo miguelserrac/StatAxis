@@ -14,7 +14,7 @@ const WEIGHTS: [f64; 8] = [
     0.1246289712555339, 0.0951585116824928, 0.0622535239386479, 0.0271524594117541,
 ];
 
-fn integrate(f: impl Fn(f64) -> f64, a: f64, b: f64, panels: usize) -> f64 {
+pub(crate) fn integrate(f: impl Fn(f64) -> f64, a: f64, b: f64, panels: usize) -> f64 {
     let h = (b - a) / panels as f64;
     (0..panels)
         .map(|p| {

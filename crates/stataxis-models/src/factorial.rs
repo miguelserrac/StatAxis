@@ -5,6 +5,7 @@ use faer::Mat;
 use stataxis_core::{t, tf, Result, StatError, Table};
 use stataxis_stats::descriptive::{mean, variance};
 use stataxis_stats::dist::{f_critical, f_sf, t_quantile};
+use stataxis_stats::dunnett::Dunnett;
 use stataxis_stats::linalg::{from_columns, least_squares, solve_spd};
 use stataxis_stats::studentized::studentized_range_critical;
 use std::collections::BTreeSet;
@@ -305,6 +306,8 @@ pub enum Comparison {
     Tukey,
     Bonferroni,
     Scheffe,
+    /// Cada nivel frente al de control.
+    Dunnett,
 }
 
 impl Comparison {
@@ -314,7 +317,13 @@ impl Comparison {
             Self::Tukey => "Tukey HSD",
             Self::Bonferroni => "Bonferroni",
             Self::Scheffe => t!("Scheffé"),
+            Self::Dunnett => "Dunnett",
         }
+    }
+
+    /// Method for the intervals of the means: Dunnett's only works with differences.
+    pub fn of_means(self) -> Self {
+        if self == Self::Dunnett { Self::Lsd } else { self }
     }
 
     /// Multiple of the standard error of a difference that makes it significant
@@ -322,7 +331,7 @@ impl Comparison {
     pub fn critical(self, k: usize, df: f64, alpha: f64) -> f64 {
         let pairs = (k * (k - 1) / 2) as f64;
         match self {
-            Self::Lsd => t_quantile(1.0 - alpha / 2.0, df),
+            Self::Lsd | Self::Dunnett => t_quantile(1.0 - alpha / 2.0, df),
             Self::Tukey => studentized_range_critical(alpha, k, df) / 2f64.sqrt(),
             Self::Bonferroni => t_quantile(1.0 - alpha / (2.0 * pairs), df),
             Self::Scheffe => ((k as f64 - 1.0) * f_critical(alpha, k as f64 - 1.0, df)).sqrt(),
@@ -392,6 +401,29 @@ pub fn differences(fit: &Fit, cells: &[CellMean], method: Comparison, confidence
         }
     }
     out
+}
+
+/// Every mean against that of the control, with Dunnett's margin and p-value.
+pub fn against(fit: &Fit, cells: &[CellMean], control: usize, confidence: f64) -> Vec<(Difference, f64)> {
+    let others: Vec<usize> = (0..cells.len()).filter(|i| *i != control).collect();
+    let l: Vec<Vec<f64>> = others.iter().map(|i| cells[*i].contrast.iter().zip(&cells[control].contrast).map(|(x, y)| x - y).collect()).collect();
+    let var: Vec<f64> = l.iter().map(|l| fit.std_error(l).powi(2)).collect();
+    if var.iter().any(|v| v.is_nan() || *v <= 0.0) {
+        return vec![];
+    }
+    let covariance: Vec<Vec<f64>> = (0..l.len())
+        .map(|i| (0..l.len()).map(|j| if i == j { var[i] } else { (fit.std_error(&l[i].iter().zip(&l[j]).map(|(a, b)| a + b).collect::<Vec<_>>()).powi(2) - var[i] - var[j]) / 2.0 }).collect())
+        .collect();
+    let d = Dunnett::new(&covariance, fit.df);
+    let q = d.critical(1.0 - confidence);
+    others
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let (difference, se) = (fit.estimate(&l[i]), var[i].sqrt());
+            (Difference { a: *a, b: control, difference, margin: q * se }, d.sf((difference / se).abs()))
+        })
+        .collect()
 }
 
 // ----------------------------------------------------------- simplification

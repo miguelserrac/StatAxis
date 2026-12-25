@@ -1,6 +1,6 @@
 import {
-  Activity, AreaChart, BarChart3, Boxes, Calculator, ChartNoAxesCombined, ChartNoAxesColumnDecreasing, ChartScatter, CircleDot, Combine, Dices, FlaskConical, Gauge, GitCompare, GitFork, Grid3x3, HeartPulse, Hourglass, Layers, LineChart, Link2, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Ruler, Scale,
-  Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Triangle, Waves, type LucideIcon,
+  Activity, AreaChart, BarChart3, Boxes, Calculator, ClipboardCheck, ChartNoAxesCombined, ChartNoAxesColumnDecreasing, ChartScatter, CircleDot, Combine, Dices, FlaskConical, Gauge, GitCompare, GitFork, Grid3x3, HeartPulse, Hourglass, Layers, LineChart, Link2, ListChecks, ListOrdered, Mountain, Network, PackageCheck, PieChart, Radio, Repeat, Ruler, Scale, ScanSearch,
+  Target, Wand2, Shuffle, Sigma, Spline, Split, SplitSquareHorizontal, SquareFunction, Table2, TrendingUp, Triangle, Users, Waves, type LucideIcon,
 } from "lucide-react";
 import { localized, t } from "./i18n.ts";
 import { firstOf, DISTRIBUTIONS } from "./distributions.ts";
@@ -33,7 +33,7 @@ export type Accept = "number" | "text" | "date" | "any";
 export interface Field {
   key: string;
   label: string;
-  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "text" | "texts" | "levels" | "level" | "order" | "choices" | "effects" | "distribution" | "results" | "goals" | "references" | "products" | "changes" | "profiles";
+  type: "column" | "columns" | "number" | "select" | "toggle" | "formula" | "numbers" | "values" | "text" | "texts" | "levels" | "level" | "order" | "choices" | "effects" | "distribution" | "results" | "goals" | "references" | "products" | "changes" | "profiles" | "ranking";
   accept?: Accept;
   options?: [string, string][];
   optional?: boolean;
@@ -49,7 +49,7 @@ export interface Field {
   /** Shown as a switch in the ribbon as well. */
   ribbon?: boolean;
   when?: (p: Json) => boolean;
-  /** Parameter with the column whose values are offered. */
+  /** Parameter with the column, or columns, whose values are offered. */
   of?: string;
   /** Parameter with the columns among which to choose. */
   from?: string;
@@ -62,6 +62,8 @@ export interface Method {
   kind: string;
   fields: Field[];
   defaults: (d: DatasetInfo | null) => Json;
+  /** Changes that a new test asks of the parameters. */
+  adapt?: (p: Json, d: DatasetInfo | null) => Json;
 }
 
 const isNumeric = (k: string) => k === "number" || k === "integer";
@@ -71,7 +73,7 @@ export function columnsOf(d: DatasetInfo | null | undefined, accept: Accept): st
     .map((c) => c.name);
 }
 /** Names of the columns that a result writes in its table, in both languages. */
-const SAVED = /^(RESIDUOS|RESIDUALS|PREDICHOS|PREDICTED|RESIDUOS_EST|STD_RESIDUALS|LEVERAGE|COOK|PROBABILIDAD|PROBABILITY|PREDICTOR_LINEAL|LINEAR_PREDICTOR|RIESGO_RELATIVO|RELATIVE_RISK|MARTINGALA|MARTINGALE|RES_DESVIACION|DEVIANCE_RES|INFLUENCIA|INFLUENCE|VIDA_MEDIANA|MEDIAN_LIFE|COX_SNELL)(_\d+)?$/;
+const SAVED = /^(RESIDUOS|RESIDUALS|PREDICHOS|PREDICTED|RESIDUOS_EST|STD_RESIDUALS|LEVERAGE|COOK|PROBABILIDAD|PROBABILITY|PREDICTOR_LINEAL|LINEAR_PREDICTOR|RIESGO_RELATIVO|RELATIVE_RISK|MARTINGALA|MARTINGALE|RES_DESVIACION|DEVIANCE_RES|INFLUENCIA|INFLUENCE|VIDA_MEDIANA|MEDIAN_LIFE|COX_SNELL|PUNTUACION|SCORE)(_\d+)?$/;
 /** The table without the columns saved from results: they are never the starting point of another analysis. */
 export function original<D extends DatasetInfo | null>(d: D): D {
   const columns = d?.columns.filter((c) => !SAVED.test(c.name)) ?? [];
@@ -97,6 +99,27 @@ const econ = (d: DatasetInfo | null) => {
   return y ? [y, ...all.filter((n) => n !== y)] : [];
 };
 const seriesOf = (d: DatasetInfo | null, most: number) => quantities(d).slice(0, most);
+/** Columns with the same start and another ending, such as `dolor_inicio` and `dolor_mes3`. */
+function series(d: DatasetInfo | null, accept: Accept): string[][] {
+  const sets = new Map<string, string[]>();
+  for (const c of columnsOf(d, accept)) {
+    const stem = /^(.*?)([_ .-][^_ .-]+|\d+)$/.exec(c)?.[1];
+    if (stem) sets.set(stem, [...(sets.get(stem) ?? []), c]);
+  }
+  return [...sets.values()].filter((s) => s.length > 1);
+}
+const largest = (sets: string[][]) => sets.reduce<string[]>((a, b) => (b.length > a.length ? b : a), []);
+/** Measures that suit a test of repeated measures. */
+function repeatedColumns(test: string, d: DatasetInfo | null, now: string[] = []): string[] {
+  const accept: Accept = test === "friedman" ? "number" : "any";
+  const usable = now.filter((c) => columnsOf(d, accept).includes(c));
+  if (test === "mcnemar") return usable.length === 2 ? usable : (series(d, "text")[0] ?? usable).slice(0, 2);
+  const texts = usable.some((c) => columnsOf(d, "text").includes(c));
+  if (usable.length > 2 && (test === "friedman" || texts)) return usable;
+  return test === "friedman" ? (series(d, "number").find((s) => s.length > 2) ?? measures(d).slice(0, 3)) : (series(d, "text").find((s) => s.length > 2) ?? usable);
+}
+const SUBJECT = /^(id|orden|order|corrida|run|n[ºo°]?|paciente|patient|sujeto|subject|caso|case|muestra|sample|c[oó]digo|code|bloque|block|participante|participant)(\b|_|$)/i;
+const RATERS = /evaluador|rater|juez|judge|observador|observer|radi[oó]log|m[eé]dico|inspector|cod/i;
 const time = (): Field => ({ key: "time", label: t("Fecha u orden"), type: "column", accept: "date", optional: true, help: t("Vacío: se usa el orden de las filas.") });
 
 const colour = (): Field => ({ key: "group", label: t("Colorear por"), type: "column", accept: "any", optional: true });
@@ -147,12 +170,14 @@ const goalFields = (): Field[] => [
 const surfaceOrder = (): Field => ({ key: "order", label: t("Modelo"), type: "select", options: [["linear", t("Lineal")], ["interactions", t("Con interacciones")], ["quadratic", t("Cuadrático completo")]] });
 const anovaStart = (d: DatasetInfo | null): Json => {
   const { response, factors, id } = experiment(d);
-  return { response, factors, order: 2, excluded: [], simplify: false, transform: "none", lambda: null, confidence: 0.95, comparison: "lsd", goal: "max", swapped: [], id };
+  return { response, factors, order: 2, excluded: [], simplify: false, transform: "none", lambda: null, confidence: 0.95, comparison: "lsd", controls: {}, goal: "max", swapped: [], id };
 };
 
 const ofMeans = (p: Json) => ["one_mean", "two_means", "anova"].includes(p.test);
 const ofCounts = (p: Json) => /_(proportions?|rates?)$/.test(String(p.test));
 const alternative = (): Field => ({ key: "alternative", label: t("Hipótesis alternativa"), type: "select", options: [["two_sided", t("Distinto de (≠)")], ["less", t("Menor que (<)")], ["greater", t("Mayor que (>)")]] });
+const twoRaters = (p: Json) => p.method === "cohen" || (p.method === "auto" && p.columns?.length === 2);
+const YES = /^(s[ií]|yes|y|1|true|verdadero|positiv[oa]?|positive|[eé]xito|success)$/i;
 const pairLevels = (when?: (p: Json) => boolean): Field => ({ key: "levels", label: t("Grupos que se comparan"), type: "levels", when, help: t("Solo si el factor tiene más de dos niveles.") });
 /** Response against the first measures and, if asked, the first factor. */
 const startFormula = (d: DatasetInfo | null, most: number, response?: string) => {
@@ -260,7 +285,7 @@ localized(() => {
             ["t_student", t("t de Student")],
             ["t_welch", t("t de Welch")],
             ["t_paired", t("t pareada")],
-            ["anova", "ANOVA + Tukey HSD"],
+            ["anova", t("ANOVA con Tukey o Dunnett")],
             ["anova_welch", t("ANOVA de Welch")],
             ["mann_whitney", "Mann-Whitney"],
             ["wilcoxon", t("Wilcoxon (pareado)")],
@@ -274,9 +299,72 @@ localized(() => {
         { key: "second", label: t("Segunda medida"), type: "column", accept: "number", optional: true, when: (p) => ["auto", "t_paired", "wilcoxon"].includes(p.test) },
         { key: "levels", label: t("Grupos que se comparan"), type: "levels", when: twoSample, help: t("Solo si el factor tiene más de dos niveles.") },
         { key: "correction", label: t("Corrección de Dunn"), type: "select", options: [["holm", "Holm"], ["bonferroni", "Bonferroni"]], when: (p) => ["auto", "kruskal_wallis"].includes(p.test) },
+        { key: "control", label: t("Grupo de control"), type: "level", of: "group", optional: true, placeholder: t("Comparar todas las parejas"), when: (p) => Boolean(p.group) && ["auto", "anova", "anova_welch", "kruskal_wallis"].includes(p.test), help: t("Con más de dos grupos, cada uno se compara solo con el de control: Dunnett tras el ANOVA.") },
         alpha(),
       ],
-      defaults: (d) => ({ test: "auto", value: measures(d).at(-1) ?? "", group: columnsOf(d, "text")[0] ?? null, second: null, levels: [], alpha: 0.05, correction: "holm" }),
+      defaults: (d) => ({ test: "auto", value: measures(d).at(-1) ?? "", group: columnsOf(d, "text")[0] ?? null, second: null, levels: [], alpha: 0.05, correction: "holm", control: null }),
+    },
+    "stats.repeated": {
+      kind: "stats.repeated",
+      fields: [
+        { key: "test", label: t("Contraste"), type: "select", options: [["friedman", t("Friedman (valores)")], ["mcnemar", t("McNemar (dos medidas de sí o no)")], ["cochran", t("Q de Cochran (varias de sí o no)")]] },
+        { key: "long", label: t("Una fila por medida"), type: "toggle", help: t("Actívalo si los sujetos, las condiciones y los resultados están cada uno en una columna.") },
+        { key: "columns", label: t("Medidas"), type: "columns", accept: "number", when: (p) => !p.long && p.test === "friedman", help: t("Una columna por medida y una fila por sujeto.") },
+        { key: "columns", label: t("Medidas"), type: "columns", accept: "any", when: (p) => !p.long && p.test !== "friedman", help: t("Una columna por medida y una fila por sujeto.") },
+        { key: "value", label: t("Resultado"), type: "column", accept: "any", when: (p) => p.long },
+        { key: "condition", label: t("Medida o condición"), type: "column", accept: "any", when: (p) => p.long },
+        { key: "subject", label: t("Sujeto o bloque"), type: "column", accept: "any", when: (p) => p.long },
+        { key: "positive", label: t("Valor que cuenta como éxito"), type: "level", of: "columns", prefer: YES, when: (p) => !p.long && p.test !== "friedman" },
+        { key: "positive", label: t("Valor que cuenta como éxito"), type: "level", of: "value", prefer: YES, when: (p) => p.long && p.test !== "friedman" },
+        { key: "method", label: t("Valor p de McNemar"), type: "select", options: [["auto", t("Según el número de cambios")], ["exact", t("Exacto")], ["asymptotic", t("Asintótico con corrección")], ["uncorrected", t("Asintótico sin corrección")]], when: (p) => p.test !== "friedman" },
+        { key: "correction", label: t("Comparaciones por parejas"), type: "select", options: [["holm", "Holm"], ["bonferroni", "Bonferroni"], ["nemenyi", "Nemenyi"]], when: (p) => p.test === "friedman" },
+        { key: "correction", label: t("Comparaciones por parejas"), type: "select", options: [["holm", "Holm"], ["bonferroni", "Bonferroni"]], when: (p) => p.test === "cochran" },
+        alpha(),
+      ],
+      defaults: (d) => {
+        const texts = columnsOf(d, "text");
+        return { test: "friedman", columns: repeatedColumns("friedman", d), long: false, value: measures(d).at(-1) ?? null, condition: texts[0] ?? null, subject: columnsOf(d, "any").find((c) => SUBJECT.test(c)) ?? texts[1] ?? null, positive: null, method: "auto", correction: "holm", alpha: 0.05 };
+      },
+      adapt: (p, d) => ({ columns: repeatedColumns(p.test, d, p.columns), correction: p.test !== "friedman" && p.correction === "nemenyi" ? "holm" : p.correction }),
+    },
+    "stats.agreement": {
+      kind: "stats.agreement",
+      fields: [
+        { key: "columns", label: t("Evaluadores"), type: "columns", accept: "any", help: t("Una columna por evaluador y una fila por caso.") },
+        { key: "method", label: t("Kappa"), type: "select", options: [["auto", t("Según el número de evaluadores")], ["cohen", t("Cohen (dos)")], ["fleiss", t("Fleiss (dos o más)")]] },
+        { key: "weights", label: t("Pesos de los desacuerdos"), type: "select", options: [["none", t("Sin ponderar")], ["linear", t("Lineales")], ["quadratic", t("Cuadráticos")]], when: twoRaters, help: t("Solo si las categorías tienen un orden.") },
+        { key: "order", label: t("Categorías de menor a mayor"), type: "ranking", of: "columns", when: (p) => twoRaters(p) && p.columns.length > 0 },
+        confidence(),
+      ],
+      defaults: (d) => {
+        const sets = series(d, "text");
+        return { columns: sets.find((s) => s.some((c) => RATERS.test(c))) ?? series(d, "number").find((s) => s.some((c) => RATERS.test(c))) ?? sets.at(-1) ?? columnsOf(d, "text").slice(0, 2), method: "auto", weights: "none", order: [], confidence: 0.95 };
+      },
+    },
+    "stats.reliability": {
+      kind: "stats.reliability",
+      fields: [
+        { key: "columns", label: t("Ítems de la escala"), type: "columns", accept: "number", help: t("Una columna por ítem y una fila por persona.") },
+        { key: "reversed", label: t("Ítems que se invierten"), type: "columns", from: "columns", accept: "number", when: (p) => p.columns?.length > 0, help: t("Los redactados en sentido contrario a los demás.") },
+        confidence(),
+      ],
+      defaults: (d) => {
+        const items = largest(series(d, "number"));
+        return { columns: items.length > 2 ? items : measures(d), reversed: [], confidence: 0.95 };
+      },
+    },
+    "stats.outliers": {
+      kind: "stats.outliers",
+      fields: [
+        { key: "method", label: t("Contraste"), type: "select", options: [["grubbs", t("Grubbs (un anómalo)")], ["esd", t("ESD generalizado (varios)")]] },
+        { key: "column", label: t("Variable"), type: "column", accept: "number" },
+        { key: "group", label: t("Grupos"), type: "column", accept: "any", optional: true, help: t("Busca por separado en cada grupo.") },
+        { key: "side", label: t("Dónde se busca"), type: "select", options: [["both", t("En los dos extremos")], ["high", t("Solo entre los más altos")], ["low", t("Solo entre los más bajos")]], when: (p) => p.method === "grubbs" },
+        { key: "max", label: t("Máximo de anómalos"), type: "number", integer: true, min: 1, optional: true, placeholder: t("El 10 % de los datos"), when: (p) => p.method === "esd" },
+        alpha(),
+        { key: "id", label: t("Identificador de las filas"), type: "column", accept: "any", optional: true, help: t("Nombra las filas señaladas; por ejemplo, un código de muestra.") },
+      ],
+      defaults: (d) => ({ method: "grubbs", column: measures(d).at(-1) ?? "", group: null, side: "both", max: null, alpha: 0.05, id: columnsOf(d, "any").find((c) => SUBJECT.test(c)) ?? null }),
     },
     "stats.one_sample": {
       kind: "stats.one_sample",
@@ -541,7 +629,8 @@ localized(() => {
         simplify(),
         ...transforms(),
         confidence(),
-        { key: "comparison", label: t("Intervalos y comparaciones"), type: "select", options: [["lsd", "LSD"], ["tukey", "Tukey HSD"], ["bonferroni", "Bonferroni"], ["scheffe", t("Scheffé")]] },
+        { key: "comparison", label: t("Intervalos y comparaciones"), type: "select", options: [["lsd", "LSD"], ["tukey", "Tukey HSD"], ["bonferroni", "Bonferroni"], ["scheffe", t("Scheffé")], ["dunnett", t("Dunnett (frente a un control)")]] },
+        { key: "controls", label: t("Nivel de control"), type: "references", when: (p) => p.comparison === "dunnett" && p.factors?.length > 0 },
         { key: "goal", label: t("Condiciones óptimas"), type: "select", options: [["max", t("Maximizar la respuesta")], ["min", t("Minimizar la respuesta")], ["none", t("No buscar")]] },
         identifier(),
       ],
@@ -947,7 +1036,14 @@ localized(() => {
           { label: t("Descriptivos"), icon: Table2, kind: "stats.describe" },
           { label: t("Frecuencias"), icon: ListOrdered, kind: "stats.tabulation" },
           { label: t("Normalidad"), icon: Activity, kind: "stats.normality" },
-          { label: t("Distribución"), icon: AreaChart, kind: "stats.fit_distribution" },
+          {
+            label: t("Distribución"), icon: AreaChart, kind: "stats.fit_distribution",
+            menu: [
+              { label: t("Ajuste de distribución"), icon: AreaChart, kind: "stats.fit_distribution" },
+              { label: t("Un valor anómalo (Grubbs)"), icon: ScanSearch, kind: "stats.outliers", preset: { method: "grubbs" } },
+              { label: t("Varios valores anómalos (ESD)"), icon: ScanSearch, kind: "stats.outliers", preset: { method: "esd" } },
+            ],
+          },
         ],
       },
       {
@@ -978,7 +1074,15 @@ localized(() => {
           { label: t("Automático"), icon: Wand2, kind: "stats.hypothesis_test", preset: { test: "auto" } },
           { label: t("Medias"), icon: Sigma, kind: "stats.hypothesis_test", preset: { test: "t_welch" } },
           { label: "ANOVA", icon: BarChart3, kind: "stats.hypothesis_test", preset: { test: "anova" } },
-          { label: t("No paramétrico"), icon: Shuffle, kind: "stats.hypothesis_test", preset: { test: "kruskal_wallis" } },
+          {
+            label: t("No paramétrico"), icon: Shuffle, kind: "stats.hypothesis_test",
+            menu: [
+              { label: t("Grupos independientes (Kruskal-Wallis)"), icon: Shuffle, kind: "stats.hypothesis_test", preset: { test: "kruskal_wallis" } },
+              { label: t("Medidas repetidas (Friedman)"), icon: Repeat, kind: "stats.repeated", preset: { test: "friedman" } },
+              { label: t("Dos medidas de sí o no (McNemar)"), icon: GitCompare, kind: "stats.repeated", preset: { test: "mcnemar" } },
+              { label: t("Varias medidas de sí o no (Q de Cochran)"), icon: ListChecks, kind: "stats.repeated", preset: { test: "cochran" } },
+            ],
+          },
         ],
       },
       {
@@ -986,6 +1090,13 @@ localized(() => {
         items: [
           { label: t("Contingencia"), icon: Split, kind: "stats.hypothesis_test", preset: { test: "chi_square" } },
           { label: t("Correlación"), icon: Grid3x3, kind: "stats.correlation" },
+          {
+            label: t("Acuerdo"), icon: Users, kind: "stats.agreement",
+            menu: [
+              { label: t("Acuerdo entre evaluadores (kappa)"), icon: Users, kind: "stats.agreement" },
+              { label: t("Fiabilidad de una escala (alfa)"), icon: ClipboardCheck, kind: "stats.reliability" },
+            ],
+          },
         ],
       },
     ],
@@ -1202,6 +1313,10 @@ localized(() => {
     "stats.fit_distribution": t("Ajuste de distribución"),
     "stats.hypothesis_test": t("Contraste de hipótesis"),
     "stats.correlation": t("Correlación"),
+    "stats.repeated": t("Medidas repetidas"),
+    "stats.agreement": t("Acuerdo entre evaluadores"),
+    "stats.reliability": t("Fiabilidad de una escala"),
+    "stats.outliers": t("Valores anómalos"),
     "stats.one_sample": t("Contrastes de una muestra"),
     "stats.two_sample": t("Comparación de dos muestras"),
     "stats.proportions": t("Contrastes de proporciones"),
@@ -1267,5 +1382,5 @@ localized(() => {
 /** Results that hold a model the comparison understands. */
 export const COMPARABLE = ["models.anova", "models.regression", "models.selection", "models.simple", "models.polynomial", "models.nonlinear", "models.general", "models.surface", "models.mixture"];
 /** Analyses whose results can be written in the table with `F9`. */
-export const SAVES_COLUMNS = ["models.regression", "models.logistic", "models.anova", "quality.cox", "quality.life_regression"];
+export const SAVES_COLUMNS = ["stats.reliability", "models.regression", "models.logistic", "models.anova", "quality.cox", "quality.life_regression"];
 export const NEEDS_DATA = (kind: string) => ["stats", "models", "business", "quality"].includes(kind.split(".")[0]) && !["quality.acceptance", "stats.distribution", "stats.proportions", "stats.power", "stats.precision", "models.compare", "business.goal_seek", "business.sensitivity"].includes(kind);

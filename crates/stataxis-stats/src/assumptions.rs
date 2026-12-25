@@ -10,7 +10,7 @@ use stataxis_core::{AssumptionCheck, QuickAction, Status};
 
 type Groups = [(String, Vec<f64>)];
 
-fn check(key: &str, name: &str, status: Status, explanation: String) -> AssumptionCheck {
+pub(crate) fn check(key: &str, name: &str, status: Status, explanation: String) -> AssumptionCheck {
     AssumptionCheck {
         key: key.into(),
         name: name.into(),
@@ -46,7 +46,7 @@ pub fn normality(groups: &Groups, alpha: f64, action: Option<QuickAction>) -> As
     let Some((name, test, stat, p, n, skew)) = worst else {
         return check(
             "normality",
-            "Normalidad",
+            t!("Normalidad"),
             Status::Warn,
             t!("No hay observaciones suficientes para evaluar la normalidad de los grupos.").into(),
         );
