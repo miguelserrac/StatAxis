@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { language, setLanguage, t } from "./i18n.ts";
 import { asError, call } from "./api";
 import { megabytes } from "./format";
-import { KIND_LABEL, METHODS, moduleOf, NEEDS_DATA, type ModuleId } from "./methods";
+import { KIND_LABEL, METHODS, moduleOf, NEEDS_DATA, original, type ModuleId } from "./methods";
 import { businessDefaults, GOAL, isWhatIf, SENSITIVITY } from "./business";
 import type {
   Catalog, Chart, ChartStyle, DatasetInfo, DataSource, EngineEvent, ImageInfo, Json, Layout, McpCall, McpStatus, Memory, Project, ResultRecord, ResultSummary, RiskModel, Recoverable, Settings, TableEdit, TransformStep,
@@ -181,8 +181,8 @@ export function draft(kind: string): Json {
   if (existing) return existing;
   const d = activeDataset(s);
   let value: Json;
-  if (METHODS[kind]) value = METHODS[kind].defaults(d);
-  else if (kind.startsWith("business.")) value = businessDefaults(kind, d, s.drafts);
+  if (METHODS[kind]) value = METHODS[kind].defaults(original(d));
+  else if (kind.startsWith("business.")) value = businessDefaults(kind, original(d), s.drafts);
   else if (kind === "risk.monte_carlo") value = emptyRisk();
   else if (kind === "optim.scenarios") value = { scenarios: [], simulation: null };
   else value = emptyLinear();
@@ -472,7 +472,7 @@ export async function openResult(id: string) {
     const { model, ...rest } = r.params;
     set((s) => ({ drafts: { ...s.drafts, "optim.linear": { ...emptyLinear(), ...model }, "optim.scenarios": { scenarios: [], simulation: null, ...rest } } }));
   } else {
-    const base = METHODS[r.kind]?.defaults(activeDataset(get())) ?? (r.kind.startsWith("business.") ? businessDefaults(r.kind, activeDataset(get()), {}) : r.kind === "optim.linear" ? emptyLinear() : r.kind === "risk.monte_carlo" ? emptyRisk() : {});
+    const base = METHODS[r.kind]?.defaults(original(activeDataset(get()))) ?? (r.kind.startsWith("business.") ? businessDefaults(r.kind, activeDataset(get()), {}) : r.kind === "optim.linear" ? emptyLinear() : r.kind === "risk.monte_carlo" ? emptyRisk() : {});
     set((s) => ({ drafts: { ...s.drafts, [r.kind]: { ...base, ...r.params } } }));
   }
   set((s) => ({ tab: "resumen", filters: { ...s.filters, [r.kind]: r.filter ?? "" } }));

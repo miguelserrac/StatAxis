@@ -92,9 +92,14 @@ function ResultBlock({ block, items, onChange }: { block: Extract<ReportBlock, {
   const [missing, setMissing] = useState(false);
   const [open, setOpen] = useState(false);
   const computed = useStore((s) => s.results.find((r) => r.id === id)?.created_at);
+  const lang = useStore((s) => s.settings.lang);
+  const read = useRef(lang);
   useEffect(() => {
-    if (!record || (computed && computed !== record.created_at)) call<ResultRecord>("result", { id }).then(setRecord, () => setMissing(true));
-  }, [id, computed]);
+    // The engine writes the texts, so another language needs another reading.
+    if (record && read.current === lang && (!computed || computed === record.created_at)) return;
+    read.current = lang;
+    call<ResultRecord>("result", { id }).then(setRecord, () => setMissing(true));
+  }, [id, computed, lang]);
   if (missing) return <p className="text-bad">{t("El resultado ya no está en el proyecto. Quita este bloque o vuelve a ejecutar el análisis.")}</p>;
   if (!record) return <div className="h-40" />;
   const chart = record.charts.find((c) => c.section === "summary" && !parts[`chart:${c.id}`]?.hidden);

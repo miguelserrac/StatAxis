@@ -182,7 +182,11 @@ pub fn distribution(p: &DistributionParams) -> Result<AnalysisResult> {
         let mut table = ResultTable::new("quantiles", t!("Valores para cada probabilidad"), &[("P(X ≤ x)", Nf::Auto), ("P(X > x)", Nf::Auto), ("x", Nf::Auto)]);
         for q in &p.probabilities {
             table.push(vec![(*q).into(), (1.0 - q).into(), d.quantile(*q).into()]);
-            markers.push(Marker::x(d.quantile(*q), auto(d.quantile(*q))));
+            // The same point may have been asked for as a value and as a probability.
+            let (x, label) = (d.quantile(*q), auto(d.quantile(*q)));
+            if !markers.iter().any(|m: &Marker| m.label == label) {
+                markers.push(Marker::x(x, label));
+            }
         }
         if let [q] = p.probabilities[..] {
             out.metrics.push(Metric::new("quantile", "x", d.quantile(q)));

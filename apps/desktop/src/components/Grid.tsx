@@ -238,7 +238,12 @@ export function DataGrid({ dataset }: { dataset: DatasetInfo }) {
         case "Home": to(sel.r, 0); break;
         case "End": to(sel.r, ends.c); break;
         case "Tab": move(0, e.shiftKey ? -1 : 1); break;
-        case "Enter": move(e.shiftKey ? -1 : 1, 0); break;
+        case "Enter": {
+          const r = between(sel.r + (e.shiftKey ? -1 : 1), 0, dataset.rows + SPARE - 1), c = home.current ?? sel.c;
+          home.current = null;
+          select({ r0: r, c0: c, r, c });
+          break;
+        }
         case "F2": begin(); break;
         case "Backspace": begin(""); break;
         case "Delete": clear(); break;

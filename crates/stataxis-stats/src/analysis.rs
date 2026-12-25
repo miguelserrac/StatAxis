@@ -328,7 +328,8 @@ fn describe_text(column: &str, s: &crate::descriptive::Summary, values: &[f64]) 
     let outliers = iqr_outliers(values);
     let mut text = tf!("{}: media {} y mediana {}; distribución {}.", column, auto(s.mean), auto(s.median), form);
     if outliers > 0 {
-        text.push_str(&tf!(" Hay {} valores atípicos según la regla 1,5·IQR ({}).", outliers, pct(outliers as f64 / s.n as f64, 1)));
+        let share = pct(outliers as f64 / s.n as f64, 1);
+        text.push_str(&if outliers == 1 { tf!(" Hay un valor atípico según la regla 1,5·IQR ({}).", share) } else { tf!(" Hay {} valores atípicos según la regla 1,5·IQR ({}).", outliers, share) });
     }
     text
 }

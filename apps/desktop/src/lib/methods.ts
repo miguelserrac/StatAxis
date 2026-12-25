@@ -68,6 +68,13 @@ export function columnsOf(d: DatasetInfo | null | undefined, accept: Accept): st
     .filter((c) => accept === "any" || (accept === "number" ? isNumeric(c.kind) : accept === "date" ? c.kind === "date" || isNumeric(c.kind) : !isNumeric(c.kind) && c.kind !== "date"))
     .map((c) => c.name);
 }
+/** Names of the columns that a result writes in its table, in both languages. */
+const SAVED = /^(RESIDUOS|RESIDUALS|PREDICHOS|PREDICTED|RESIDUOS_EST|STD_RESIDUALS|LEVERAGE|COOK|PROBABILIDAD|PROBABILITY)(_\d+)?$/;
+/** The table without the columns saved from results: they are never the starting point of another analysis. */
+export function original<D extends DatasetInfo | null>(d: D): D {
+  const columns = d?.columns.filter((c) => !SAVED.test(c.name)) ?? [];
+  return d && columns.length && columns.length < d.columns.length ? { ...d, columns } : d;
+}
 /** Measures first: integers are often identifiers or flags. */
 const measures = (d: DatasetInfo | null) => {
   const real = (d?.columns ?? []).filter((c) => c.kind === "number").map((c) => c.name);
@@ -149,13 +156,14 @@ const pairLevels = (when?: (p: Json) => boolean): Field => ({ key: "levels", lab
 const startFormula = (d: DatasetInfo | null, most: number, response?: string) => {
   const m = measures(d);
   const y = response ?? m.at(-1) ?? "";
-  const x = m.filter((c) => c !== y).slice(0, most);
+  const others = m.filter((c) => c !== y && !ORDER.test(c));
+  const x = (others.length ? others : quantities(d).filter((c) => c !== y)).slice(0, most);
   return y ? `${quoted(y)} ~ ${x.map(quoted).join(" + ") || "1"}` : "";
 };
 const startXy = (d: DatasetInfo | null) => {
   const m = measures(d);
   const y = m.at(-1) ?? "";
-  return { x: m.find((c) => c !== y) ?? columnsOf(d, "number").find((c) => c !== y) ?? "", y };
+  return { x: [...m, ...quantities(d)].find((c) => c !== y && !ORDER.test(c)) ?? columnsOf(d, "number").find((c) => c !== y) ?? "", y };
 };
 const xy = (): Field[] => [
   { key: "x", label: t("Variable explicativa (X)"), type: "column", accept: "number" },
@@ -551,10 +559,7 @@ localized(() => {
         { key: "p_remove", label: t("p para salir"), type: "number", min: 0.001, max: 0.5, when: (p) => p.criterion === "p" && p.direction !== "forward" },
       ],
       defaults: (d) => {
-        const m = measures(d);
-        const y = m[m.length - 1] ?? "";
-        const x = m.length > 1 ? m.slice(0, -1) : columnsOf(d, "number").filter((c) => c !== y);
-        return { formula: y ? `${quoted(y)} ~ ${x.slice(0, 8).map(quoted).join(" + ") || "1"}` : "", direction: "backward", criterion: "p", p_enter: 0.05, p_remove: 0.1 };
+        return { formula: startFormula(d, 8), direction: "backward", criterion: "p", p_enter: 0.05, p_remove: 0.1 };
       },
     },
     "models.subsets": {

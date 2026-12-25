@@ -27,6 +27,9 @@ export function fine(value: number): string {
   return Number.isInteger(value) || !Number.isFinite(value) || a < 1e-4 || a >= 1e12 ? auto(value) : num(value, Math.min(9, Math.max(0, 5 - Math.floor(Math.log10(a)))));
 }
 
+/** `1 fila` or `240 filas`. */
+export const rowsText = (n: number) => (n === 1 ? t("1 fila") : t("{} filas", num(n, 0)));
+
 export const pct = (v: number, decimals = 2) => `${num(v * 100, decimals)}${language() === "es" ? " %" : "%"}`;
 
 export function display(v: Cell | undefined, format: NumberFormat = "auto"): string {

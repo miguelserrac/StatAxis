@@ -2,7 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, Copy } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { language, t } from "../lib/i18n";
-import { display, num } from "../lib/format";
+import { display, rowsText } from "../lib/format";
 import type { Cell, NumberFormat, ResultTable } from "../lib/types";
 import { attempt, toast } from "../lib/store";
 import { cx, IconButton } from "./ui";
@@ -48,7 +48,7 @@ export function TableView({ table, compact }: { table: ResultTable; compact?: bo
       <h3 className="flex h-8 items-center justify-between border-b border-line pl-3 pr-1.5 text-[12.5px] font-semibold">
         <span className="truncate">{table.title}</span>
         <span className="flex shrink-0 items-center gap-1.5">
-          <span className="num text-[11px] font-normal text-ink-3">{t("{} filas", num(rows.length, 0))}</span>
+          <span className="num text-[11px] font-normal text-ink-3">{rowsText(rows.length)}</span>
           <IconButton icon={Copy} size={13} label={t("Copiar tabla para pegarla en Word o Excel")} onClick={() => void attempt(() => copyTable(table, rows, numeric))} />
         </span>
       </h3>

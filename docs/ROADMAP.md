@@ -1,6 +1,46 @@
 # Hoja de ruta de StatAxis
 
-Estado de cada función de la versión 0.2.0. `[x]` está hecha y probada; `[ ]` está pendiente y no aparece en la interfaz.
+`[x]` está hecha y probada; `[ ]` está pendiente y no aparece en la interfaz.
+
+# Versión 0.3.0
+
+## Etapa 0: preparación y repaso
+
+- [x] Versión 0.3.0 en todos los manifiestos
+- [x] Repaso en la interfaz de los flujos principales: proyecto en blanco, edición y pegado, experimento de las monedas, informe con Word y cambio de idioma
+- [x] Fallos corregidos en el repaso:
+  - [x] Tras escribir una fila con Tab, Intro vuelve a la columna en la que se empezó
+  - [x] Las columnas guardadas con `F9` ya no se proponen como respuesta ni como factores de otros análisis
+  - [x] El orden de ejecución ya no se propone como variable explicativa si hay otra
+  - [x] Los bloques del informe cambian de idioma sin salir del módulo
+  - [x] Textos con «1 filas», «1 valores atípicos», marcas repetidas en la calculadora y valores p mostrados como 0,0000
+  - [x] La compilación de la interfaz termina sin avisos
+
+## Etapa 1: supervivencia
+
+- [ ] Regresión de Cox: covariables numéricas y categóricas, interacciones, estratos, empates de Efron y Breslow, formato inicio-fin
+- [ ] Contrastes de Wald, razón de verosimilitudes y puntuación, concordancia y AIC
+- [ ] Riesgos proporcionales con residuos de Schoenfeld, por variable y global, y sugerencias cuando falla
+- [ ] Residuos de martingala y de desviación, influencia, supervivencia basal, curvas para perfiles y gráfico de bosque
+- [ ] Avisos de pocos eventos por variable, separación y falta de convergencia
+- [ ] Regresión de datos de vida: Weibull, exponencial, lognormal y log-logística con censura por la derecha, por la izquierda y por intervalo
+- [ ] Factores de aceleración, Arrhenius, potencia inversa, percentiles de vida, probabilidad de los residuos y comparación de distribuciones
+- [ ] Muestras sintéticas de supervivencia
+
+## Etapa 2: contrastes que faltan
+
+- [ ] Friedman con W de Kendall y comparaciones por parejas
+- [ ] McNemar exacto y asintótico, y Q de Cochran
+- [ ] Dunnett en el ANOVA de uno y de varios factores
+- [ ] Kappa de Cohen simple y ponderada, y kappa de Fleiss
+- [ ] Alfa de Cronbach
+- [ ] Grubbs y ESD generalizado
+
+## Cierre
+
+- [ ] README en inglés y capturas
+
+# Versión 0.2.0
 
 ## Etapa 0: preparación
 

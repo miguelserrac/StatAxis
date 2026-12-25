@@ -579,7 +579,7 @@ fn variance_results(out: &mut AnalysisResult, s: &Study, shown: &str) -> bool {
     }
     let Some((name, r, lev)) = worst else { return false };
     let uneven = r.p_hartley < 0.05 || lev < 0.05 || !spread_effects.is_empty();
-    let detail = tf!("La mayor diferencia está en {}: razón de varianzas {}, p de Hartley {}, p de Levene {}.", name, num(r.ratio, 2), num(r.p_hartley, 4), num(lev, 4));
+    let detail = tf!("La mayor diferencia está en {}: razón de varianzas {} (Hartley, {}; Levene, {}).", name, num(r.ratio, 2), p_value(r.p_hartley), p_value(lev));
     let mut c = check("homoscedasticity", t!("Homocedasticidad"), if uneven { Status::Warn } else { Status::Ok }, if uneven {
         let extra = if spread_effects.is_empty() { String::new() } else { tf!(" Influyen en la dispersión: {}.", spread_effects.join(", ")) };
         format!("{}{} {}", detail, extra, tf!("La dispersión de {} no es la misma en todas las condiciones.", shown))

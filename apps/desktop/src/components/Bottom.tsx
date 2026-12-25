@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, CircleCheck, CircleX } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { locale, t } from "../lib/i18n";
-import { clock, megabytes, num } from "../lib/format";
+import { clock, megabytes, num, rowsText } from "../lib/format";
 import { activeDataset, attempt, openResult, releaseMemory, useStore, type DrawerTab } from "../lib/store";
 import { RecipePanel } from "./RecipePanel";
 import { DataGrid } from "./Grid";
@@ -103,7 +103,7 @@ export function StatusBar() {
     <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-line bg-subtle px-3 text-[11px] text-ink-2">
       <span role="status">{job ? t("Motor Rust: {}", job.message.toLowerCase()) : t("Motor Rust: listo")}</span>
       <span>{t("Semilla {}", project.seed)}</span>
-      <span className="truncate">{dataset ? t("{} · {} filas", dataset.name, num(dataset.rows, 0)) : t("Sin datos activos")}</span>
+      <span className="truncate">{dataset ? `${dataset.name} · ${rowsText(dataset.rows)}` : t("Sin datos activos")}</span>
       <span className="ml-auto truncate">{last ? t("Última llamada MCP: {} a las {}", last.tool, clock(last.at)) : t("Sin llamadas MCP")}</span>
       {/* The top bar shows it when there is room. */}
       <button type="button" className="num shrink-0 rounded-sm px-1 hover:bg-hover min-[1560px]:hidden" title={t("Datos en caché: {} de {}. Pulsa para liberarla.", megabytes(memory.cache), megabytes(memory.budget))} onClick={() => void attempt(releaseMemory)}>RAM {megabytes(memory.process)}</button>

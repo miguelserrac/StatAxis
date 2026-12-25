@@ -8,7 +8,7 @@ export default defineConfig({
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   build: {
     target: "chrome111",
-    // The window loads the files from disk, so a large chart library is fine.
-    chunkSizeWarningLimit: 1200,
+    chunkSizeWarningLimit: 1000,
+    rolldownOptions: { output: { codeSplitting: { groups: [{ name: "charts", test: /node_modules[\\/](echarts|zrender)/ }, { name: "vendor", test: /node_modules/ }] } } },
   },
 });
